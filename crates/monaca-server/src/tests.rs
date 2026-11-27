@@ -513,6 +513,8 @@ async fn setup_db_env(
 
 #[tokio::test]
 async fn r1_06_signing_key_rotation_overlap_retire_and_multi_instance_cache() {
+    use monaca_types::TypedId as _;
+
     let Some((state, tenant, _org, _admin, admin_token)) = setup_db_env("f15").await else {
         return;
     };
