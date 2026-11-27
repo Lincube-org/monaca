@@ -42,7 +42,8 @@ keeps the contract surface stable while metrics and roles are layered on.
 
 1. **Structured logs and metrics.** Request count, latency (P50/P95/P99), error rate, and the
    answer to "which client/tenant/endpoint is slow", covering the new rate-limit rejections and
-   revocation failures. Includes OTLP export from the existing `MONACA_OTLP_ENDPOINT`.
+   revocation failures. Structured JSON logs and Prometheus `/metrics` are implemented; OTLP
+   export from `MONACA_OTLP_ENDPOINT` is deferred (`R11-02`).
 2. **Least-privilege `monaca_app` role.** Tenant pools currently reuse the control database DSN
    (a superuser) for request-path work. The runtime login must be `monaca_app`, granted only the
    org roles it needs; provisioning and migrations keep the admin DSN.
@@ -1268,11 +1269,11 @@ two assertions, DTD, unsigned assertion, single-use RelayState, the audit entry 
 124 paths / 174 operations, `schema.gen.ts` is regenerated, and the event schema directory is
 77 actions.
 
-Known limits: IdP-initiated SSO is not implemented; SAML Single Logout is not implemented (a
-session ends through the ordinary logout path, not an IdP-initiated `LogoutRequest`); encrypted
-assertions are refused because the SP holds no decryption key; role mapping is additive (it never
-removes a role the assertion does not name); and metadata is trusted as the administrator pasted
-it, so metadata signing is not verified.
+Known limits: IdP-initiated SSO is not implemented; SAML Single Logout (HTTP-Redirect and HTTP-POST
+`LogoutRequest` plus SP-initiated `GET …/logout`) is implemented (see `crates/monaca-server/src/saml.rs`
+and acceptance step 80); encrypted assertions are refused because the SP holds no decryption key; role
+mapping is additive (it never removes a role the assertion does not name); and metadata is trusted as
+the administrator pasted it, so metadata signing is not verified.
 
 ## Not in these batches
 

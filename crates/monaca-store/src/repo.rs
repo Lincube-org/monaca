@@ -989,7 +989,7 @@ impl GrantRow {
 ///
 /// Every field is independent; the query ANDs the ones that are present. `action` is exact,
 /// `action_prefix` is an anchored prefix, `actor` matches any actor in the chain and `subject`
-/// is the canonical `subject.id` string.
+/// matches either `subject.id` (`subject_ref`) or `subject.type` (`subject_type`).
 #[derive(Debug, Clone, Default)]
 pub struct AuditFilter<'a> {
     /// Return rows with `seq < before`.
@@ -1000,7 +1000,7 @@ pub struct AuditFilter<'a> {
     pub action_prefix: Option<&'a str>,
     /// Any actor in the chain with this typed id.
     pub actor: Option<&'a str>,
-    /// The canonical `subject.id` string.
+    /// The exact `subject.id` or `subject.type` string.
     pub subject: Option<&'a str>,
     /// Inclusive lower time bound.
     pub from: Option<OffsetDateTime>,
@@ -1096,6 +1096,16 @@ pub struct RateLimitRow {
     /// Window length in seconds.
     pub window_secs: i32,
 }
+
+const AUDIT_PAGE_PREDICATE: &str = "($1::bigint IS NULL OR seq < $1)
+               AND ($2::text IS NULL OR action = $2)
+               AND ($3::text IS NULL OR action LIKE $3 || '%' ESCAPE '!')
+               AND ($4::text IS NULL OR actor_chain @> jsonb_build_array(jsonb_build_object('id', $4)))
+               AND ($5::text IS NULL OR subject_ref = $5 OR subject_type = $5)
+               AND ($6::timestamptz IS NULL OR at >= $6)
+               AND ($7::timestamptz IS NULL OR at < $7)
+               AND ($8::uuid IS NULL OR grant_id = $8)
+               AND ($9::uuid IS NULL OR jti = $9)";
 
 impl Store {
     // ---------------------------------------------------------------- accounts
@@ -6262,15 +6272,7 @@ impl Store {
                 .replace('%', "!%")
                 .replace('_', "!_")
         });
-        let predicate = "($1::bigint IS NULL OR seq < $1)
-               AND ($2::text IS NULL OR action = $2)
-               AND ($3::text IS NULL OR action LIKE $3 || '%' ESCAPE '!')
-               AND ($4::text IS NULL OR actor_chain @> jsonb_build_array(jsonb_build_object('id', $4)))
-               AND ($5::text IS NULL OR subject_ref = $5)
-               AND ($6::timestamptz IS NULL OR at >= $6)
-               AND ($7::timestamptz IS NULL OR at < $7)
-               AND ($8::uuid IS NULL OR grant_id = $8)
-               AND ($9::uuid IS NULL OR jti = $9)";
+        let predicate = AUDIT_PAGE_PREDICATE;
         let total: (i64,) = sqlx::query_as(q(format!(
             "SELECT count(*) FROM {schema}.audit_events WHERE {predicate}"
         )))
@@ -6602,5 +6604,10 @@ mod tests {
         ] {
             assert_eq!(subject_type_from_str(subject_type_str(kind)), kind);
         }
+    }
+
+    #[test]
+    fn audit_page_predicate_matches_both_subject_ref_and_subject_type() {
+        assert!(AUDIT_PAGE_PREDICATE.contains("subject_ref = $5 OR subject_type = $5"));
     }
 }

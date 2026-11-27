@@ -16,6 +16,8 @@ import {
   buildAuditLog,
   buildGrants,
   buildSessions,
+  buildTenantAuditLog,
+  isOrgOnlyAuditAction,
   seedAccounts,
   seedAccountRoleIndexes,
   seedClients,
@@ -50,6 +52,7 @@ import type {
   AssignOrgRoleRequest,
   AuditEvent,
   AuditIntegrity,
+  AuditPage,
   Branding,
   BrandingPatch,
   Client,
@@ -76,6 +79,7 @@ import type {
   Grant,
   ListAccountsQuery,
   ListAuditQuery,
+  ListTenantAuditQuery,
   Member,
   MessageTemplate,
   Organization,
@@ -220,6 +224,7 @@ class MockStore {
   /** Enrolled second factors per account; absent means nothing enrolled. */
   private accountSecurity = new Map<string, AccountSecurity>();
   private log: AuditLog | null = null;
+  private tenantLog: AuditLog | null = null;
   /**
    * The fixture is a ~130-link hash chain, and every link costs a canonicalize plus a sha256, so it
    * must be built exactly once per tab. One store instance is created at module scope and this
@@ -227,10 +232,14 @@ class MockStore {
    * needs the narrative without paying for the hashing.
    */
   private readonly ready: Promise<void>;
+  private readonly tenantReady: Promise<void>;
 
   constructor() {
     this.ready = buildAuditLog(this.accounts, this.agents, this.grants).then((log) => {
       this.log = log;
+    });
+    this.tenantReady = buildTenantAuditLog(this.accounts, this.agents, this.grants).then((log) => {
+      this.tenantLog = log;
     });
     this.seedMemberRoles();
     this.seedAccountRoles();
@@ -324,6 +333,12 @@ class MockStore {
     await this.ready;
     if (!this.log) throw new Error("mock audit log failed to build");
     return this.log;
+  }
+
+  private async tenantAudit(): Promise<AuditLog> {
+    await this.tenantReady;
+    if (!this.tenantLog) throw new Error("mock tenant audit log failed to build");
+    return this.tenantLog;
   }
 
   session(): SessionInfo {
@@ -3060,7 +3075,7 @@ class MockStore {
     });
   }
 
-  async listAudit(params: ListAuditQuery = {}): Promise<Page<AuditEvent>> {
+  async listAudit(params: ListAuditQuery = {}): Promise<AuditPage> {
     const log = await this.audit();
     // Newest first, as the API orders it (`audit_events_at_idx` is DESC).
     let items = [...log.events].reverse();
@@ -3068,12 +3083,67 @@ class MockStore {
     if (params.grant_id) items = items.filter((event) => event.grant_id === params.grant_id);
     if (params.jti) items = items.filter((event) => event.jti === params.jti);
     if (params.action) items = items.filter((event) => event.action === params.action);
+    const total = items.length;
     if (params.before !== undefined) items = items.filter((event) => event.seq < params.before!);
 
-    const limit = Math.min(params.limit ?? 50, 200);
+    const limit = Math.max(1, Math.min(Math.trunc(params.limit ?? 50), 200));
     const page = items.slice(0, limit);
     const next = items.length > limit ? String(page.at(-1)?.seq ?? 0) : null;
-    return { items: page.map((event) => ({ ...event })), next };
+    return {
+      items: page.map((event) => ({ ...event })),
+      next,
+      limit,
+      total,
+      head: { ...log.head },
+    };
+  }
+
+  async listTenantAudit(params: ListTenantAuditQuery = {}): Promise<AuditPage> {
+    const log = await this.tenantAudit();
+    const action = boundedAuditFilter(params.action, "action");
+    const actionPrefix = boundedAuditFilter(params.action_prefix, "action_prefix");
+    const actor = boundedAuditFilter(params.actor, "actor");
+    const subject = boundedAuditFilter(params.subject, "subject");
+    const fromMs = parseRfc3339Ms(params.from, "from");
+    const toMs = parseRfc3339Ms(params.to, "to");
+    if (fromMs !== undefined && toMs !== undefined && fromMs >= toMs) {
+      throw new ApiError("`from` must be earlier than `to`", {
+        status: 400,
+        code: "MONACA_INVALID_REQUEST",
+      });
+    }
+
+    let items = [...log.events].reverse();
+    if (action !== undefined) items = items.filter((event) => event.action === action);
+    if (actionPrefix !== undefined) {
+      items = items.filter((event) => event.action.startsWith(actionPrefix));
+    }
+    if (actor !== undefined) {
+      items = items.filter((event) => event.actor_chain.some((entry) => entry.id === actor));
+    }
+    if (subject !== undefined) {
+      items = items.filter(
+        (event) => event.subject.id === subject || event.subject.type === subject,
+      );
+    }
+    if (fromMs !== undefined) items = items.filter((event) => Date.parse(event.at) >= fromMs);
+    if (toMs !== undefined) items = items.filter((event) => Date.parse(event.at) < toMs);
+
+    const total = items.length;
+    if (params.before !== undefined) {
+      items = items.filter((event) => event.seq < params.before!);
+    }
+
+    const limit = Math.max(1, Math.min(Math.trunc(params.limit ?? 50), 200));
+    const page = items.slice(0, limit);
+    const next = items.length > limit ? String(page.at(-1)?.seq ?? 0) : null;
+    return {
+      items: page.map((event) => ({ ...event })),
+      next,
+      limit,
+      total,
+      head: { ...log.head },
+    };
   }
 
   async verifyAudit(): Promise<AuditIntegrity> {
@@ -3091,20 +3161,53 @@ class MockStore {
     payload: Record<string, unknown>;
     grantId?: string | null;
   }): Promise<void> {
-    const log = await this.audit();
-    await appendToChain(log, {
+    const entry = {
       id: newId("evt"),
       at: new Date().toISOString(),
       action: seed.action,
-      actor_chain: [{ type: "account", id: seed.actor }],
+      actor_chain: [{ type: "account" as const, id: seed.actor }],
       subject: { type: seed.subjectType, id: seed.subjectId },
       decision: seed.decision,
       grant_id: seed.grantId ?? null,
       jti: null,
       payload: seed.payload,
-    });
+    };
+    const log = await this.audit();
+    await appendToChain(log, entry);
+    if (!isOrgOnlyAuditAction(seed.action)) {
+      const tenantLog = await this.tenantAudit();
+      await appendToChain(tenantLog, { ...entry, id: newId("evt") });
+    }
     this.recordWebhookDeliveries(seed.action);
   }
+}
+
+function boundedAuditFilter(raw: string | undefined, field: string): string | undefined {
+  const trimmed = raw?.trim();
+  if (!trimmed) return undefined;
+  if ([...trimmed].length > 200) {
+    throw new ApiError(`\`${field}\` must be at most 200 characters`, {
+      status: 400,
+      code: "MONACA_INVALID_REQUEST",
+    });
+  }
+  return trimmed;
+}
+
+const RFC3339_RE =
+  /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/i;
+
+function parseRfc3339Ms(raw: string | undefined, field: string): number | undefined {
+  const trimmed = raw?.trim();
+  if (!trimmed) return undefined;
+  const ms = Date.parse(trimmed);
+  if (!RFC3339_RE.test(trimmed) || Number.isNaN(ms)) {
+    throw new ApiError(`\`${field}\` is not RFC 3339`, {
+      status: 400,
+      code: "MONACA_INVALID_REQUEST",
+    });
+  }
+  return ms;
 }
 
 function cloneAgent(agent: Agent): Agent {
@@ -3868,6 +3971,10 @@ export const mockApi: MonacaApi = {
   async listAudit(_org, query) {
     await delay();
     return store.listAudit(query);
+  },
+  async listTenantAudit(query) {
+    await delay();
+    return store.listTenantAudit(query);
   },
   async verifyAudit() {
     // Verification is real work: 100+ sha256 over canonical JSON. A little longer than the

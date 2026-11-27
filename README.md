@@ -6,13 +6,16 @@ authorization layer (delegation chains, scope attenuation, approvals, audit fore
 Rust for the hot paths and the protocol engine; a Bun/Hono gateway hosts modules, the console BFF and
 the dev proxy; PostgreSQL stores one database per tenant and one schema per organization.
 
-**Status: M0 walk-through complete.** The repository skeleton, the binding contract, the module
-system, the MCP guard and the UI package are in place, and the Rust side now implements the M0
-surface: three migration sets with tenant/org provisioning, ES256 keys and JWKS, the OIDC
-authorization-code + interaction + refresh + client-credentials flows, agent grants with
-`private_key_jwt`/RAR and scope attenuation, the `/v1` management API, and the per-org audit hash
-chain with verification. `monaca-server migrate`, `bootstrap`, `serve` and `audit verify` are real
-commands. See [docs/contracts/m0.md](docs/contracts/m0.md) §12 for the acceptance criteria.
+**Status: M0 + hardening batches A–M & Batch N complete.** The repository skeleton, binding contract,
+module system, MCP guard, UI package, hosted auth UI, 21-route admin console, and core Rust
+services are in place: three migration sets with tenant/org provisioning, ES256 keys and JWKS,
+OIDC/OAuth 2.1 (authorization code + PKCE, PAR, DPoP, introspection, revocation, RP-initiated
+logout, `private_key_jwt`, RAR, scope attenuation), social & SAML SP federation (including
+HTTP-Redirect/HTTP-POST SLO), the `/v1` management API (read/write/admin tiers), `/healthz` +
+DB-probing `/readyz`, and dual tenant/org audit hash chains with verification. `monaca-server
+migrate`, `bootstrap`, `serve`, `rewrap`, `tenant`, and `audit verify` are real commands. See
+[docs/contracts/m0.md](docs/contracts/m0.md) §12, [docs/roadmap.md](docs/roadmap.md), and
+[docs/requirements.md](docs/requirements.md) for current coverage and upcoming M2–M5 batches.
 
 ## Architecture at a glance
 
@@ -54,10 +57,10 @@ requires `MONACA_BOOTSTRAP_ADMIN_PASSWORD`, `MONACA_BOOTSTRAP_ADMIN_CLIENT_SECRE
 seeded rows do not exist, and an existing password or client secret is never overwritten.
 
 The plaintext outbox reader `/internal/mail` is mounted only in dev/CI; in prod the route answers
-404. **The KEK cannot be rotated in M0** — it derives every tenant DEK, so changing it makes
-existing sealed signing keys and account secrets unreadable. Backups, the restore drill and the
-RPO/RTO limits are in [docs/contracts/m0.md](docs/contracts/m0.md) §10.7 and
-[deploy/README.md](deploy/README.md).
+404. **KEK rotation** is supported via `MONACA_KEK_PREVIOUS` (dual-key read fallback) and
+`monaca-server rewrap` (atomic CAS re-encryption under the new `MONACA_KEK`). Backups, the restore
+drill, key rotation, and the RPO/RTO limits are in [docs/contracts/m0.md](docs/contracts/m0.md)
+§10.7 and [deploy/README.md](deploy/README.md).
 
 ## Prerequisites
 
@@ -132,10 +135,11 @@ bun run verify:ci             # dispatch rust.yml + web.yml on this branch, watc
 | `bun run build` | build every package |
 
 `bun run e2e:skeleton` is environment-agnostic: it takes `--base-url` for localhost, the remote dev
-gateway or the CI server. It runs the whole M0 walk-through (contract §12): setup through the
-management API, the agent's `private_key_jwt` grant, the over-request refusal, the allowed and
-denied MCP tool calls, the audit chain and its verification, plus the console's browser flow. Steps
-4 and 4b report `skip` against the bare server, because only the gateway mounts `/mcp/demo`.
+gateway or the CI server. It runs the full acceptance suite (80+ checks across M0 and post-M0
+hardening batches, contract §12): setup through the management API, the agent's `private_key_jwt`
+grant, the over-request refusal, the allowed and denied MCP tool calls, SAML/social/MFA/custom-domain
+flows, the audit chain and its verification, plus the console's browser flow. Steps 4 and 4b report
+`skip` against the bare server, because only the gateway mounts `/mcp/demo`.
 
 ## Repo layout
 
@@ -145,7 +149,7 @@ denied MCP tool calls, the audit chain and its verification, plus the console's 
 | `packages/core/` | `@monaca/core` | napi loader + generated `index.d.ts` — in-process verification |
 | `packages/kernel/` | `@monaca/kernel` | module system: registry, graph, config, verifier |
 | `packages/mcp/` | `@monaca/mcp` | MCP resource-server guard (RFC 9728, bearer, problem+json) |
-| `packages/sdk/` | `@monaca/sdk` | OpenAPI-derived client + agent helpers |
+| `packages/sdk/` | `@monaca/sdk` | OpenAPI-derived client (agent helpers `signClientAssertion` / `exchangeAgentToken` planned in M2 Batch O / `R8-01`) |
 | `packages/ui/` | `@monaca/ui` | shadcn-vue components and domain components |
 | `modules/mcp-demo/` | `@monaca/module-mcp-demo` | demo MCP server mounted at `/mcp/demo` |
 | `apps/gateway/` | `@monaca/gateway` | Hono-on-Bun module host, console BFF, dev proxy |
@@ -154,7 +158,7 @@ denied MCP tool calls, the audit chain and its verification, plus the console's 
 | `scripts/` | — | `dev.ts`, `fetch-native.ts`, `verify-ci.ts`, `e2e/skeleton.ts`, `lib/`, `spikes/` |
 | `spec/` | — | generated, committed `openapi.json` and event JSON Schemas |
 | `deploy/` | — | Dockerfiles and the dev compose file |
-| `docs/` | — | architecture, contracts, ADRs |
+| `docs/` | — | architecture, requirements, contracts, threat model, ADRs |
 
 ## Conventions
 

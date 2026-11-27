@@ -20,6 +20,8 @@ interface Seen {
 }
 
 const seen: Seen[] = [];
+let readyzStatus = 200;
+let readyzBody: Record<string, string> = { status: "ready", db: "ok" };
 let stub: ReturnType<typeof Bun.serve>;
 let stubPort = 0;
 
@@ -71,6 +73,9 @@ beforeAll(() => {
           ],
           next: null,
         });
+      }
+      if (url.pathname === "/readyz") {
+        return Response.json(readyzBody, { status: readyzStatus });
       }
       if (url.pathname.startsWith("/v1/")) {
         return Response.json({ ok: true, path: url.pathname, search: url.search });
@@ -310,6 +315,45 @@ describe("gateway surface", () => {
     const res = await gateway.app.request(new Request(`${PUBLIC}/healthz`));
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ status: "ok", service: "monaca-gateway" });
+  });
+
+  test("/readyz forwards GET to serverUrl in both devProxy=false and devProxy=true and rejects POST with 405", async () => {
+    for (const devProxy of ["0", "1"] as const) {
+      const gateway = createGateway({
+        env: {
+          MONACA_SERVER_URL: `http://127.0.0.1:${stubPort}`,
+          MONACA_PUBLIC_BASE_URL: PUBLIC,
+          MONACA_CONSOLE_URL: CONSOLE,
+          MONACA_GATEWAY_ADDR: "127.0.0.1:0",
+          MONACA_DEV_PROXY: devProxy,
+          MONACA_LOG_LEVEL: "error",
+        },
+        jwksSync: false,
+      });
+      try {
+        if (devProxy === "1") await gateway.listen();
+
+        readyzStatus = 200;
+        readyzBody = { status: "ready", db: "ok" };
+        const okRes = await gateway.app.request(new Request(`${PUBLIC}/readyz`));
+        expect(okRes.status).toBe(200);
+        expect(await okRes.json()).toEqual({ status: "ready", db: "ok" });
+
+        readyzStatus = 503;
+        readyzBody = { status: "unavailable", db: "error" };
+        const downRes = await gateway.app.request(new Request(`${PUBLIC}/readyz`));
+        expect(downRes.status).toBe(503);
+        expect(await downRes.json()).toEqual({ status: "unavailable", db: "error" });
+
+        const postRes = await gateway.app.request(new Request(`${PUBLIC}/readyz`, { method: "POST" }));
+        expect(postRes.status).toBe(405);
+        expect(postRes.headers.get("allow")).toBe("GET, HEAD");
+      } finally {
+        readyzStatus = 200;
+        readyzBody = { status: "ready", db: "ok" };
+        if (devProxy === "1") await gateway.close();
+      }
+    }
   });
 
   test("the demo module is mounted and its guard rejects unauthenticated MCP calls", async () => {

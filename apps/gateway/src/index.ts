@@ -78,8 +78,14 @@ export function createGateway(options: GatewayOptions = {}): Gateway {
 
   const sessions = new SessionStore(config.sessionTtlSecs);
 
-  // Liveness first, then the BFF; module routes mount during boot; the dev proxy goes last.
+  // Liveness and readiness first, then the BFF; module routes mount during boot; the dev proxy goes last.
   app.get("/healthz", (c) => c.json({ status: "ok", service: "monaca-gateway" }));
+  app.all("/readyz", (c) => {
+    if (c.req.method !== "GET" && c.req.method !== "HEAD") {
+      return c.text("Method Not Allowed", 405, { Allow: "GET, HEAD" });
+    }
+    return forward(c.req.raw, new URL("/readyz", config.serverUrl));
+  });
   registerBffRoutes(app, { config, sessions, logger });
 
   for (const module of options.modules ?? [mcpDemoModule]) kernel.register(module);

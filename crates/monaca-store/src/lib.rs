@@ -344,6 +344,20 @@ impl Store {
         })
     }
 
+    /// Build a store around pre-constructed pools without connecting eagerly.
+    pub fn from_pools(control: PgPool, admin: PgPool, config: StoreConfig) -> Self {
+        Self {
+            control,
+            admin,
+            tenant_pool_size: config.tenant_pool_size.max(1),
+            tenant_pool_cache: config.tenant_pool_cache.max(1),
+            config,
+            tenants: Mutex::new(HashMap::new()),
+            pool_tick: AtomicU64::new(0),
+            stats: PoolStats::default(),
+        }
+    }
+
     /// A second tenant-pool cache over the same control and provisioning connections.
     ///
     /// The mailer uses this so its sweep of every connector tenant cannot evict the pools the

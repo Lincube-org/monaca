@@ -487,7 +487,7 @@ export interface Grant {
 }
 
 /** Audit list items are §8.1 plus the three chain fields (§5.7). */
-export type {
+import type {
   AuditActor,
   AuditChainHead,
   AuditEvent,
@@ -495,6 +495,15 @@ export type {
   AuditSubject,
   AuditSubjectType,
 } from "@monaca/ui";
+
+export type {
+  AuditActor,
+  AuditChainHead,
+  AuditEvent,
+  AuditIntegrity,
+  AuditSubject,
+  AuditSubjectType,
+};
 
 /** The management tier `/v1/me` reports; the console hides write controls below `write`. */
 export type ManagementTier = "none" | "read" | "write" | "full";
@@ -762,12 +771,29 @@ export interface UpdateClientRequest {
   custom_css?: string;
 }
 
+export interface AuditPage extends Page<AuditEvent> {
+  limit: number;
+  total: number;
+  head: AuditChainHead;
+}
+
 export interface ListAuditQuery {
   limit?: number;
   before?: number;
   grant_id?: string;
   jti?: string;
   action?: string;
+}
+
+export interface ListTenantAuditQuery {
+  limit?: number;
+  before?: number;
+  action?: string;
+  action_prefix?: string;
+  actor?: string;
+  subject?: string;
+  from?: string;
+  to?: string;
 }
 
 export interface RateLimitDefault {

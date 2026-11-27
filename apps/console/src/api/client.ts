@@ -10,8 +10,8 @@ import type {
   Agent,
   ApiResource,
   AssignOrgRoleRequest,
-  AuditEvent,
   AuditIntegrity,
+  AuditPage,
   Client,
   ClientSecret,
   Connector,
@@ -35,6 +35,7 @@ import type {
   Grant,
   ListAccountsQuery,
   ListAuditQuery,
+  ListTenantAuditQuery,
   Member,
   MessageTemplate,
   Organization,
@@ -617,14 +618,29 @@ export const httpApi: MonacaApi = {
     });
   },
 
-  listAudit(org: string, params: ListAuditQuery = {}): Promise<Page<AuditEvent>> {
-    return request<Page<AuditEvent>>(
+  listAudit(org: string, params: ListAuditQuery = {}): Promise<AuditPage> {
+    return request<AuditPage>(
       `/orgs/${encodeURIComponent(org)}/audit${query({
         limit: params.limit,
         before: params.before,
         grant_id: params.grant_id,
         jti: params.jti,
         action: params.action,
+      })}`,
+    );
+  },
+
+  listTenantAudit(params: ListTenantAuditQuery = {}): Promise<AuditPage> {
+    return request<AuditPage>(
+      `/audit${query({
+        limit: params.limit,
+        before: params.before,
+        action: params.action,
+        action_prefix: params.action_prefix,
+        actor: params.actor,
+        subject: params.subject,
+        from: params.from,
+        to: params.to,
       })}`,
     );
   },

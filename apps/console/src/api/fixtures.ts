@@ -1088,3 +1088,32 @@ export async function buildAuditLog(
   }
   return log;
 }
+
+export function isOrgOnlyAuditAction(action: string): boolean {
+  return (
+    action.startsWith("org.member.") ||
+    action.startsWith("org.role.") ||
+    action.startsWith("agent.") ||
+    action.startsWith("grant.") ||
+    action.startsWith("tool.")
+  );
+}
+
+export async function buildTenantAuditLog(
+  accounts: readonly Account[],
+  agents: readonly Agent[],
+  grants: readonly Grant[],
+): Promise<AuditLog> {
+  const log: AuditLog = { events: [], head: { seq: 0, hash: GENESIS_HASH } };
+  for (const seed of auditSeeds(accounts, agents, grants)) {
+    if (!isOrgOnlyAuditAction(seed.action)) {
+      await appendToChain(log, seed);
+    }
+  }
+
+  const report = await verifyLog(log);
+  if (!report.valid) {
+    throw new Error(`fixture tenant audit chain does not verify: ${JSON.stringify(report.first_broken)}`);
+  }
+  return log;
+}

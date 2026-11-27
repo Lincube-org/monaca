@@ -6,6 +6,8 @@
 
 use std::sync::Arc;
 
+use axum::extract::State;
+use axum::http::StatusCode;
 use axum::routing::{delete, get, patch, post};
 use axum::{Json, Router};
 use serde::Serialize;
@@ -27,6 +29,7 @@ use crate::state::AppState;
     ),
     paths(
         healthz,
+        readyz,
         version,
         crate::metrics::scrape,
         crate::management::get_rate_limits,
@@ -106,7 +109,8 @@ use crate::state::AppState;
         crate::schemas::ConnectorList,
         crate::schemas::SessionView,
         crate::schemas::SessionList,
-        crate::schemas::RevokedSessionsView
+        crate::schemas::RevokedSessionsView,
+        ReadyResponse
     ))
 )]
 pub struct ApiDoc;
@@ -724,10 +728,11 @@ pub fn openapi_value() -> serde_json::Value {
     value
 }
 
-/// `/healthz`, `/version` and the Prometheus scrape endpoint — §6.4.
+/// `/healthz`, `/readyz`, `/version` and the Prometheus scrape endpoint — §6.4.
 pub fn health_routes() -> Router<Arc<AppState>> {
     Router::new()
         .route("/healthz", get(healthz))
+        .route("/readyz", get(readyz))
         .route("/version", get(version))
         .route("/metrics", get(crate::metrics::scrape))
 }
@@ -1304,6 +1309,42 @@ pub(crate) async fn healthz() -> Json<HealthResponse> {
     Json(HealthResponse { status: "ok" })
 }
 
+/// `GET /readyz` — probes the control database (`SELECT 1`) with a short timeout.
+#[utoipa::path(
+    get,
+    path = "/readyz",
+    tag = "meta",
+    summary = "Readiness",
+    description = "Probes the control database with `SELECT 1`. Returns 200 when reachable and 503 otherwise.",
+    responses(
+        (status = 200, description = "The server and control database are ready.", body = ReadyResponse),
+        (status = 503, description = "The control database is unreachable or timed out.", body = ReadyResponse)
+    )
+)]
+pub(crate) async fn readyz(State(state): State<Arc<AppState>>) -> (StatusCode, Json<ReadyResponse>) {
+    let probe = tokio::time::timeout(
+        std::time::Duration::from_secs(2),
+        sqlx::query("SELECT 1").execute(state.store.control()),
+    )
+    .await;
+    match probe {
+        Ok(Ok(_)) => (
+            StatusCode::OK,
+            Json(ReadyResponse {
+                status: "ready",
+                db: "ok",
+            }),
+        ),
+        Ok(Err(_)) | Err(_) => (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(ReadyResponse {
+                status: "unavailable",
+                db: "error",
+            }),
+        ),
+    }
+}
+
 /// `GET /version` — the crate version, as compiled.
 #[utoipa::path(
     get,
@@ -1328,6 +1369,15 @@ pub struct HealthResponse {
     pub status: &'static str,
 }
 
+/// The `/readyz` body — §6.1.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct ReadyResponse {
+    /// `"ready"` when dependencies respond; `"unavailable"` otherwise.
+    pub status: &'static str,
+    /// `"ok"` when the control database answers `SELECT 1`; `"error"` otherwise.
+    pub db: &'static str,
+}
+
 /// The `/version` body.
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 pub struct VersionResponse {
@@ -1345,6 +1395,26 @@ mod tests {
     fn the_health_body_is_exactly_the_contract_shape() {
         let value = serde_json::to_value(HealthResponse { status: "ok" }).expect("serializes");
         assert_eq!(value, serde_json::json!({"status": "ok"}));
+    }
+
+    #[test]
+    fn the_ready_body_matches_both_contract_shapes() {
+        let ready = serde_json::to_value(ReadyResponse {
+            status: "ready",
+            db: "ok",
+        })
+        .expect("serializes");
+        assert_eq!(ready, serde_json::json!({"status": "ready", "db": "ok"}));
+
+        let unavailable = serde_json::to_value(ReadyResponse {
+            status: "unavailable",
+            db: "error",
+        })
+        .expect("serializes");
+        assert_eq!(
+            unavailable,
+            serde_json::json!({"status": "unavailable", "db": "error"})
+        );
     }
 
     #[test]

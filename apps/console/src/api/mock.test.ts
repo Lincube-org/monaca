@@ -2741,3 +2741,90 @@ describe("account security", () => {
     expect((noPasskey as ApiError).status).toBe(404);
   });
 });
+
+describe("tenant audit log (listTenantAudit)", () => {
+  it("returns total, limit, head, and filters by subject type as well as subject id", async () => {
+    const first = await mockApi.listTenantAudit({ limit: 5 });
+    expect(first.limit).toBe(5);
+    expect(first.total).toBeGreaterThanOrEqual(first.items.length);
+    expect(first.head.seq).toBeGreaterThan(0);
+    expect(first.head.hash).toMatch(/^[0-9a-f]{64}$/);
+
+    // Reading never appends an event.
+    const second = await mockApi.listTenantAudit({ limit: 5 });
+    expect(second.head).toEqual(first.head);
+    expect(second.total).toBe(first.total);
+
+    // Subject filter matches subject.type (e.g. "session") as well as subject.id.
+    const byType = await mockApi.listTenantAudit({ subject: "session" });
+    expect(byType.items.length).toBeGreaterThan(0);
+    expect(byType.items.every((e) => e.subject.type === "session" || e.subject.id === "session")).toBe(
+      true,
+    );
+
+    const sample = byType.items[0]!;
+    const byId = await mockApi.listTenantAudit({ subject: sample.subject.id });
+    expect(byId.items.some((e) => e.id === sample.id)).toBe(true);
+  });
+
+  it("supports action_prefix, actor, time bounds, clamping, cursor pagination, and rejects invalid filters", async () => {
+    const clampedHigh = await mockApi.listTenantAudit({ limit: 500 });
+    expect(clampedHigh.limit).toBe(200);
+    const clampedLow = await mockApi.listTenantAudit({ limit: 0 });
+    expect(clampedLow.limit).toBe(1);
+
+    const prefixed = await mockApi.listTenantAudit({ action_prefix: "interaction." });
+    expect(prefixed.items.length).toBeGreaterThan(0);
+    expect(prefixed.items.every((e) => e.action.startsWith("interaction."))).toBe(true);
+
+    const page1 = await mockApi.listTenantAudit({ limit: 2 });
+    expect(page1.items.length).toBe(2);
+    expect(page1.next).not.toBeNull();
+    const page2 = await mockApi.listTenantAudit({ limit: 2, before: Number(page1.next) });
+    expect(page2.items.length).toBeGreaterThan(0);
+    expect(page2.items[0]!.seq).toBeLessThan(page1.items.at(-1)!.seq);
+
+    const badTime = await mockApi
+      .listTenantAudit({ from: "not-rfc3339" })
+      .catch((error: unknown) => error);
+    expect((badTime as ApiError).status).toBe(400);
+
+    const inverted = await mockApi
+      .listTenantAudit({ from: "2026-11-28T00:00:00Z", to: "2026-11-27T00:00:00Z" })
+      .catch((error: unknown) => error);
+    expect((inverted as ApiError).status).toBe(400);
+
+    const tooLong = await mockApi
+      .listTenantAudit({ subject: "a".repeat(201) })
+      .catch((error: unknown) => error);
+    expect((tooLong as ApiError).status).toBe(400);
+  });
+
+  it("records tenant mutations and exposes real resources for grant creation", async () => {
+    const resources = await mockApi.listResources();
+    expect(resources.items.length).toBeGreaterThan(0);
+    const createdResource = await mockApi.createResource({
+      name: "Billing API",
+      identifier: "https://billing.demo.localhost",
+      scopes: ["billing:read"],
+    });
+
+    const audit = await mockApi.listTenantAudit({ action: "resource.created", limit: 10 });
+    expect(audit.items.some((e) => e.payload.identifier === createdResource.identifier)).toBe(true);
+
+    const agents = await mockApi.listAgents(ORG);
+    const members = await mockApi.listMembers(ORG);
+    const grant = await mockApi.createGrant(ORG, {
+      agent_id: agents.items[0]!.id,
+      account_id: members.items[0]!.account_id,
+      scopes: createdResource.scopes,
+      resource: createdResource.identifier,
+      expires_at: null,
+    });
+    expect(grant.resource).toBe(createdResource.identifier);
+    expect(grant.scopes).toEqual(["billing:read"]);
+
+    await mockApi.revokeGrant(ORG, grant.id);
+    await mockApi.deleteResource(createdResource.id);
+  });
+});

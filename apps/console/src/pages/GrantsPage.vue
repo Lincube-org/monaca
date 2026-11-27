@@ -1,7 +1,12 @@
 <script setup lang="ts">
 import {
+  Alert,
+  AlertDescription,
+  AlertTitle,
   Badge,
   Button,
+  Card,
+  CardContent,
   Dialog,
   DialogContent,
   DialogDescription,
@@ -19,15 +24,30 @@ import {
   toast,
 } from "@monaca/ui";
 import { Plus, RefreshCw, Trash2 } from "lucide-vue-next";
-import { computed, ref } from "vue";
+import { computed, ref, watch } from "vue";
+import { RouterLink } from "vue-router";
 
 import { describeError } from "@/api/contract";
-import { DEMO_RESOURCE } from "@/api/fixtures";
 import type { Grant, OrgRole } from "@/api/types";
 import PageHeader from "@/components/PageHeader.vue";
 import QueryBoundary from "@/components/QueryBoundary.vue";
 import { t } from "@/i18n";
-import { useAgents, useCreateGrant, useGrants, useMembers, useRevokeGrant } from "@/queries";
+import { canWriteManagement } from "@/lib/audit-filters";
+import {
+  defaultResourceIdentifier,
+  resolveSelectedResource,
+  syncScopesForResource,
+  validateGrantSubmission,
+} from "@/lib/grant-form";
+import {
+  useAgents,
+  useCreateGrant,
+  useGrants,
+  useMembers,
+  useResources,
+  useRevokeGrant,
+  useSession,
+} from "@/queries";
 import { useUiStore } from "@/stores/ui";
 
 /**
@@ -38,15 +58,19 @@ import { useUiStore } from "@/stores/ui";
  * status badge rather than disappearing — "why did this token fail" is answered by what is still on
  * screen, and a console that hides revoked grants makes that question unanswerable.
  *
- * The expiry filter is a status filter, not a date picker: in practice people ask "what is active",
- * not "what expired between the 3rd and the 9th".
+ * Resource audiences and selectable scopes come dynamically from `GET /v1/resources` (`useResources`).
+ * If zero API resources are registered, grant creation is blocked with a CTA to `/resources`.
  */
 const ui = useUiStore();
 const org = computed(() => ui.org);
 
+const session = useSession();
+const canWrite = computed(() => canWriteManagement(session.data.value?.management));
+
 const grants = useGrants(org);
 const agents = useAgents(org);
 const members = useMembers(org);
+const resources = useResources();
 const createGrant = useCreateGrant(org);
 const revokeGrant = useRevokeGrant(org);
 
@@ -56,13 +80,11 @@ const statusFilter = ref<StatusFilter>("active");
 const open = ref(false);
 const agentId = ref("");
 const accountId = ref("");
-const scopes = ref<string[]>(["tools:read"]);
-const resource = ref(DEMO_RESOURCE);
+const resource = ref("");
+const scopes = ref<string[]>([]);
 const formError = ref<string | null>(null);
 
 const revokeTarget = ref<Grant | null>(null);
-
-const AVAILABLE_SCOPES = ["tools:read", "tools:write"] as const;
 
 function statusOf(grant: Grant): StatusFilter {
   if (grant.revoked_at !== null) return "revoked";
@@ -94,12 +116,28 @@ const counts = computed(() => {
 
 const agentOptions = computed(() => agents.data.value?.items ?? []);
 const memberOptions = computed(() => members.data.value?.items ?? []);
+const resourceOptions = computed(() => resources.data.value?.items ?? []);
+const hasResources = computed(() => resourceOptions.value.length > 0);
+const resourcesMissing = computed(
+  () => !resources.isPending.value && !resources.error.value && !hasResources.value,
+);
+const selectedResource = computed(() =>
+  resolveSelectedResource(resourceOptions.value, resource.value),
+);
+const availableScopes = computed(() => selectedResource.value?.scopes ?? []);
+
+watch(selectedResource, (next) => {
+  scopes.value = syncScopesForResource(next, scopes.value);
+});
 
 function openDialog(): void {
+  if (!canWrite.value || !hasResources.value) return;
   agentId.value = agentOptions.value[0]?.id ?? "";
   accountId.value = memberOptions.value[0]?.account_id ?? "";
-  scopes.value = ["tools:read"];
-  resource.value = DEMO_RESOURCE;
+  const initialResourceId = defaultResourceIdentifier(resourceOptions.value);
+  resource.value = initialResourceId;
+  const initialResource = resolveSelectedResource(resourceOptions.value, initialResourceId);
+  scopes.value = syncScopesForResource(initialResource, []);
   formError.value = null;
   open.value = true;
 }
@@ -111,12 +149,27 @@ function toggleScope(scope: string): void {
 }
 
 async function submit(): Promise<void> {
-  if (scopes.value.length === 0) {
-    formError.value = "A grant needs at least one scope.";
-    return;
-  }
-  if (!/^https?:\/\//.test(resource.value)) {
-    formError.value = "The resource must be an absolute http(s) URL.";
+  const validation = validateGrantSubmission({
+    canWrite: canWrite.value,
+    resources: resourceOptions.value,
+    agentId: agentId.value,
+    accountId: accountId.value,
+    resourceIdentifier: resource.value,
+    scopes: scopes.value,
+  });
+  if (!validation.ok) {
+    formError.value =
+      validation.reason === "read_only"
+        ? t("tenant.readOnlyHint")
+        : validation.reason === "no_resources"
+          ? t("grants.noResourcesHint")
+          : validation.reason === "missing_agent"
+            ? t("grants.missingAgent")
+            : validation.reason === "missing_account"
+              ? t("grants.missingAccount")
+              : validation.reason === "unknown_resource"
+                ? t("grants.unknownResource")
+                : t("grants.noScopes");
     return;
   }
   formError.value = null;
@@ -125,11 +178,11 @@ async function submit(): Promise<void> {
     await createGrant.mutateAsync({
       agent_id: agentId.value,
       account_id: accountId.value,
-      scopes: scopes.value,
-      resource: resource.value,
+      scopes: validation.scopes,
+      resource: validation.resource.identifier,
       expires_at: null,
     });
-    toast({ title: t("grants.statusActive"), variant: "success", description: scopes.value.join(" ") });
+    toast({ title: t("grants.statusActive"), variant: "success", description: validation.scopes.join(" ") });
     open.value = false;
   } catch (error) {
     formError.value = describeError(error).title;
@@ -137,6 +190,7 @@ async function submit(): Promise<void> {
 }
 
 async function confirmRevoke(): Promise<void> {
+  if (!canWrite.value) return;
   const grant = revokeTarget.value;
   if (!grant) return;
   try {
@@ -175,12 +229,33 @@ const roleOf = (id: string): OrgRole | undefined =>
           <RefreshCw :class="grants.isFetching.value ? 'animate-spin' : ''" />
           {{ t('common.refresh') }}
         </Button>
-        <Button variant="primary" size="sm" @click="openDialog">
+        <Button variant="primary" size="sm" :disabled="!canWrite || !hasResources" @click="openDialog">
           <Plus />
           {{ t('grants.title') }}
         </Button>
       </template>
     </PageHeader>
+
+    <Card v-if="!canWrite">
+      <CardContent class="pt-4 text-[13px] text-ink-muted">
+        <Badge variant="muted">{{ t("tenant.readOnly") }}</Badge>
+        <span class="ml-2">{{ t("tenant.readOnlyHint") }}</span>
+      </CardContent>
+    </Card>
+
+    <Alert v-if="resourcesMissing" variant="warn">
+      <div class="flex w-full flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <AlertTitle>{{ t("grants.noResources") }}</AlertTitle>
+          <AlertDescription>{{ t("grants.noResourcesHint") }}</AlertDescription>
+        </div>
+        <Button as-child variant="secondary" size="sm">
+          <RouterLink :to="{ name: 'resources' }">
+            {{ t("grants.registerResource") }}
+          </RouterLink>
+        </Button>
+      </div>
+    </Alert>
 
     <!-- Status as a segmented row, since there are exactly four states and no free-text need. -->
     <div class="flex flex-wrap items-center gap-1.5" role="group" :aria-label="t('grants.filterStatus')">
@@ -250,6 +325,7 @@ const roleOf = (id: string): OrgRole | undefined =>
                 v-if="statusOf(grant) === 'active'"
                 variant="ghost"
                 size="icon-sm"
+                :disabled="!canWrite"
                 :aria-label="t('grants.revoke')"
                 @click="revokeTarget = grant"
               >
@@ -269,7 +345,24 @@ const roleOf = (id: string): OrgRole | undefined =>
           <DialogDescription>{{ t('grants.emptyHint') }}</DialogDescription>
         </DialogHeader>
 
-        <form class="flex flex-col gap-3.5" @submit.prevent="submit">
+        <div v-if="!hasResources" class="flex flex-col gap-3 py-2">
+          <Alert variant="warn">
+            <div>
+              <AlertTitle>{{ t('grants.noResources') }}</AlertTitle>
+              <AlertDescription>{{ t('grants.noResourcesHint') }}</AlertDescription>
+            </div>
+          </Alert>
+          <DialogFooter>
+            <Button variant="ghost" type="button" @click="open = false">{{ t('common.cancel') }}</Button>
+            <Button as-child variant="primary">
+              <RouterLink :to="{ name: 'resources' }" @click="open = false">
+                {{ t('grants.registerResource') }}
+              </RouterLink>
+            </Button>
+          </DialogFooter>
+        </div>
+
+        <form v-else class="flex flex-col gap-3.5" @submit.prevent="submit">
           <div class="flex flex-col gap-1.5">
             <label class="text-[12px] font-medium text-ink-muted" for="grant-agent">{{ t('grants.agent') }}</label>
             <NativeSelect id="grant-agent" v-model="agentId">
@@ -288,11 +381,23 @@ const roleOf = (id: string): OrgRole | undefined =>
             </NativeSelect>
           </div>
 
+          <div class="flex flex-col gap-1.5">
+            <label class="text-[12px] font-medium text-ink-muted" for="grant-resource">
+              {{ t('grants.resource') }}
+            </label>
+            <NativeSelect id="grant-resource" v-model="resource" :disabled="!hasResources">
+              <option v-for="res in resourceOptions" :key="res.id" :value="res.identifier">
+                {{ res.name }} ({{ res.identifier }})
+              </option>
+            </NativeSelect>
+            <p class="text-[11.5px] text-ink-faint">{{ t('grants.resourceSelectHint') }}</p>
+          </div>
+
           <fieldset class="flex flex-col gap-1.5 border-0 p-0">
             <legend class="mb-1.5 text-[12px] font-medium text-ink-muted">{{ t('grants.scopes') }}</legend>
-            <div class="flex flex-wrap gap-1.5">
+            <div v-if="availableScopes.length > 0" class="flex flex-wrap gap-1.5">
               <button
-                v-for="scope in AVAILABLE_SCOPES"
+                v-for="scope in availableScopes"
                 :key="scope"
                 type="button"
                 :aria-pressed="scopes.includes(scope)"
@@ -302,25 +407,23 @@ const roleOf = (id: string): OrgRole | undefined =>
                 <ScopeBadge :scope="scope" :state="scopes.includes(scope) ? 'granted' : 'dropped'" />
               </button>
             </div>
+            <p v-else class="text-[12px] text-ink-faint">
+              {{ t('grants.noResourceScopes') }}
+              <RouterLink :to="{ name: 'resources' }" class="ml-1 underline" @click="open = false">
+                {{ t('grants.registerResource') }}
+              </RouterLink>
+            </p>
           </fieldset>
-
-          <div class="flex flex-col gap-1.5">
-            <label class="text-[12px] font-medium text-ink-muted" for="grant-resource">
-              {{ t('grants.resource') }}
-            </label>
-            <input
-              id="grant-resource"
-              v-model="resource"
-              class="mono-data h-8 w-full rounded-md border border-rule bg-surface px-2.5 text-[12.5px] text-ink focus-visible:border-brand"
-              spellcheck="false"
-            />
-          </div>
 
           <p v-if="formError" class="text-[12.5px] text-deny">{{ formError }}</p>
 
           <DialogFooter>
             <Button variant="ghost" type="button" @click="open = false">{{ t('common.cancel') }}</Button>
-            <Button variant="primary" type="submit" :disabled="createGrant.isPending.value">
+            <Button
+              variant="primary"
+              type="submit"
+              :disabled="!canWrite || !hasResources || availableScopes.length === 0 || createGrant.isPending.value"
+            >
               {{ createGrant.isPending.value ? t('common.saving') : t('common.yes') }}
             </Button>
           </DialogFooter>
@@ -342,7 +445,7 @@ const roleOf = (id: string): OrgRole | undefined =>
         </DialogHeader>
         <DialogFooter>
           <Button variant="ghost" @click="revokeTarget = null">{{ t('common.cancel') }}</Button>
-          <Button variant="danger" :disabled="revokeGrant.isPending.value" @click="confirmRevoke">
+          <Button variant="danger" :disabled="!canWrite || revokeGrant.isPending.value" @click="confirmRevoke">
             <Trash2 />
             {{ t('grants.revoke') }}
           </Button>

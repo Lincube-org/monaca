@@ -9,8 +9,8 @@ import type {
   Agent,
   ApiResource,
   AssignOrgRoleRequest,
-  AuditEvent,
   AuditIntegrity,
+  AuditPage,
   Client,
   ClientSecret,
   Connector,
@@ -34,6 +34,7 @@ import type {
   Grant,
   ListAccountsQuery,
   ListAuditQuery,
+  ListTenantAuditQuery,
   Member,
   MessageTemplate,
   Organization,
@@ -278,7 +279,8 @@ export interface MonacaApi {
   createGrant(org: string, body: CreateGrantRequest): Promise<Grant>;
   revokeGrant(org: string, grantId: string): Promise<void>;
 
-  listAudit(org: string, query?: ListAuditQuery): Promise<Page<AuditEvent>>;
+  listAudit(org: string, query?: ListAuditQuery): Promise<AuditPage>;
+  listTenantAudit(query?: ListTenantAuditQuery): Promise<AuditPage>;
   verifyAudit(org: string, from?: number, to?: number): Promise<AuditIntegrity>;
 }
 

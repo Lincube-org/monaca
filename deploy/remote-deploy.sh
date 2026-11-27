@@ -35,12 +35,13 @@ compose() {
 env_value() {
   local name="$1" value
   value="${!name:-}"
+  value="${value%$'\r'}"
   if [ -n "$value" ]; then
     printf '%s' "$value"
     return 0
   fi
   if [ -f .env ]; then
-    value="$(sed -n "s/^${name}=//p" .env | tail -n 1)"
+    value="$(sed -n "s/^${name}=//p" .env | tail -n 1 | tr -d '\r')"
     value="${value%\"}"
     value="${value#\"}"
     value="${value%\'}"
@@ -49,14 +50,18 @@ env_value() {
   fi
 }
 
-: "${MONACA_SERVER_IMAGE:?MONACA_SERVER_IMAGE must be set (ghcr.io/<owner>/monaca-server:<sha>)}"
-: "${MONACA_GATEWAY_IMAGE:?MONACA_GATEWAY_IMAGE must be set (ghcr.io/<owner>/monaca-gateway:<sha>)}"
-
 if [ ! -f .env ]; then
   echo "remote-deploy: no .env in $(pwd)." >&2
   echo "  deploy-dev.yml writes it from the DEPLOY_ENV_FILE secret; see deploy/README.md." >&2
   exit 1
 fi
+
+MONACA_SERVER_IMAGE="$(env_value MONACA_SERVER_IMAGE)"
+MONACA_GATEWAY_IMAGE="$(env_value MONACA_GATEWAY_IMAGE)"
+export MONACA_SERVER_IMAGE MONACA_GATEWAY_IMAGE
+
+: "${MONACA_SERVER_IMAGE:?MONACA_SERVER_IMAGE must be set (ghcr.io/<owner>/monaca-server:<sha>)}"
+: "${MONACA_GATEWAY_IMAGE:?MONACA_GATEWAY_IMAGE must be set (ghcr.io/<owner>/monaca-gateway:<sha>)}"
 
 target_env="$(env_value MONACA_ENV)"
 target_env="${target_env:-dev}"

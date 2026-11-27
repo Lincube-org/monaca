@@ -436,7 +436,9 @@ pub fn classify(path: &str) -> (String, &'static str) {
     match parts.first() {
         Some(&"v1") => ("-".to_owned(), "management"),
         Some(&"internal") => ("-".to_owned(), "internal"),
-        Some(&"healthz") | Some(&"version") | Some(&"metrics") => ("-".to_owned(), "meta"),
+        Some(&"healthz") | Some(&"readyz") | Some(&"version") | Some(&"metrics") => {
+            ("-".to_owned(), "meta")
+        }
         _ => ("-".to_owned(), "other"),
     }
 }

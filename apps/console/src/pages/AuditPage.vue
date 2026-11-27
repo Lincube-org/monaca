@@ -1,64 +1,149 @@
 <script setup lang="ts">
-import { AuditTimeline, Button, NativeSelect, toast } from "@monaca/ui";
+import {
+  AuditTimeline,
+  Badge,
+  Button,
+  Card,
+  CardContent,
+  Input,
+  Label,
+  M0_ACTIONS,
+  NativeSelect,
+  truncateHash,
+  toast,
+} from "@monaca/ui";
 import { RefreshCw, ShieldCheck } from "lucide-vue-next";
 import { computed, ref, watch } from "vue";
 
 import { api } from "@/api";
 import { describeError } from "@/api/contract";
-import type { AuditEvent } from "@/api/types";
+import type { AuditEvent, ListTenantAuditQuery } from "@/api/types";
 import PageHeader from "@/components/PageHeader.vue";
 import QueryBoundary from "@/components/QueryBoundary.vue";
 import { t } from "@/i18n";
-import { useAudit, useGrants, useVerifyAudit } from "@/queries";
+import {
+  EMPTY_TENANT_AUDIT_FILTERS,
+  buildTenantAuditQuery,
+  canReadManagement,
+  canWriteManagement,
+  hasActiveTenantFilters,
+  type AuditScope,
+  type TenantAuditFilterDraft,
+} from "@/lib/audit-filters";
+import { useAudit, useGrants, useSession, useTenantAudit, useVerifyAudit } from "@/queries";
 import { useUiStore } from "@/stores/ui";
-import { M0_ACTIONS } from "@monaca/ui";
 
 /**
  * Audit.
  *
- * The timeline is the page: the chain link is the structure, so there is no table here. Above it sit
- * the two things a reader needs before trusting what they see — the action filter, which makes gaps
- * in the chain expected (and the timeline says so rather than showing them as breaks), and the
- * verify button, which is the only authority on whether the chain is intact.
+ * Two scopes share one append-only timeline presentation:
+ * - `org` reads `GET /v1/orgs/{org}/audit` and exposes `GET /v1/orgs/{org}/audit/verify`.
+ * - `tenant` reads `GET /v1/audit` with `action`, `action_prefix`, `actor`, `subject`, `from`, `to`
+ *   filters, `total` count, and `head` sequence/hash telemetry.
  *
- * Paging follows the contract exactly: `GET /v1/orgs/{org}/audit` takes `before=<seq>` and returns
- * `next` as the seq to pass back. The first page is a query (so it is cached, invalidated after
- * writes, and shared with the Overview page); older pages accumulate here, because they are
- * append-only history that cannot change and therefore does not belong in a cache.
+ * Both are strictly read-only (`management:read` or higher); reading never appends an audit event.
  */
 const PAGE_SIZE = 50;
 
 const ui = useUiStore();
 const org = computed(() => ui.org);
+const tenant = computed(() => ui.tenant);
 
+const session = useSession();
+const managementTier = computed(() => session.data.value?.management ?? "none");
+const canRead = computed(() => canReadManagement(managementTier.value));
+const canWrite = computed(() => canWriteManagement(managementTier.value));
+
+const scope = ref<AuditScope>("org");
 const action = ref("");
-const firstPage = useAudit(org, computed(() => ({ action: action.value || undefined, limit: PAGE_SIZE })));
+
+const tenantDraft = ref<TenantAuditFilterDraft>({ ...EMPTY_TENANT_AUDIT_FILTERS });
+const appliedTenantQuery = ref<ListTenantAuditQuery>({ limit: PAGE_SIZE });
+const filterError = ref<string | null>(null);
+
+const orgFirstPage = useAudit(
+  org,
+  computed(() => ({ action: action.value || undefined, limit: PAGE_SIZE })),
+  computed(() => scope.value === "org" && canRead.value),
+);
+const tenantFirstPage = useTenantAudit(
+  appliedTenantQuery,
+  computed(() => scope.value === "tenant" && canRead.value),
+);
 const grants = useGrants(org);
 const verify = useVerifyAudit(org);
 
-/** Older pages, oldest last. Cleared whenever the filter changes, since they belong to it. */
+const activeFirstPage = computed(() => (scope.value === "org" ? orgFirstPage : tenantFirstPage));
+
+/** Older pages, oldest last. Cleared whenever the scope, org, or filter changes. */
 const older = ref<AuditEvent[]>([]);
 const olderCursor = ref<number | null>(null);
 const loadingOlder = ref(false);
 
-watch(action, () => {
+function resetOlder(): void {
   older.value = [];
   olderCursor.value = null;
+}
+
+watch([scope, org, action, appliedTenantQuery], () => {
+  resetOlder();
 });
 
 const events = computed(() => {
-  const first = firstPage.data.value?.items ?? [];
+  const first = activeFirstPage.value.data.value?.items ?? [];
   const seen = new Set(first.map((event) => event.id));
   return [...first, ...older.value.filter((event) => !seen.has(event.id))];
 });
 
 /** The cursor for the next fetch: the first page's `next`, or the last older page's. */
 const nextCursor = computed(() => {
-  if (older.value.length === 0) return firstPage.data.value?.next ?? null;
+  if (older.value.length === 0) return activeFirstPage.value.data.value?.next ?? null;
   return olderCursor.value;
 });
 
 const hasMore = computed(() => nextCursor.value !== null && events.value.length > 0);
+
+const isFiltered = computed(() =>
+  scope.value === "org" ? action.value !== "" : hasActiveTenantFilters(appliedTenantQuery.value),
+);
+
+const headerStats = computed(() => {
+  const page = activeFirstPage.value.data.value;
+  const stats = [t("audit.count", { count: events.value.length })];
+  if (page) {
+    stats.push(t("audit.totalCount", { count: page.total }));
+    stats.push(
+      t("audit.chainHead", {
+        seq: page.head.seq,
+        hash: truncateHash(page.head.hash),
+      }),
+    );
+  }
+  return stats;
+});
+
+function applyTenantFilters(): void {
+  const result = buildTenantAuditQuery(tenantDraft.value, PAGE_SIZE);
+  if (!result.ok) {
+    filterError.value =
+      result.error === "invalid_from"
+        ? t("audit.invalidFrom")
+        : result.error === "invalid_to"
+          ? t("audit.invalidTo")
+          : result.error === "inverted_window"
+            ? t("audit.invertedWindow")
+            : t("audit.filterTooLong");
+    return;
+  }
+  filterError.value = null;
+  appliedTenantQuery.value = result.query;
+}
+
+function clearTenantFilters(): void {
+  tenantDraft.value = { ...EMPTY_TENANT_AUDIT_FILTERS };
+  filterError.value = null;
+  appliedTenantQuery.value = { limit: PAGE_SIZE };
+}
 
 async function loadOlder(): Promise<void> {
   const cursor = nextCursor.value;
@@ -66,11 +151,18 @@ async function loadOlder(): Promise<void> {
 
   loadingOlder.value = true;
   try {
-    const page = await api.listAudit(org.value, {
-      action: action.value || undefined,
-      before: Number(cursor),
-      limit: PAGE_SIZE,
-    });
+    const page =
+      scope.value === "org"
+        ? await api.listAudit(org.value, {
+            action: action.value || undefined,
+            before: Number(cursor),
+            limit: PAGE_SIZE,
+          })
+        : await api.listTenantAudit({
+            ...appliedTenantQuery.value,
+            before: Number(cursor),
+            limit: PAGE_SIZE,
+          });
     older.value = [...older.value, ...page.items];
     olderCursor.value = page.next === null ? null : Number(page.next);
   } catch (error) {
@@ -81,6 +173,7 @@ async function loadOlder(): Promise<void> {
 }
 
 async function runVerify(): Promise<void> {
+  if (scope.value !== "org") return;
   try {
     const result = await verify.mutateAsync();
     toast({
@@ -99,9 +192,8 @@ async function runVerify(): Promise<void> {
 }
 
 function refresh(): void {
-  older.value = [];
-  olderCursor.value = null;
-  void firstPage.refetch();
+  resetOlder();
+  void activeFirstPage.value.refetch();
 }
 </script>
 
@@ -109,22 +201,66 @@ function refresh(): void {
   <div class="flex flex-col gap-5">
     <PageHeader
       :title="t('audit.title')"
-      :subtitle="t('audit.subtitle', { org })"
-      :stats="[t('audit.count', { count: events.length })]"
+      :subtitle="scope === 'org' ? t('audit.subtitle', { org }) : t('audit.subtitleTenant', { tenant })"
+      :stats="headerStats"
     >
       <template #actions>
-        <Button variant="ghost" size="sm" @click="refresh">
-          <RefreshCw :class="firstPage.isFetching.value ? 'animate-spin' : ''" />
+        <Button variant="ghost" size="sm" :disabled="!canRead" @click="refresh">
+          <RefreshCw :class="activeFirstPage.isFetching.value ? 'animate-spin' : ''" />
           {{ t('common.refresh') }}
         </Button>
-        <Button variant="primary" size="sm" :disabled="verify.isPending.value" @click="runVerify">
+        <Button
+          v-if="scope === 'org'"
+          variant="primary"
+          size="sm"
+          :disabled="!canRead || verify.isPending.value"
+          @click="runVerify"
+        >
           <ShieldCheck />
           {{ verify.isPending.value ? t('audit.verifying') : t('audit.verify') }}
         </Button>
       </template>
     </PageHeader>
 
-    <div class="flex flex-wrap items-center gap-2.5">
+    <Card v-if="!canRead">
+      <CardContent class="pt-4 text-[13px] text-ink-muted">
+        <Badge variant="muted">{{ t('tenant.noAccess') }}</Badge>
+        <span class="ml-2">{{ t('tenant.readOnlyHint') }}</span>
+      </CardContent>
+    </Card>
+    <Card v-else-if="!canWrite">
+      <CardContent class="pt-4 text-[13px] text-ink-muted">
+        <Badge variant="muted">{{ t('tenant.readOnly') }}</Badge>
+        <span class="ml-2">{{ t('tenant.readOnlyHint') }}</span>
+      </CardContent>
+    </Card>
+
+    <div class="flex flex-wrap items-center justify-between gap-3">
+      <div class="flex items-center gap-1.5" role="group" :aria-label="t('audit.scope')">
+        <Button
+          :variant="scope === 'org' ? 'secondary' : 'ghost'"
+          size="xs"
+          :aria-pressed="scope === 'org'"
+          @click="scope = 'org'"
+        >
+          {{ t('audit.scopeOrg') }}
+        </Button>
+        <Button
+          :variant="scope === 'tenant' ? 'secondary' : 'ghost'"
+          size="xs"
+          :aria-pressed="scope === 'tenant'"
+          @click="scope = 'tenant'"
+        >
+          {{ t('audit.scopeTenant') }}
+        </Button>
+      </div>
+
+      <span v-if="scope === 'tenant'" class="text-[12px] text-ink-faint">
+        {{ t('audit.tenantVerifyNote') }}
+      </span>
+    </div>
+
+    <div v-if="scope === 'org'" class="flex flex-wrap items-center gap-2.5">
       <label class="sr-only" for="audit-action">{{ t('audit.filterAction') }}</label>
       <NativeSelect id="audit-action" class="w-60" :model-value="action" @update:model-value="action = $event">
         <option value="">{{ t('audit.filterAll') }}</option>
@@ -136,18 +272,98 @@ function refresh(): void {
       </span>
     </div>
 
+    <form
+      v-else
+      class="grid grid-cols-1 gap-3 rounded-lg border border-rule bg-surface p-3.5 sm:grid-cols-2 lg:grid-cols-3"
+      @submit.prevent="applyTenantFilters"
+    >
+      <div class="flex flex-col gap-1">
+        <Label for="tenant-audit-action">{{ t('audit.filterAction') }}</Label>
+        <Input
+          id="tenant-audit-action"
+          v-model="tenantDraft.action"
+          placeholder="account.suspended"
+          spellcheck="false"
+        />
+      </div>
+
+      <div class="flex flex-col gap-1">
+        <Label for="tenant-audit-action-prefix">{{ t('audit.filterActionPrefix') }}</Label>
+        <Input
+          id="tenant-audit-action-prefix"
+          v-model="tenantDraft.action_prefix"
+          :placeholder="t('audit.filterActionPrefixPlaceholder')"
+          spellcheck="false"
+        />
+      </div>
+
+      <div class="flex flex-col gap-1">
+        <Label for="tenant-audit-actor">{{ t('audit.filterActor') }}</Label>
+        <Input
+          id="tenant-audit-actor"
+          v-model="tenantDraft.actor"
+          :placeholder="t('audit.filterActorPlaceholder')"
+          spellcheck="false"
+        />
+      </div>
+
+      <div class="flex flex-col gap-1">
+        <Label for="tenant-audit-subject">{{ t('audit.filterSubject') }}</Label>
+        <Input
+          id="tenant-audit-subject"
+          v-model="tenantDraft.subject"
+          :placeholder="t('audit.filterSubjectPlaceholder')"
+          spellcheck="false"
+        />
+      </div>
+
+      <div class="flex flex-col gap-1">
+        <Label for="tenant-audit-from">{{ t('audit.filterFrom') }}</Label>
+        <Input
+          id="tenant-audit-from"
+          v-model="tenantDraft.from"
+          placeholder="2026-11-27T00:00:00Z"
+          spellcheck="false"
+        />
+      </div>
+
+      <div class="flex flex-col gap-1">
+        <Label for="tenant-audit-to">{{ t('audit.filterTo') }}</Label>
+        <Input
+          id="tenant-audit-to"
+          v-model="tenantDraft.to"
+          placeholder="2026-11-28T00:00:00Z"
+          spellcheck="false"
+        />
+      </div>
+
+      <div class="flex flex-wrap items-center justify-between gap-2 sm:col-span-2 lg:col-span-3">
+        <p v-if="filterError" class="text-[12.5px] text-deny">{{ filterError }}</p>
+        <span v-else class="text-[12px] text-ink-faint" />
+        <div class="flex items-center gap-2">
+          <Button type="button" variant="ghost" size="sm" @click="clearTenantFilters">
+            {{ t('audit.clearFilters') }}
+          </Button>
+          <Button type="submit" variant="primary" size="sm" :disabled="!canRead">
+            {{ t('audit.applyFilters') }}
+          </Button>
+        </div>
+      </div>
+    </form>
+
     <QueryBoundary
-      :loading="firstPage.isPending.value"
-      :error="firstPage.error.value"
+      v-if="canRead"
+      :loading="activeFirstPage.isPending.value"
+      :error="activeFirstPage.error.value"
       :empty="events.length === 0"
       :empty-title="t('audit.empty')"
-      :empty-hint="t('audit.emptyHint')"
-      :on-retry="() => firstPage.refetch()"
+      :empty-hint="scope === 'org' ? t('audit.emptyHint') : t('audit.emptyTenantHint')"
+      :on-retry="() => activeFirstPage.refetch()"
     >
       <AuditTimeline
         :events="events"
-        :integrity="verify.data.value"
-        :filtered="action !== ''"
+        :integrity="scope === 'org' ? verify.data.value : undefined"
+        :filtered="isFiltered"
       />
 
       <div v-if="hasMore" class="flex justify-center pt-4">

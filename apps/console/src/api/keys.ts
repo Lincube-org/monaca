@@ -1,4 +1,4 @@
-import type { ListAuditQuery } from "./types";
+import type { ListAuditQuery, ListTenantAuditQuery } from "./types";
 
 /**
  * TanStack Query keys.
@@ -62,11 +62,12 @@ export const queryKeys = {
   grants: (org: string) => ["grants", org] as const,
 
   audit: (org: string, query: ListAuditQuery = {}) => ["audit", org, normalize(query)] as const,
+  tenantAudit: (query: ListTenantAuditQuery = {}) => ["tenant-audit", normalize(query)] as const,
   auditVerify: (org: string) => ["audit", org, "verify"] as const,
 };
 
 /** Drop undefined members so `{}` and `{limit: undefined}` are the same cache entry. */
-function normalize(query: ListAuditQuery): Record<string, string | number> {
+function normalize(query: ListAuditQuery | ListTenantAuditQuery): Record<string, string | number> {
   const out: Record<string, string | number> = {};
   for (const [key, value] of Object.entries(query)) {
     if (value !== undefined) out[key] = value;

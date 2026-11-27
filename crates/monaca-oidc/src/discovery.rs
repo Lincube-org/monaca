@@ -78,8 +78,8 @@ impl DiscoveryDocument {
             "revocation_endpoint": self.revocation_endpoint(),
             "pushed_authorization_request_endpoint": self.pushed_authorization_request_endpoint(),
             "end_session_endpoint": self.end_session_endpoint(),
-            "frontchannel_logout_supported": true,
-            "frontchannel_logout_session_supported": true,
+            "frontchannel_logout_supported": false,
+            "frontchannel_logout_session_supported": false,
             "jwks_uri": self.jwks_uri(),
             "response_types_supported": ["code"],
             "grant_types_supported": ["authorization_code", "refresh_token", "client_credentials"],
@@ -144,7 +144,8 @@ mod tests {
             value["end_session_endpoint"],
             "http://localhost:8080/t/demo/oauth2/end-session"
         );
-        assert_eq!(value["frontchannel_logout_supported"], json!(true));
+        assert_eq!(value["frontchannel_logout_supported"], json!(false));
+        assert_eq!(value["frontchannel_logout_session_supported"], json!(false));
         assert_eq!(value["dpop_signing_alg_values_supported"], json!(["ES256"]));
         assert_eq!(
             value["prompt_values_supported"],

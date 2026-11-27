@@ -93,7 +93,7 @@ pub struct TenantAuditQuery {
     pub action_prefix: Option<String>,
     /// A typed actor id, such as `acc_…`, `cli_…` or `agt_…`.
     pub actor: Option<String>,
-    /// The exact `subject.id` string.
+    /// The exact `subject.id` or `subject.type` string.
     pub subject: Option<String>,
     /// Inclusive lower time bound, RFC 3339.
     pub from: Option<String>,

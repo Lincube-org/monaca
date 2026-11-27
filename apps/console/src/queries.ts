@@ -13,8 +13,8 @@ import type {
   Agent,
   ApiResource,
   AssignOrgRoleRequest,
-  AuditEvent,
   AuditIntegrity,
+  AuditPage,
   Client,
   ClientSecret,
   Connector,
@@ -38,6 +38,7 @@ import type {
   Grant,
   MessageTemplate,
   ListAuditQuery,
+  ListTenantAuditQuery,
   Member,
   Organization,
   OrganizationEmailDomain,
@@ -912,10 +913,24 @@ export function useGrants(org: OrgRef): UseQueryReturnType<Page<Grant>, Error> {
 export function useAudit(
   org: OrgRef,
   query: MaybeRefOrGetter<ListAuditQuery> = {},
-): UseQueryReturnType<Page<AuditEvent>, Error> {
+  enabled: MaybeRefOrGetter<boolean> = true,
+): UseQueryReturnType<AuditPage, Error> {
   return useQuery({
     queryKey: computed(() => queryKeys.audit(orgValue(org), toValue(query))),
     queryFn: () => api.listAudit(orgValue(org), toValue(query)),
+    enabled,
+    staleTime: STALE.fast,
+  });
+}
+
+export function useTenantAudit(
+  query: MaybeRefOrGetter<ListTenantAuditQuery> = {},
+  enabled: MaybeRefOrGetter<boolean> = true,
+): UseQueryReturnType<AuditPage, Error> {
+  return useQuery({
+    queryKey: computed(() => queryKeys.tenantAudit(toValue(query))),
+    queryFn: () => api.listTenantAudit(toValue(query)),
+    enabled,
     staleTime: STALE.fast,
   });
 }
@@ -1095,7 +1110,8 @@ function invalidateAudit(client: ReturnType<typeof useQueryClient>, org: string)
   void client.invalidateQueries({ queryKey: ["audit", org], exact: false });
 }
 
-/** Client writes are tenant-level, so every org's audit view may have gained an entry. */
+/** Client writes are tenant-level, so every org's audit view and the tenant audit log may have gained an entry. */
 function invalidateTenantAudit(client: ReturnType<typeof useQueryClient>): void {
   void client.invalidateQueries({ queryKey: ["audit"], exact: false });
+  void client.invalidateQueries({ queryKey: ["tenant-audit"], exact: false });
 }
