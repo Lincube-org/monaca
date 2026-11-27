@@ -643,6 +643,45 @@ async fn r1_06_signing_key_rotation_overlap_retire_and_multi_instance_cache() {
     assert_eq!(retire_json["state"], "retired");
     assert_eq!(state.jwks(&tenant).await.expect("jwks").len(), 1);
 
+    // Token signed by the retired first key is now rejected 401.
+    let stale_call = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/v1/signing-keys")
+                .header("authorization", format!("Bearer {admin_token}"))
+                .body(Body::empty())
+                .expect("req"),
+        )
+        .await
+        .expect("resp");
+    assert_eq!(stale_call.status(), StatusCode::UNAUTHORIZED);
+
+    // Mint a fresh admin token under the new active key for subsequent calls.
+    let active_key = state.signing_key(&tenant).await.expect("active key");
+    let now = state.now().unix_timestamp();
+    let admin_token2 = active_key
+        .sign(
+            "at+jwt",
+            &monaca_oidc::AccessTokenClaims {
+                iss: tenant.issuer.clone(),
+                sub: _admin.account_id().to_typed_string(),
+                aud: state.config.management_audience(),
+                tid: tenant.tenant_id().to_typed_string(),
+                org: _org.org_id().to_typed_string(),
+                scope: vec!["monaca:admin".into()],
+                jti: uuid::Uuid::now_v7().to_string(),
+                iat: now,
+                exp: now + 900,
+                act: None,
+                grant_id: None,
+                cnf: None,
+                sid: None,
+            }
+            .to_json(),
+        )
+        .expect("sign admin token 2");
+
     // Rotate with overlap_secs=0 (immediate retirement, satisfies retired_at > created_at) and
     // verify DELETE /v1/signing-keys/{key} on a retiring key.
     let rot0 = router
@@ -651,7 +690,7 @@ async fn r1_06_signing_key_rotation_overlap_retire_and_multi_instance_cache() {
             Request::builder()
                 .method("POST")
                 .uri("/v1/signing-keys/rotate")
-                .header("authorization", format!("Bearer {admin_token}"))
+                .header("authorization", format!("Bearer {admin_token2}"))
                 .header("content-type", "application/json")
                 .body(Body::from(r#"{"overlap_secs":0}"#))
                 .expect("req"),
@@ -661,14 +700,38 @@ async fn r1_06_signing_key_rotation_overlap_retire_and_multi_instance_cache() {
     assert_eq!(rot0.status(), StatusCode::OK);
     assert_eq!(state.jwks(&tenant).await.expect("jwks").len(), 1);
 
-    // Rotate with overlap and retire via DELETE.
+    // Rotate with overlap and retire via DELETE (admin_token2 was signed by second_kid, which was
+    // immediately retired by rot0, so mint admin_token3 under the active key).
+    let active_key3 = state.signing_key(&tenant).await.expect("active key 3");
+    let admin_token3 = active_key3
+        .sign(
+            "at+jwt",
+            &monaca_oidc::AccessTokenClaims {
+                iss: tenant.issuer.clone(),
+                sub: _admin.account_id().to_typed_string(),
+                aud: state.config.management_audience(),
+                tid: tenant.tenant_id().to_typed_string(),
+                org: _org.org_id().to_typed_string(),
+                scope: vec!["monaca:admin".into()],
+                jti: uuid::Uuid::now_v7().to_string(),
+                iat: now,
+                exp: now + 900,
+                act: None,
+                grant_id: None,
+                cnf: None,
+                sid: None,
+            }
+            .to_json(),
+        )
+        .expect("sign admin token 3");
+
     let rot_del = router
         .clone()
         .oneshot(
             Request::builder()
                 .method("POST")
                 .uri("/v1/signing-keys/rotate")
-                .header("authorization", format!("Bearer {admin_token}"))
+                .header("authorization", format!("Bearer {admin_token3}"))
                 .header("content-type", "application/json")
                 .body(Body::from(r#"{"overlap_secs":60}"#))
                 .expect("req"),
@@ -682,7 +745,7 @@ async fn r1_06_signing_key_rotation_overlap_retire_and_multi_instance_cache() {
             Request::builder()
                 .method("DELETE")
                 .uri(format!("/v1/signing-keys/{prev_to_delete}"))
-                .header("authorization", format!("Bearer {admin_token}"))
+                .header("authorization", format!("Bearer {admin_token3}"))
                 .body(Body::empty())
                 .expect("req"),
         )
