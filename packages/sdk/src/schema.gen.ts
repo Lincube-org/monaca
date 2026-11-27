@@ -4319,6 +4319,74 @@ export interface paths {
         };
         trace?: never;
     };
+    "/v1/signing-keys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List tenant signing keys */
+        get: operations["list_signing_keys"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/signing-keys/rotate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Rotate the tenant ES256 signing key */
+        post: operations["rotate_signing_key"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/signing-keys/{key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Retire a non-active signing key */
+        delete: operations["delete_signing_key"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/signing-keys/{key}/retire": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Retire a non-active signing key */
+        post: operations["retire_signing_key"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/sms-connector": {
         parameters: {
             query?: never;
@@ -5290,6 +5358,34 @@ export interface components {
             /** @description RFC 3339 time of the last name, description or permission change. */
             updated_at: string;
         };
+        /** @description `POST /v1/signing-keys/rotate` body. */
+        RotateSigningKeyBody: {
+            /**
+             * Format: int64
+             * @description Seconds the previous active key remains in JWKS for token verification (`0..=2592000`,
+             *     default `86400`).
+             */
+            overlap_secs?: number | null;
+        };
+        /** @description `POST /v1/signing-keys/rotate` response. */
+        RotatedSigningKeyView: {
+            /** @description Signing algorithm (`ES256`). */
+            alg: string;
+            /** @description RFC 3339 creation time of the new key. */
+            created_at: string;
+            /** @description The new active key's `key_…` typed id. */
+            id: string;
+            /** @description The new active key's JWS `kid`. */
+            kid: string;
+            /** @description RFC 3339 end of the previous key's JWKS overlap window, if any. */
+            overlap_until?: string | null;
+            /** @description Previous active key's `key_…` id, if any. */
+            previous_key_id?: string | null;
+            /** @description Previous active key's JWS `kid`, if any. */
+            previous_kid?: string | null;
+            /** @description Always `"active"`. */
+            state: string;
+        };
         /** @description `GET /v1/accounts/{id}/sessions`. */
         SessionList: {
             /** @description The active sessions. */
@@ -5313,6 +5409,32 @@ export interface components {
             last_seen_at: string;
             /** @description The browser user agent, or `null`. */
             user_agent?: string | null;
+        };
+        /** @description `GET /v1/signing-keys`. */
+        SigningKeyList: {
+            /** @description The tenant's signing keys, active first then newest. */
+            items: components["schemas"]["SigningKeyView"][];
+            /** @description Cursor for the next page; always `null`. */
+            next?: string | null;
+        };
+        /** @description Public metadata for one tenant ES256 signing key (`GET /v1/signing-keys`). */
+        SigningKeyView: {
+            /** @description Signing algorithm (`ES256`). */
+            alg: string;
+            /** @description RFC 3339 creation time. */
+            created_at: string;
+            /** @description The `key_…` typed id. */
+            id: string;
+            /** @description The JWS `kid` published in JWKS. */
+            kid: string;
+            /** @description RFC 3339 end of JWKS overlap window, or `null`. */
+            overlap_until?: string | null;
+            /** @description RFC 3339 retirement time, or `null`. */
+            retired_at?: string | null;
+            /** @description RFC 3339 rotation time, or `null`. */
+            rotated_at?: string | null;
+            /** @description `active`, `retiring`, or `retired`. */
+            state: string;
         };
         /** @description The list response. */
         TenantDomainList: {
@@ -6275,6 +6397,129 @@ export interface operations {
             };
             /** @description No such role. */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    list_signing_keys: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The tenant's signing keys. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SigningKeyList"];
+                };
+            };
+        };
+    };
+    rotate_signing_key: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["RotateSigningKeyBody"] | null;
+            };
+        };
+        responses: {
+            /** @description The new active signing key. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RotatedSigningKeyView"];
+                };
+            };
+            /** @description Invalid overlap window. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    delete_signing_key: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The `key_…` id or JWS `kid`. */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The signing key was retired. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No such signing key. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Cannot retire the active signing key. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    retire_signing_key: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The `key_…` id or JWS `kid`. */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The retired signing key. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SigningKeyView"];
+                };
+            };
+            /** @description No such signing key. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Cannot retire the active signing key. */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

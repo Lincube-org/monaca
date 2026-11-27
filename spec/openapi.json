@@ -1118,6 +1118,74 @@
         ],
         "type": "object"
       },
+      "RotateSigningKeyBody": {
+        "description": "`POST /v1/signing-keys/rotate` body.",
+        "properties": {
+          "overlap_secs": {
+            "description": "Seconds the previous active key remains in JWKS for token verification (`0..=2592000`,\ndefault `86400`).",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "RotatedSigningKeyView": {
+        "description": "`POST /v1/signing-keys/rotate` response.",
+        "properties": {
+          "alg": {
+            "description": "Signing algorithm (`ES256`).",
+            "type": "string"
+          },
+          "created_at": {
+            "description": "RFC 3339 creation time of the new key.",
+            "type": "string"
+          },
+          "id": {
+            "description": "The new active key's `key_…` typed id.",
+            "type": "string"
+          },
+          "kid": {
+            "description": "The new active key's JWS `kid`.",
+            "type": "string"
+          },
+          "overlap_until": {
+            "description": "RFC 3339 end of the previous key's JWKS overlap window, if any.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "previous_key_id": {
+            "description": "Previous active key's `key_…` id, if any.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "previous_kid": {
+            "description": "Previous active key's JWS `kid`, if any.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "description": "Always `\"active\"`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "kid",
+          "alg",
+          "state",
+          "created_at"
+        ],
+        "type": "object"
+      },
       "SessionList": {
         "description": "`GET /v1/accounts/{id}/sessions`.",
         "properties": {
@@ -1185,6 +1253,83 @@
           "issued_at",
           "expires_at",
           "last_seen_at"
+        ],
+        "type": "object"
+      },
+      "SigningKeyList": {
+        "description": "`GET /v1/signing-keys`.",
+        "properties": {
+          "items": {
+            "description": "The tenant's signing keys, active first then newest.",
+            "items": {
+              "$ref": "#/components/schemas/SigningKeyView"
+            },
+            "type": "array"
+          },
+          "next": {
+            "description": "Cursor for the next page; always `null`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "SigningKeyView": {
+        "description": "Public metadata for one tenant ES256 signing key (`GET /v1/signing-keys`).",
+        "properties": {
+          "alg": {
+            "description": "Signing algorithm (`ES256`).",
+            "type": "string"
+          },
+          "created_at": {
+            "description": "RFC 3339 creation time.",
+            "type": "string"
+          },
+          "id": {
+            "description": "The `key_…` typed id.",
+            "type": "string"
+          },
+          "kid": {
+            "description": "The JWS `kid` published in JWKS.",
+            "type": "string"
+          },
+          "overlap_until": {
+            "description": "RFC 3339 end of JWKS overlap window, or `null`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "retired_at": {
+            "description": "RFC 3339 retirement time, or `null`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "rotated_at": {
+            "description": "RFC 3339 rotation time, or `null`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "description": "`active`, `retiring`, or `retired`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "kid",
+          "alg",
+          "state",
+          "created_at"
         ],
         "type": "object"
       },
@@ -3714,6 +3859,136 @@
           }
         },
         "summary": "Sign-in policy"
+      }
+    },
+    "/v1/signing-keys": {
+      "get": {
+        "operationId": "list_signing_keys",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SigningKeyList"
+                }
+              }
+            },
+            "description": "The tenant's signing keys."
+          }
+        },
+        "summary": "List tenant signing keys",
+        "tags": [
+          "management"
+        ]
+      }
+    },
+    "/v1/signing-keys/rotate": {
+      "post": {
+        "operationId": "rotate_signing_key",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/RotateSigningKeyBody"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RotatedSigningKeyView"
+                }
+              }
+            },
+            "description": "The new active signing key."
+          },
+          "400": {
+            "description": "Invalid overlap window."
+          }
+        },
+        "summary": "Rotate the tenant ES256 signing key",
+        "tags": [
+          "management"
+        ]
+      }
+    },
+    "/v1/signing-keys/{key}": {
+      "delete": {
+        "operationId": "delete_signing_key",
+        "parameters": [
+          {
+            "description": "The `key_…` id or JWS `kid`.",
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The signing key was retired."
+          },
+          "404": {
+            "description": "No such signing key."
+          },
+          "409": {
+            "description": "Cannot retire the active signing key."
+          }
+        },
+        "summary": "Retire a non-active signing key",
+        "tags": [
+          "management"
+        ]
+      }
+    },
+    "/v1/signing-keys/{key}/retire": {
+      "post": {
+        "operationId": "retire_signing_key",
+        "parameters": [
+          {
+            "description": "The `key_…` id or JWS `kid`.",
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SigningKeyView"
+                }
+              }
+            },
+            "description": "The retired signing key."
+          },
+          "404": {
+            "description": "No such signing key."
+          },
+          "409": {
+            "description": "Cannot retire the active signing key."
+          }
+        },
+        "summary": "Retire a non-active signing key",
+        "tags": [
+          "management"
+        ]
       }
     },
     "/v1/sms-connector": {

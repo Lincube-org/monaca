@@ -407,7 +407,6 @@ async fn setup_db_env(
 )> {
     use monaca_oidc::AccessTokenClaims;
     use monaca_types::{AccountId, OrgId, TypedId};
-    use sqlx::Executor as _;
 
     let admin_url = std::env::var("MONACA_ADMIN_DATABASE_URL")
         .or_else(|_| std::env::var("DATABASE_URL"))
@@ -423,9 +422,8 @@ async fn setup_db_env(
         .connect(&admin_url)
         .await
         .expect("admin pool");
-    let create_sql = format!("CREATE DATABASE {control_db}");
-    admin_pool
-        .execute(create_sql.as_str())
+    sqlx::query(sqlx::AssertSqlSafe(format!("CREATE DATABASE {control_db}")))
+        .execute(&admin_pool)
         .await
         .expect("create control db");
 

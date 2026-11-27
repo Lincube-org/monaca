@@ -1224,6 +1224,7 @@ async function tokenGrants(
   walk.jti = typeof claims?.jti === "string" ? claims.jti : "";
   walk.scope = Array.isArray(scope) ? scope.join(" ") : "";
 
+  const widenedAssertion = await buildAssertion(walk.agentId, base, sign, "k1");
   const widened = await tokenCall(base, {
     grant_type: "client_credentials",
     client_id: walk.agentId,
@@ -1231,7 +1232,7 @@ async function tokenGrants(
     resource: `${base}/mcp/demo`,
     authorization_details: details,
     client_assertion_type: "urn:ietf:params:oauth:client-assertion-type:jwt-bearer",
-    client_assertion: assertion,
+    client_assertion: widenedAssertion,
   });
   const widenedBody = widened.body as { error?: unknown };
 
