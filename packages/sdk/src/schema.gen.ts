@@ -78,6 +78,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/readyz": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Readiness
+         * @description Probes the control database with `SELECT 1`. Returns 200 when reachable and 503 otherwise.
+         */
+        get: operations["readyz"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/t/{tenant}/.well-known/jwks.json": {
         parameters: {
             query?: never;
@@ -5221,6 +5241,13 @@ export interface components {
             /** @description The complete replacement set. An empty list restores the built-in defaults. */
             items: components["schemas"]["RateLimitItem"][];
         };
+        /** @description The `/readyz` body — §6.1. */
+        ReadyResponse: {
+            /** @description `"ok"` when the control database answers `SELECT 1`; `"error"` otherwise. */
+            db: string;
+            /** @description `"ready"` when dependencies respond; `"unavailable"` otherwise. */
+            status: string;
+        };
         /** @description `DELETE /v1/accounts/{id}/sessions`. */
         RevokedSessionsView: {
             /**
@@ -5442,6 +5469,35 @@ export interface operations {
                 };
                 content: {
                     "text/plain": unknown;
+                };
+            };
+        };
+    };
+    readyz: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The server and control database are ready. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReadyResponse"];
+                };
+            };
+            /** @description The control database is unreachable or timed out. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReadyResponse"];
                 };
             };
         };

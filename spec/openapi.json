@@ -996,6 +996,24 @@
         ],
         "type": "object"
       },
+      "ReadyResponse": {
+        "description": "The `/readyz` body — §6.1.",
+        "properties": {
+          "db": {
+            "description": "`\"ok\"` when the control database answers `SELECT 1`; `\"error\"` otherwise.",
+            "type": "string"
+          },
+          "status": {
+            "description": "`\"ready\"` when dependencies respond; `\"unavailable\"` otherwise.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "db"
+        ],
+        "type": "object"
+      },
       "RevokedSessionsView": {
         "description": "`DELETE /v1/accounts/{id}/sessions`.",
         "properties": {
@@ -1547,6 +1565,38 @@
           }
         },
         "summary": "Prometheus metrics",
+        "tags": [
+          "meta"
+        ]
+      }
+    },
+    "/readyz": {
+      "get": {
+        "description": "Probes the control database with `SELECT 1`. Returns 200 when reachable and 503 otherwise.",
+        "operationId": "readyz",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReadyResponse"
+                }
+              }
+            },
+            "description": "The server and control database are ready."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReadyResponse"
+                }
+              }
+            },
+            "description": "The control database is unreachable or timed out."
+          }
+        },
+        "summary": "Readiness",
         "tags": [
           "meta"
         ]

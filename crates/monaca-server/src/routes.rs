@@ -1321,7 +1321,9 @@ pub(crate) async fn healthz() -> Json<HealthResponse> {
         (status = 503, description = "The control database is unreachable or timed out.", body = ReadyResponse)
     )
 )]
-pub(crate) async fn readyz(State(state): State<Arc<AppState>>) -> (StatusCode, Json<ReadyResponse>) {
+pub(crate) async fn readyz(
+    State(state): State<Arc<AppState>>,
+) -> (StatusCode, Json<ReadyResponse>) {
     let probe = tokio::time::timeout(
         std::time::Duration::from_secs(2),
         sqlx::query("SELECT 1").execute(state.store.control()),

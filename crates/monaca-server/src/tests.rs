@@ -214,7 +214,9 @@ fn the_documented_responses_have_schemas() {
         "/readyz 503 must be application/json"
     );
     assert!(
-        value["components"]["schemas"].get("ReadyResponse").is_some(),
+        value["components"]["schemas"]
+            .get("ReadyResponse")
+            .is_some(),
         "ReadyResponse schema must be registered"
     );
 }
