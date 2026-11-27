@@ -9,7 +9,7 @@ use monaca_audit::{
     AuditActorType, AuditDecision, AuditEvent, AuditSubject, ChainFields, ChainHead, StoredEvent,
     VerifyReport, chain_hash, verify_chain,
 };
-use monaca_types::{AccountId, AgentId, GrantId, OrgId, RoleId, TypedId, WebhookId};
+use monaca_types::{AccountId, AgentId, GrantId, KeyId, OrgId, RoleId, TypedId, WebhookId};
 use serde_json::Value;
 use sqlx::{FromRow, PgConnection};
 use time::OffsetDateTime;
@@ -124,6 +124,8 @@ pub struct SignInExperienceRow {
     pub password_rejected_words: Vec<String>,
     /// How long a browser session stays signed in, in seconds.
     pub session_ttl_secs: i32,
+    /// How long an inactive session stays usable before sliding idle expiry, in seconds.
+    pub session_idle_timeout_secs: i32,
     /// How long a refresh token stays usable, in seconds.
     pub refresh_token_ttl_secs: i32,
     /// The identifiers a new account may claim at sign-up (`email`, `username`).
@@ -732,6 +734,36 @@ pub struct SigningKeyRow {
     pub public_jwk: Value,
 }
 
+/// Lightweight active signing-key metadata for multi-instance cache validation.
+#[derive(Debug, Clone, FromRow)]
+pub struct SigningKeyMetaRow {
+    /// Row id; its typed form is the JWS `kid`.
+    pub id: Uuid,
+    /// When the key was created.
+    pub created_at: OffsetDateTime,
+}
+
+/// Public signing-key metadata returned to management endpoints (never holds private key bytes).
+#[derive(Debug, Clone, FromRow)]
+pub struct SigningKeyDetailRow {
+    /// Row id; its typed form is `key_…`.
+    pub id: Uuid,
+    /// JWS algorithm (`ES256`).
+    pub alg: String,
+    /// Public JWK.
+    pub public_jwk: Value,
+    /// Whether this key currently signs new tokens.
+    pub is_active: bool,
+    /// Creation time.
+    pub created_at: OffsetDateTime,
+    /// When the key stopped being active for signing, if rotated.
+    pub rotated_at: Option<OffsetDateTime>,
+    /// End of the JWKS verification overlap window, if rotated.
+    pub overlap_until: Option<OffsetDateTime>,
+    /// Explicit retirement time, if retired.
+    pub retired_at: Option<OffsetDateTime>,
+}
+
 /// An authorization code, as stored.
 #[derive(Debug, Clone, FromRow)]
 pub struct AuthCodeRow {
@@ -857,8 +889,10 @@ pub struct SessionRow {
     pub expires_at: OffsetDateTime,
     /// Revocation instant (`logout`, an admin revoke, or an account disable).
     pub revoked_at: Option<OffsetDateTime>,
-    /// Last authorize request that reused it.
+    /// Last authorize or account request that reused it.
     pub last_seen_at: OffsetDateTime,
+    /// Sliding inactivity deadline, always `<= expires_at`.
+    pub idle_expires_at: OffsetDateTime,
     /// The browser's `User-Agent`, for the sessions list.
     pub user_agent: Option<String>,
 }
@@ -869,9 +903,21 @@ impl SessionRow {
         monaca_types::SessionId::from_uuid(self.id)
     }
 
-    /// Whether the row can still authenticate an authorize request at `now`.
-    pub fn is_active(&self, now: OffsetDateTime) -> bool {
-        self.revoked_at.is_none() && self.expires_at > now
+    /// Whether the row is still usable at `now` given `idle_timeout_secs`.
+    pub fn is_active(&self, now: OffsetDateTime, idle_timeout_secs: i32) -> bool {
+        let idle_deadline =
+            self.last_seen_at + time::Duration::seconds(i64::from(idle_timeout_secs.max(1)));
+        self.revoked_at.is_none()
+            && self.expires_at > now
+            && self.idle_expires_at > now
+            && idle_deadline > now
+    }
+
+    /// Whether an unrevoked, non-absolutely-expired session has passed its idle deadline.
+    pub fn is_idle_expired(&self, now: OffsetDateTime, idle_timeout_secs: i32) -> bool {
+        self.revoked_at.is_none()
+            && self.expires_at > now
+            && !self.is_active(now, idle_timeout_secs)
     }
 }
 
@@ -1271,7 +1317,13 @@ impl Store {
                     ), 0) END AS management_level,
                     ($2::uuid IS NULL OR EXISTS (
                         SELECT 1 FROM tenant.sessions s
-                        WHERE s.id = $2 AND s.revoked_at IS NULL AND s.expires_at > now()
+                        CROSS JOIN tenant.sign_in_experience sie
+                        WHERE sie.singleton
+                          AND s.id = $2
+                          AND s.revoked_at IS NULL
+                          AND s.expires_at > now()
+                          AND s.idle_expires_at > now()
+                          AND s.last_seen_at + (sie.session_idle_timeout_secs::bigint * interval '1 second') > now()
                     )) AS session_live,
                     ($3::uuid IS NOT NULL AND EXISTS (
                         SELECT 1 FROM tenant.revoked_access_tokens r WHERE r.jti = $3
@@ -1397,8 +1449,8 @@ impl Store {
                     mfa_trusted_devices_enabled, mfa_trusted_device_ttl_days,
                     password_min_length, password_min_character_types, password_reject_user_info,
                     password_reject_repetition_and_sequence, password_rejected_words,
-                    session_ttl_secs, refresh_token_ttl_secs, sign_up_identifiers,
-                    sign_up_email_verification_required, username_case_sensitive,
+                    session_ttl_secs, session_idle_timeout_secs, refresh_token_ttl_secs,
+                    sign_up_identifiers, sign_up_email_verification_required, username_case_sensitive,
                     username_min_length, username_max_length, username_allowed_punctuation,
                     username_allow_email_local_part, username_preserve_case,
                     username_reserved_words, sign_up_profile_fields, language,
@@ -1429,6 +1481,7 @@ impl Store {
         password_reject_repetition_and_sequence: Option<bool>,
         password_rejected_words: Option<Vec<String>>,
         session_ttl_secs: Option<i32>,
+        session_idle_timeout_secs: Option<i32>,
         refresh_token_ttl_secs: Option<i32>,
         mfa_trusted_devices_enabled: Option<bool>,
         mfa_trusted_device_ttl_days: Option<i32>,
@@ -1460,6 +1513,7 @@ impl Store {
                    COALESCE($10, password_reject_repetition_and_sequence),
                  password_rejected_words = COALESCE($11, password_rejected_words),
                  session_ttl_secs = COALESCE($12, session_ttl_secs),
+                 session_idle_timeout_secs = COALESCE($27, session_idle_timeout_secs),
                  refresh_token_ttl_secs = COALESCE($13, refresh_token_ttl_secs),
                  mfa_trusted_devices_enabled = COALESCE($14, mfa_trusted_devices_enabled),
                  mfa_trusted_device_ttl_days = COALESCE($15, mfa_trusted_device_ttl_days),
@@ -1484,7 +1538,8 @@ impl Store {
                        mfa_trusted_devices_enabled, mfa_trusted_device_ttl_days,
                        password_min_length, password_min_character_types,
                        password_reject_user_info, password_reject_repetition_and_sequence,
-                       password_rejected_words, session_ttl_secs, refresh_token_ttl_secs,
+                       password_rejected_words, session_ttl_secs, session_idle_timeout_secs,
+                       refresh_token_ttl_secs,
                        sign_up_identifiers, sign_up_email_verification_required,
                        username_case_sensitive, username_min_length, username_max_length,
                        username_allowed_punctuation, username_allow_email_local_part,
@@ -1521,6 +1576,7 @@ impl Store {
         .bind(username_allow_email_local_part)
         .bind(username_preserve_case)
         .bind(username_reserved_words)
+        .bind(session_idle_timeout_secs)
         .fetch_one(&pool)
         .await?)
     }
@@ -1551,7 +1607,8 @@ impl Store {
                        mfa_trusted_devices_enabled, mfa_trusted_device_ttl_days,
                        password_min_length, password_min_character_types,
                        password_reject_user_info, password_reject_repetition_and_sequence,
-                       password_rejected_words, session_ttl_secs, refresh_token_ttl_secs,
+                       password_rejected_words, session_ttl_secs, session_idle_timeout_secs,
+                       refresh_token_ttl_secs,
                        sign_up_identifiers, sign_up_email_verification_required,
                        username_case_sensitive, username_min_length, username_max_length,
                        username_allowed_punctuation, username_allow_email_local_part,
@@ -5164,26 +5221,33 @@ impl Store {
     // ---------------------------------------------------------------- sessions
 
     /// Insert a sign-in session. The row id is the cookie value's source of truth.
+    #[allow(clippy::too_many_arguments)]
     pub async fn insert_session(
         &self,
         tenant: &TenantRow,
         session_id: Uuid,
         account_id: Uuid,
         client_row_id: Option<Uuid>,
+        at: OffsetDateTime,
         expires_at: OffsetDateTime,
+        idle_timeout_secs: i32,
         user_agent: Option<&str>,
     ) -> Result<(), StoreError> {
+        let idle_expires_at =
+            expires_at.min(at + time::Duration::seconds(i64::from(idle_timeout_secs.max(1))));
         let pool = self.tenant_pool(&tenant.db_name).await?;
         let mut tx = pool.begin().await?;
         sqlx::query(
             "INSERT INTO tenant.sessions
-               (id, account_id, client_id, expires_at, last_seen_at, user_agent)
-             VALUES ($1,$2,$3,$4,now(),$5)",
+               (id, account_id, client_id, expires_at, last_seen_at, idle_expires_at, user_agent)
+             VALUES ($1,$2,$3,$4,$5,$6,$7)",
         )
         .bind(session_id)
         .bind(account_id)
         .bind(client_row_id)
         .bind(expires_at)
+        .bind(at)
+        .bind(idle_expires_at)
         .bind(user_agent)
         .execute(&mut *tx)
         .await?;
@@ -5211,7 +5275,7 @@ impl Store {
         let pool = self.tenant_pool(&tenant.db_name).await?;
         Ok(sqlx::query_as::<_, SessionRow>(
             "SELECT id, account_id, client_id, issued_at, expires_at, revoked_at,
-                    last_seen_at, user_agent
+                    last_seen_at, idle_expires_at, user_agent
              FROM tenant.sessions WHERE id = $1",
         )
         .bind(session_id)
@@ -5219,23 +5283,57 @@ impl Store {
         .await?)
     }
 
-    /// Record that a session authenticated an authorize request.
+    /// Record active use of a session, sliding `last_seen_at` and `idle_expires_at` (capped by
+    /// `expires_at`). Returns `false` if the session is revoked, expired, or idle-expired.
     pub async fn touch_session(
+        &self,
+        tenant: &TenantRow,
+        session_id: Uuid,
+        at: OffsetDateTime,
+        idle_timeout_secs: i32,
+    ) -> Result<bool, StoreError> {
+        let timeout_secs = i64::from(idle_timeout_secs.max(1));
+        let pool = self.tenant_pool(&tenant.db_name).await?;
+        let result = sqlx::query(
+            "UPDATE tenant.sessions
+             SET last_seen_at = $2,
+                 idle_expires_at = LEAST(expires_at, $2 + ($3::bigint * interval '1 second'))
+             WHERE id = $1
+               AND revoked_at IS NULL
+               AND expires_at > $2
+               AND idle_expires_at > $2
+               AND last_seen_at + ($3::bigint * interval '1 second') > $2",
+        )
+        .bind(session_id)
+        .bind(at)
+        .bind(timeout_secs)
+        .execute(&pool)
+        .await?;
+        Ok(result.rows_affected() == 1)
+    }
+
+    /// Freeze `idle_expires_at` on an idle-expired session so raising `session_idle_timeout_secs`
+    /// later cannot resurrect it.
+    pub async fn mark_session_idle_expired(
         &self,
         tenant: &TenantRow,
         session_id: Uuid,
         at: OffsetDateTime,
     ) -> Result<(), StoreError> {
         let pool = self.tenant_pool(&tenant.db_name).await?;
-        sqlx::query("UPDATE tenant.sessions SET last_seen_at = $2 WHERE id = $1")
-            .bind(session_id)
-            .bind(at)
-            .execute(&pool)
-            .await?;
+        sqlx::query(
+            "UPDATE tenant.sessions
+             SET idle_expires_at = LEAST(idle_expires_at, $2)
+             WHERE id = $1 AND revoked_at IS NULL",
+        )
+        .bind(session_id)
+        .bind(at)
+        .execute(&pool)
+        .await?;
         Ok(())
     }
 
-    /// Every session of an account that is not revoked and not expired.
+    /// Every session of an account that is not revoked and not expired (including idle timeout).
     pub async fn list_sessions(
         &self,
         tenant: &TenantRow,
@@ -5243,33 +5341,60 @@ impl Store {
     ) -> Result<Vec<SessionRow>, StoreError> {
         let pool = self.tenant_pool(&tenant.db_name).await?;
         Ok(sqlx::query_as::<_, SessionRow>(
-            "SELECT id, account_id, client_id, issued_at, expires_at, revoked_at,
-                    last_seen_at, user_agent
-             FROM tenant.sessions
-             WHERE account_id = $1 AND revoked_at IS NULL AND expires_at > now()
-             ORDER BY last_seen_at DESC",
+            "SELECT s.id, s.account_id, s.client_id, s.issued_at, s.expires_at, s.revoked_at,
+                    s.last_seen_at, s.idle_expires_at, s.user_agent
+             FROM tenant.sessions s
+             CROSS JOIN tenant.sign_in_experience sie
+             WHERE sie.singleton
+               AND s.account_id = $1
+               AND s.revoked_at IS NULL
+               AND s.expires_at > now()
+               AND s.idle_expires_at > now()
+               AND s.last_seen_at + (sie.session_idle_timeout_secs::bigint * interval '1 second') > now()
+             ORDER BY s.last_seen_at DESC",
         )
         .bind(account_id.uuid())
         .fetch_all(&pool)
         .await?)
     }
 
-    /// Whether a session is still live. An access token carrying this session's `sid` is only
-    /// accepted while the answer is true.
+    /// Whether a session is still live. An access token or refresh token carrying this session's
+    /// `sid` is only accepted while the answer is true. If the session is past its idle deadline,
+    /// its `idle_expires_at` is frozen so a later config raise cannot resurrect it.
     pub async fn session_is_active(
         &self,
         tenant: &TenantRow,
         session_id: Uuid,
     ) -> Result<bool, StoreError> {
         let pool = self.tenant_pool(&tenant.db_name).await?;
-        let active: Option<(bool,)> = sqlx::query_as(
-            "SELECT true FROM tenant.sessions
-             WHERE id = $1 AND revoked_at IS NULL AND expires_at > now()",
+        let row: Option<(bool,)> = sqlx::query_as(
+            "SELECT (s.idle_expires_at > now()
+                     AND s.last_seen_at + (sie.session_idle_timeout_secs::bigint * interval '1 second') > now())
+             FROM tenant.sessions s
+             CROSS JOIN tenant.sign_in_experience sie
+             WHERE sie.singleton
+               AND s.id = $1
+               AND s.revoked_at IS NULL
+               AND s.expires_at > now()",
         )
         .bind(session_id)
         .fetch_optional(&pool)
         .await?;
-        Ok(active.is_some())
+        match row {
+            Some((true,)) => Ok(true),
+            Some((false,)) => {
+                sqlx::query(
+                    "UPDATE tenant.sessions
+                     SET idle_expires_at = LEAST(idle_expires_at, now())
+                     WHERE id = $1 AND revoked_at IS NULL",
+                )
+                .bind(session_id)
+                .execute(&pool)
+                .await?;
+                Ok(false)
+            }
+            None => Ok(false),
+        }
     }
 
     /// Revoke every refresh token issued by one session. A session kick must end renewal, not just
@@ -5298,8 +5423,14 @@ impl Store {
     ) -> Result<(i64, i64), StoreError> {
         let pool = self.tenant_pool(&tenant.db_name).await?;
         let sessions: (i64,) = sqlx::query_as(
-            "SELECT count(*) FROM tenant.sessions
-             WHERE account_id = $1 AND revoked_at IS NULL AND expires_at > now()",
+            "SELECT count(*) FROM tenant.sessions s
+             CROSS JOIN tenant.sign_in_experience sie
+             WHERE sie.singleton
+               AND s.account_id = $1
+               AND s.revoked_at IS NULL
+               AND s.expires_at > now()
+               AND s.idle_expires_at > now()
+               AND s.last_seen_at + (sie.session_idle_timeout_secs::bigint * interval '1 second') > now()",
         )
         .bind(account_id.uuid())
         .fetch_one(&pool)
@@ -5503,18 +5634,73 @@ impl Store {
 
     // ------------------------------------------------------------- signing keys
 
-    /// Every non-retired signing key for the tenant, newest first.
-    pub async fn signing_keys(&self, tenant: &TenantRow) -> Result<Vec<SigningKeyRow>, StoreError> {
+    /// The tenant's active signing key (`is_active = true`), if provisioned.
+    pub async fn active_signing_key(
+        &self,
+        tenant: &TenantRow,
+    ) -> Result<Option<SigningKeyRow>, StoreError> {
         let pool = self.tenant_pool(&tenant.db_name).await?;
         Ok(sqlx::query_as::<_, SigningKeyRow>(
             "SELECT id, private_enc, public_jwk FROM tenant.signing_keys
-             WHERE retired_at IS NULL ORDER BY created_at DESC",
+             WHERE is_active AND alg = 'ES256'
+             LIMIT 1",
+        )
+        .fetch_optional(&pool)
+        .await?)
+    }
+
+    /// Lightweight metadata of the tenant's active signing key for multi-instance cache validation.
+    pub async fn active_signing_key_meta(
+        &self,
+        tenant: &TenantRow,
+    ) -> Result<Option<SigningKeyMetaRow>, StoreError> {
+        let pool = self.tenant_pool(&tenant.db_name).await?;
+        Ok(sqlx::query_as::<_, SigningKeyMetaRow>(
+            "SELECT id, created_at FROM tenant.signing_keys
+             WHERE is_active AND alg = 'ES256'
+             LIMIT 1",
+        )
+        .fetch_optional(&pool)
+        .await?)
+    }
+
+    /// Every signing key published in JWKS (active plus retiring keys within their overlap window).
+    pub async fn jwks_signing_keys(
+        &self,
+        tenant: &TenantRow,
+    ) -> Result<Vec<SigningKeyRow>, StoreError> {
+        let pool = self.tenant_pool(&tenant.db_name).await?;
+        Ok(sqlx::query_as::<_, SigningKeyRow>(
+            "SELECT id, private_enc, public_jwk FROM tenant.signing_keys
+             WHERE is_active
+                OR (retired_at IS NULL AND overlap_until IS NOT NULL AND overlap_until > now())
+             ORDER BY is_active DESC, created_at DESC",
         )
         .fetch_all(&pool)
         .await?)
     }
 
-    /// Insert a signing key.
+    /// Alias for [`Self::jwks_signing_keys`].
+    pub async fn signing_keys(&self, tenant: &TenantRow) -> Result<Vec<SigningKeyRow>, StoreError> {
+        self.jwks_signing_keys(tenant).await
+    }
+
+    /// Every signing key row (public metadata only) for `GET /v1/signing-keys`.
+    pub async fn list_signing_keys(
+        &self,
+        tenant: &TenantRow,
+    ) -> Result<Vec<SigningKeyDetailRow>, StoreError> {
+        let pool = self.tenant_pool(&tenant.db_name).await?;
+        Ok(sqlx::query_as::<_, SigningKeyDetailRow>(
+            "SELECT id, alg, public_jwk, is_active, created_at, rotated_at, overlap_until, retired_at
+             FROM tenant.signing_keys
+             ORDER BY is_active DESC, created_at DESC",
+        )
+        .fetch_all(&pool)
+        .await?)
+    }
+
+    /// Insert an initial active signing key (`ON CONFLICT DO NOTHING` guards concurrent boot races).
     pub async fn insert_signing_key(
         &self,
         tenant: &TenantRow,
@@ -5524,8 +5710,9 @@ impl Store {
     ) -> Result<(), StoreError> {
         let pool = self.tenant_pool(&tenant.db_name).await?;
         sqlx::query(
-            "INSERT INTO tenant.signing_keys (id, private_enc, public_jwk)
-             VALUES ($1,$2,$3) ON CONFLICT (id) DO NOTHING",
+            "INSERT INTO tenant.signing_keys (id, private_enc, public_jwk, is_active)
+             VALUES ($1,$2,$3,true)
+             ON CONFLICT DO NOTHING",
         )
         .bind(id)
         .bind(private_enc)
@@ -5533,6 +5720,148 @@ impl Store {
         .execute(&pool)
         .await?;
         Ok(())
+    }
+
+    /// Atomically demote the current active signing key and insert a new active key.
+    ///
+    /// When `overlap_secs == 0`, the demoted key is retired immediately using
+    /// `GREATEST(now(), created_at + interval '1 microsecond')` to satisfy `retired_at > created_at`.
+    pub async fn rotate_signing_key(
+        &self,
+        tenant: &TenantRow,
+        new_id: Uuid,
+        new_private_enc: &[u8],
+        new_public_jwk: &Value,
+        overlap_secs: i64,
+    ) -> Result<(SigningKeyDetailRow, Option<Uuid>, Option<OffsetDateTime>), StoreError> {
+        let pool = self.tenant_pool(&tenant.db_name).await?;
+        let mut tx = pool.begin().await?;
+
+        let prev: Option<(Uuid,)> = sqlx::query_as(
+            "SELECT id FROM tenant.signing_keys
+             WHERE is_active AND alg = 'ES256'
+             FOR UPDATE",
+        )
+        .fetch_optional(&mut *tx)
+        .await?;
+
+        let mut prev_id = None;
+        let mut overlap_until = None;
+        if let Some((id,)) = prev {
+            prev_id = Some(id);
+            if overlap_secs == 0 {
+                let row: (OffsetDateTime,) = sqlx::query_as(
+                    "UPDATE tenant.signing_keys
+                     SET is_active = false,
+                         rotated_at = now(),
+                         overlap_until = now(),
+                         retired_at = GREATEST(now(), created_at + interval '1 microsecond')
+                     WHERE id = $1
+                     RETURNING overlap_until",
+                )
+                .bind(id)
+                .fetch_one(&mut *tx)
+                .await?;
+                overlap_until = Some(row.0);
+            } else {
+                let row: (OffsetDateTime,) = sqlx::query_as(
+                    "UPDATE tenant.signing_keys
+                     SET is_active = false,
+                         rotated_at = now(),
+                         overlap_until = now() + ($2::bigint * interval '1 second')
+                     WHERE id = $1
+                     RETURNING overlap_until",
+                )
+                .bind(id)
+                .bind(overlap_secs)
+                .fetch_one(&mut *tx)
+                .await?;
+                overlap_until = Some(row.0);
+            }
+        }
+
+        let created = sqlx::query_as::<_, SigningKeyDetailRow>(
+            "INSERT INTO tenant.signing_keys (id, private_enc, public_jwk, is_active)
+             VALUES ($1, $2, $3, true)
+             RETURNING id, alg, public_jwk, is_active, created_at, rotated_at, overlap_until, retired_at",
+        )
+        .bind(new_id)
+        .bind(new_private_enc)
+        .bind(new_public_jwk)
+        .fetch_one(&mut *tx)
+        .await?;
+
+        tx.commit().await?;
+        Ok((created, prev_id, overlap_until))
+    }
+
+    /// Retire a non-active signing key identified by `key_...`, raw UUID, or `public_jwk->>'kid'`.
+    pub async fn retire_signing_key(
+        &self,
+        tenant: &TenantRow,
+        key_or_kid: &str,
+    ) -> Result<SigningKeyDetailRow, StoreError> {
+        let parsed_uuid = KeyId::parse(key_or_kid)
+            .map(|kid| kid.uuid())
+            .ok()
+            .or_else(|| Uuid::parse_str(key_or_kid).ok());
+
+        let pool = self.tenant_pool(&tenant.db_name).await?;
+        let mut tx = pool.begin().await?;
+
+        let existing = match parsed_uuid {
+            Some(uuid) => {
+                sqlx::query_as::<_, SigningKeyDetailRow>(
+                    "SELECT id, alg, public_jwk, is_active, created_at, rotated_at, overlap_until, retired_at
+                     FROM tenant.signing_keys
+                     WHERE id = $1 OR public_jwk->>'kid' = $2
+                     FOR UPDATE",
+                )
+                .bind(uuid)
+                .bind(key_or_kid)
+                .fetch_optional(&mut *tx)
+                .await?
+            }
+            None => {
+                sqlx::query_as::<_, SigningKeyDetailRow>(
+                    "SELECT id, alg, public_jwk, is_active, created_at, rotated_at, overlap_until, retired_at
+                     FROM tenant.signing_keys
+                     WHERE public_jwk->>'kid' = $1
+                     FOR UPDATE",
+                )
+                .bind(key_or_kid)
+                .fetch_optional(&mut *tx)
+                .await?
+            }
+        };
+
+        let Some(row) = existing else {
+            return Err(StoreError::NotFound {
+                entity: "signing key",
+                id: key_or_kid.to_owned(),
+            });
+        };
+
+        if row.is_active {
+            return Err(StoreError::Conflict {
+                entity: "signing key",
+                id: key_or_kid.to_owned(),
+            });
+        }
+
+        let updated = sqlx::query_as::<_, SigningKeyDetailRow>(
+            "UPDATE tenant.signing_keys
+             SET retired_at = COALESCE(retired_at, GREATEST(now(), created_at + interval '1 microsecond')),
+                 overlap_until = LEAST(COALESCE(overlap_until, now()), now())
+             WHERE id = $1
+             RETURNING id, alg, public_jwk, is_active, created_at, rotated_at, overlap_until, retired_at",
+        )
+        .bind(row.id)
+        .fetch_one(&mut *tx)
+        .await?;
+
+        tx.commit().await?;
+        Ok(updated)
     }
 
     // -------------------------------------------------------------- auth codes
@@ -5766,6 +6095,34 @@ impl Store {
         .await?
         .rows_affected();
         sqlx::query("DELETE FROM tenant.dpop_replays WHERE expires_at < now()")
+            .execute(&pool)
+            .await?;
+        Ok(inserted == 1)
+    }
+
+    /// Remember a `private_key_jwt` assertion `jti` for a client/agent until `expires_at`.
+    ///
+    /// Returns `false` when `(client_id, jti)` was already seen — a replay, which the caller must reject.
+    pub async fn record_client_assertion_jti(
+        &self,
+        tenant: &TenantRow,
+        client_id: &str,
+        jti: &str,
+        expires_at: OffsetDateTime,
+    ) -> Result<bool, StoreError> {
+        let pool = self.tenant_pool(&tenant.db_name).await?;
+        let inserted = sqlx::query(
+            "INSERT INTO tenant.client_assertion_replays (client_id, jti, expires_at)
+             VALUES ($1,$2,$3)
+             ON CONFLICT (client_id, jti) DO NOTHING",
+        )
+        .bind(client_id)
+        .bind(jti)
+        .bind(expires_at)
+        .execute(&pool)
+        .await?
+        .rows_affected();
+        sqlx::query("DELETE FROM tenant.client_assertion_replays WHERE expires_at < now()")
             .execute(&pool)
             .await?;
         Ok(inserted == 1)

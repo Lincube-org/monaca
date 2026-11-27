@@ -556,9 +556,23 @@ pub async fn saml_logout(
         Some(id) => state.store.session_by_id(&tenant, id).await?,
         None => None,
     };
+    let now = state.now();
+    let idle_timeout_secs = state
+        .store
+        .sign_in_experience(&tenant)
+        .await?
+        .session_idle_timeout_secs;
+    if let Some(ref row) = session_row
+        && row.is_idle_expired(now, idle_timeout_secs)
+    {
+        let _ = state
+            .store
+            .mark_session_idle_expired(&tenant, row.id, now)
+            .await;
+    }
     let live = session_row
         .as_ref()
-        .filter(|row| row.is_active(state.now()));
+        .filter(|row| row.is_active(now, idle_timeout_secs));
     let account_id = live.map(|row| row.account_id);
     let mut action: Option<Outbound<LogoutRequest>> = None;
     let mut revoked = false;

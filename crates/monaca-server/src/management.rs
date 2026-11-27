@@ -12,15 +12,16 @@ use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use monaca_audit::{AuditActor, AuditActorType, AuditDecision, AuditEvent, AuditSubject};
-use monaca_crypto::{hash_password, seal};
+use monaca_crypto::{SigningKeyPair, hash_password, seal};
 use monaca_oidc::{is_absolute_http_url, valid_scope};
 use monaca_store::{
     AccountRow, AgentKeyRow, AgentRow, AuditFilter, BrandingRow, GrantRow, RateLimitRow, RoleRow,
-    SessionRow, SignInExperienceRow, SignInGuardrailsPatch, TenantRow, UsageSummaryRow,
+    SessionRow, SignInExperienceRow, SignInGuardrailsPatch, SigningKeyDetailRow, TenantRow,
+    UsageSummaryRow,
 };
 use monaca_types::{
-    AccountId, AgentId, AgentKeyId, EventId, GrantId, PasskeyId, RoleId, SessionId, TenantId,
-    TypedId,
+    AccountId, AgentId, AgentKeyId, EventId, GrantId, KeyId, PasskeyId, RoleId, SessionId,
+    TenantId, TypedId,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -30,8 +31,8 @@ use uuid::Uuid;
 
 use crate::error::{ApiError, kinds};
 use crate::schemas::{
-    AccountDetailView, AccountList, AccountView, RoleList, RoleRef, RoleView, SessionList,
-    SessionView,
+    AccountDetailView, AccountList, AccountView, RoleList, RoleRef, RoleView, RotateSigningKeyBody,
+    RotatedSigningKeyView, SessionList, SessionView, SigningKeyList, SigningKeyView,
 };
 use crate::state::AppState;
 
@@ -1292,6 +1293,8 @@ pub struct UpdateSignInExperienceBody {
     pub password_rejected_words: Option<Vec<String>>,
     /// How long a browser session stays signed in, 3600–7776000 seconds.
     pub session_ttl_secs: Option<i32>,
+    /// How long an inactive session stays usable before sliding idle expiry (`1..=session_ttl_secs`).
+    pub session_idle_timeout_secs: Option<i32>,
     /// How long a refresh token stays usable, 3600–31536000 seconds.
     pub refresh_token_ttl_secs: Option<i32>,
     /// The identifiers a new account may claim at sign-up (`email`, `username`).
@@ -1361,6 +1364,7 @@ pub async fn update_sign_in_experience(
         && body.password_reject_repetition_and_sequence.is_none()
         && body.password_rejected_words.is_none()
         && body.session_ttl_secs.is_none()
+        && body.session_idle_timeout_secs.is_none()
         && body.refresh_token_ttl_secs.is_none()
         && body.sign_up_identifiers.is_none()
         && body.sign_up_email_verification_required.is_none()
@@ -1518,6 +1522,22 @@ pub async fn update_sign_in_experience(
     }
 
     let current = state.store.sign_in_experience(&tenant).await?;
+    let effective_session_ttl = body.session_ttl_secs.unwrap_or(current.session_ttl_secs);
+    let session_idle_timeout_secs = match body.session_idle_timeout_secs {
+        Some(idle) => {
+            if !(1..=effective_session_ttl).contains(&idle) {
+                return Err(ApiError::problem(
+                    kinds::INVALID_REQUEST,
+                    "session_idle_timeout_secs must be between 1 and session_ttl_secs",
+                ));
+            }
+            Some(idle)
+        }
+        None if current.session_idle_timeout_secs > effective_session_ttl => {
+            Some(effective_session_ttl)
+        }
+        None => None,
+    };
     let username_min = body
         .username_min_length
         .unwrap_or(current.username_min_length);
@@ -1635,6 +1655,7 @@ pub async fn update_sign_in_experience(
             body.password_reject_repetition_and_sequence,
             rejected_words,
             body.session_ttl_secs,
+            session_idle_timeout_secs,
             body.refresh_token_ttl_secs,
             body.mfa_trusted_devices_enabled,
             body.mfa_trusted_device_ttl_days,
@@ -1748,6 +1769,7 @@ pub async fn update_sign_in_experience(
                 experience.password_reject_repetition_and_sequence,
             "password_rejected_words": experience.password_rejected_words,
             "session_ttl_secs": experience.session_ttl_secs,
+            "session_idle_timeout_secs": experience.session_idle_timeout_secs,
             "refresh_token_ttl_secs": experience.refresh_token_ttl_secs,
             "captcha": captcha_json(&experience, true),
             "login_lockout_threshold": experience.login_lockout_threshold,
@@ -1780,6 +1802,7 @@ fn sign_in_experience_json(experience: &SignInExperienceRow, branding: &Branding
             experience.password_reject_repetition_and_sequence,
         "password_rejected_words": experience.password_rejected_words,
         "session_ttl_secs": experience.session_ttl_secs,
+        "session_idle_timeout_secs": experience.session_idle_timeout_secs,
         "refresh_token_ttl_secs": experience.refresh_token_ttl_secs,
         "sign_up_identifiers": experience.sign_up_identifiers,
         "sign_up_email_verification_required": experience.sign_up_email_verification_required,
@@ -3875,6 +3898,222 @@ fn status_row(
         retry_after: (window_end - now).whole_seconds().max(1) as u64,
         limited: count > i64::from(limit),
     })
+}
+
+/// `GET /v1/signing-keys` — list the tenant's ES256 signing keys (public metadata only).
+#[utoipa::path(
+    get,
+    path = "/v1/signing-keys",
+    tag = "management",
+    summary = "List tenant signing keys",
+    responses((status = 200, description = "The tenant's signing keys.", body = SigningKeyList))
+)]
+pub async fn list_signing_keys(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+) -> Result<Json<SigningKeyList>, ApiError> {
+    let (tenant, _) = authorize_admin_read(&state, &headers).await?;
+    let mut rows = state.store.list_signing_keys(&tenant).await?;
+    if rows.is_empty() {
+        let _ = state.signing_key(&tenant).await?;
+        rows = state.store.list_signing_keys(&tenant).await?;
+    }
+    let now = state.now();
+    let items = rows.iter().map(|row| signing_key_view(row, now)).collect();
+    Ok(Json(SigningKeyList { items, next: None }))
+}
+
+/// `POST /v1/signing-keys/rotate` — rotate the tenant's active ES256 signing key.
+#[utoipa::path(
+    post,
+    path = "/v1/signing-keys/rotate",
+    tag = "management",
+    summary = "Rotate the tenant ES256 signing key",
+    request_body = Option<RotateSigningKeyBody>,
+    responses(
+        (status = 200, description = "The new active signing key.", body = RotatedSigningKeyView),
+        (status = 400, description = "Invalid overlap window.")
+    )
+)]
+pub async fn rotate_signing_key(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    body: Option<Json<RotateSigningKeyBody>>,
+) -> Result<Json<RotatedSigningKeyView>, ApiError> {
+    let (tenant, admin) = authorize_admin(&state, &headers).await?;
+    let overlap_secs = body
+        .and_then(|Json(b)| b.overlap_secs)
+        .unwrap_or(state.config.signing_key_overlap_secs);
+    if !(0..=2_592_000).contains(&overlap_secs) {
+        return Err(ApiError::problem(
+            kinds::INVALID_REQUEST,
+            "overlap_secs must be between 0 and 2592000",
+        ));
+    }
+
+    // Ensure an initial key exists so rotation always transitions cleanly from a previous key.
+    let _ = state.signing_key(&tenant).await?;
+
+    let dek = state.tenant_dek(&tenant)?;
+    let kid = KeyId::new();
+    let generated = SigningKeyPair::generate(kid)
+        .map_err(|err| ApiError::internal(format!("key generation: {err}")))?;
+    let sealed = seal(&dek, generated.pkcs8_der())
+        .map_err(|err| ApiError::internal(format!("sealing key: {err}")))?;
+
+    let (created, prev_id, overlap_until) = state
+        .store
+        .rotate_signing_key(
+            &tenant,
+            kid.uuid(),
+            &sealed,
+            generated.public_jwk(),
+            overlap_secs,
+        )
+        .await?;
+
+    state
+        .cache_signing_key(&tenant, Arc::new(generated))
+        .await;
+
+    let new_view = signing_key_view(&created, state.now());
+    let prev_kid = prev_id.map(|id| KeyId::from_uuid(id).to_typed_string());
+    let event = AuditEvent {
+        id: EventId::new(),
+        at: state.now(),
+        action: "signing_key.rotated".into(),
+        actor_chain: vec![admin.actor()],
+        subject: AuditSubject {
+            subject_type: AuditActorType::Tenant,
+            id: Some(tenant.tenant_id().to_typed_string()),
+        },
+        decision: AuditDecision::Allow,
+        grant_id: None,
+        jti: None,
+        payload: json!({
+            "new_kid": new_view.kid,
+            "previous_kid": prev_kid,
+            "overlap_secs": overlap_secs,
+            "overlap_until": overlap_until.map(ts),
+        }),
+    };
+    if let Err(err) = state.audit_tenant(&tenant, &event).await {
+        tracing::warn!(%err, "could not append signing_key.rotated audit event");
+    }
+
+    Ok(Json(RotatedSigningKeyView {
+        id: new_view.id,
+        kid: new_view.kid,
+        alg: new_view.alg,
+        state: new_view.state,
+        created_at: new_view.created_at,
+        previous_key_id: prev_kid.clone(),
+        previous_kid: prev_kid,
+        overlap_until: overlap_until.map(ts),
+    }))
+}
+
+async fn retire_signing_key_inner(
+    state: &Arc<AppState>,
+    headers: &HeaderMap,
+    key: &str,
+) -> Result<SigningKeyView, ApiError> {
+    let (tenant, admin) = authorize_admin(state, headers).await?;
+    let retired = state.store.retire_signing_key(&tenant, key).await?;
+    let view = signing_key_view(&retired, state.now());
+
+    let event = AuditEvent {
+        id: EventId::new(),
+        at: state.now(),
+        action: "signing_key.retired".into(),
+        actor_chain: vec![admin.actor()],
+        subject: AuditSubject {
+            subject_type: AuditActorType::Tenant,
+            id: Some(tenant.tenant_id().to_typed_string()),
+        },
+        decision: AuditDecision::Allow,
+        grant_id: None,
+        jti: None,
+        payload: json!({
+            "id": view.id,
+            "kid": view.kid,
+        }),
+    };
+    if let Err(err) = state.audit_tenant(&tenant, &event).await {
+        tracing::warn!(%err, "could not append signing_key.retired audit event");
+    }
+    Ok(view)
+}
+
+/// `POST /v1/signing-keys/{key}/retire` — immediately retire a non-active signing key.
+#[utoipa::path(
+    post,
+    path = "/v1/signing-keys/{key}/retire",
+    tag = "management",
+    summary = "Retire a non-active signing key",
+    params(("key" = String, Path, description = "The `key_…` id or JWS `kid`.")),
+    responses(
+        (status = 200, description = "The retired signing key.", body = SigningKeyView),
+        (status = 404, description = "No such signing key."),
+        (status = 409, description = "Cannot retire the active signing key.")
+    )
+)]
+pub async fn retire_signing_key(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(key): Path<String>,
+) -> Result<Json<SigningKeyView>, ApiError> {
+    let view = retire_signing_key_inner(&state, &headers, &key).await?;
+    Ok(Json(view))
+}
+
+/// `DELETE /v1/signing-keys/{key}` — immediately retire a non-active signing key.
+#[utoipa::path(
+    delete,
+    path = "/v1/signing-keys/{key}",
+    tag = "management",
+    summary = "Retire a non-active signing key",
+    params(("key" = String, Path, description = "The `key_…` id or JWS `kid`.")),
+    responses(
+        (status = 204, description = "The signing key was retired."),
+        (status = 404, description = "No such signing key."),
+        (status = 409, description = "Cannot retire the active signing key.")
+    )
+)]
+pub async fn delete_signing_key(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(key): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    let _ = retire_signing_key_inner(&state, &headers, &key).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+fn signing_key_view(row: &SigningKeyDetailRow, now: OffsetDateTime) -> SigningKeyView {
+    let id = KeyId::from_uuid(row.id).to_typed_string();
+    let kid = row
+        .public_jwk
+        .get("kid")
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+        .unwrap_or_else(|| id.clone());
+    let state = if row.is_active {
+        "active"
+    } else if row.retired_at.is_none() && row.overlap_until.is_none_or(|until| until > now) {
+        "retiring"
+    } else {
+        "retired"
+    };
+    SigningKeyView {
+        id,
+        kid,
+        alg: row.alg.clone(),
+        state: state.to_owned(),
+        created_at: ts(row.created_at),
+        rotated_at: row.rotated_at.map(ts),
+        overlap_until: row.overlap_until.map(ts),
+        retired_at: row.retired_at.map(ts),
+    }
 }
 
 /// RFC 7638 thumbprint: SHA-256 hex of the canonical `{crv,kty,x,y}` object.

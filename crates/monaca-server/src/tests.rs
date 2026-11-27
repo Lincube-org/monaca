@@ -299,6 +299,668 @@ async fn readyz_answers_503_without_leaking_dsn_when_db_pool_is_closed() {
     );
 }
 
+#[test]
+fn openapi_covers_signing_key_management_routes() {
+    let value = crate::routes::openapi_value();
+    let paths = value["paths"].as_object().expect("paths");
+    for (path, method) in [
+        ("/v1/signing-keys", "get"),
+        ("/v1/signing-keys/rotate", "post"),
+        ("/v1/signing-keys/{key}/retire", "post"),
+        ("/v1/signing-keys/{key}", "delete"),
+    ] {
+        assert!(
+            paths.get(path).and_then(|item| item.get(method)).is_some(),
+            "{method} {path} must be in OpenAPI"
+        );
+    }
+}
+
+#[test]
+fn client_id_from_assertion_extracts_sub_and_rejects_malformed() {
+    use monaca_crypto::SigningKeyPair;
+    use monaca_types::KeyId;
+
+    let kp = SigningKeyPair::generate(KeyId::new()).expect("keypair");
+    let jwt = kp
+        .sign(
+            "JWT",
+            &serde_json::json!({
+                "iss": "agt_01j00000000000000000000001",
+                "sub": "agt_01j00000000000000000000001",
+                "aud": "http://localhost:8080/t/demo/oauth2/token",
+                "jti": "j-1",
+                "iat": 100,
+                "exp": 160,
+            }),
+        )
+        .expect("signs");
+    assert_eq!(
+        crate::protocol::client_id_from_assertion(&jwt).expect("extracts sub"),
+        "agt_01j00000000000000000000001"
+    );
+
+    let iss_only = kp
+        .sign(
+            "JWT",
+            &serde_json::json!({
+                "iss": "cli_fallback",
+                "aud": "http://localhost:8080/t/demo/oauth2/token",
+            }),
+        )
+        .expect("signs");
+    assert_eq!(
+        crate::protocol::client_id_from_assertion(&iss_only).expect("falls back to iss"),
+        "cli_fallback"
+    );
+
+    assert!(crate::protocol::client_id_from_assertion("not-a-jwt").is_err());
+    let empty_sub = kp
+        .sign("JWT", &serde_json::json!({ "aud": "x" }))
+        .expect("signs");
+    assert!(crate::protocol::client_id_from_assertion(&empty_sub).is_err());
+}
+
+#[test]
+fn session_row_idle_timeout_and_non_resurrection_logic() {
+    let now = time::OffsetDateTime::now_utc();
+    let base = monaca_store::SessionRow {
+        id: uuid::Uuid::now_v7(),
+        account_id: uuid::Uuid::now_v7(),
+        client_id: None,
+        issued_at: now - time::Duration::seconds(10),
+        expires_at: now + time::Duration::seconds(3600),
+        revoked_at: None,
+        last_seen_at: now - time::Duration::seconds(5),
+        idle_expires_at: now + time::Duration::seconds(5),
+        user_agent: None,
+    };
+
+    assert!(base.is_active(now, 10));
+    assert!(!base.is_idle_expired(now, 10));
+
+    // Tighter idle timeout (3s vs 5s elapsed) immediately expires.
+    assert!(!base.is_active(now, 3));
+    assert!(base.is_idle_expired(now, 3));
+
+    // Frozen idle_expires_at in the past cannot be resurrected by raising timeout to 3600s.
+    let mut frozen = base.clone();
+    frozen.idle_expires_at = now - time::Duration::seconds(1);
+    assert!(!frozen.is_active(now, 3600));
+    assert!(frozen.is_idle_expired(now, 3600));
+
+    // Revoked session is neither active nor merely idle-expired.
+    let mut revoked = base;
+    revoked.revoked_at = Some(now - time::Duration::seconds(1));
+    assert!(!revoked.is_active(now, 3600));
+    assert!(!revoked.is_idle_expired(now, 3600));
+}
+
+async fn setup_db_env(
+    prefix: &str,
+) -> Option<(
+    std::sync::Arc<crate::state::AppState>,
+    monaca_store::TenantRow,
+    monaca_store::OrgRow,
+    monaca_store::AccountRow,
+    String,
+)> {
+    use monaca_oidc::AccessTokenClaims;
+    use monaca_types::{AccountId, OrgId, TypedId};
+    use sqlx::Executor as _;
+
+    let admin_url = std::env::var("MONACA_ADMIN_DATABASE_URL")
+        .or_else(|_| std::env::var("DATABASE_URL"))
+        .ok()?;
+    let suffix = &uuid::Uuid::new_v4().simple().to_string()[..8];
+    let control_db = format!("test_{prefix}_{suffix}");
+    let base = admin_url.split('?').next().unwrap_or(&admin_url);
+    let url_prefix = base.rsplit_once('/').map(|(p, _)| p).unwrap_or(base);
+    let control_url = format!("{url_prefix}/{control_db}");
+
+    let admin_pool = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(2)
+        .connect(&admin_url)
+        .await
+        .expect("admin pool");
+    admin_pool
+        .execute(format!("CREATE DATABASE {control_db}").as_str())
+        .await
+        .expect("create control db");
+
+    let store_cfg = monaca_store::StoreConfig {
+        control_url,
+        admin_url,
+        allow_control_db_user: true,
+        ..monaca_store::StoreConfig::default()
+    };
+    let store = monaca_store::Store::connect(store_cfg)
+        .await
+        .expect("connect store");
+    monaca_store::apply_control(store.control())
+        .await
+        .expect("apply control");
+    let cluster_id = store
+        .ensure_cluster("default", b"", b"")
+        .await
+        .expect("cluster");
+    let state = test_state(store);
+    let slug = format!("{prefix}-{suffix}");
+    let tenant = state
+        .store
+        .provision_tenant(&slug, &state.config.public_base_url, cluster_id)
+        .await
+        .expect("provision tenant");
+    let org = state
+        .store
+        .provision_org(&tenant, "acme", OrgId::new(), true)
+        .await
+        .expect("provision org");
+
+    let admin_id = AccountId::new();
+    let admin = state
+        .store
+        .create_account(
+            &tenant,
+            admin_id,
+            &format!("admin-{suffix}@example.test"),
+            "Admin",
+            None,
+            true,
+            None,
+            None,
+            None,
+        )
+        .await
+        .expect("create admin");
+    let mut tx = state
+        .store
+        .begin_org(&org.ctx(&tenant))
+        .await
+        .expect("org tx");
+    state
+        .store
+        .org_member_add(&mut tx, admin_id, "owner")
+        .await
+        .expect("org member");
+    tx.commit().await.expect("commit org member");
+
+    let key = state.signing_key(&tenant).await.expect("signing key");
+    let now = state.now().unix_timestamp();
+    let admin_token = key
+        .sign(
+            "at+jwt",
+            &AccessTokenClaims {
+                iss: tenant.issuer.clone(),
+                sub: admin.account_id().to_typed_string(),
+                aud: state.config.management_audience(),
+                tid: tenant.tenant_id().to_typed_string(),
+                org: org.org_id().to_typed_string(),
+                scope: vec!["monaca:admin".into()],
+                jti: uuid::Uuid::now_v7().to_string(),
+                iat: now,
+                exp: now + 900,
+                act: None,
+                grant_id: None,
+                cnf: None,
+                sid: None,
+            }
+            .to_json(),
+        )
+        .expect("sign admin token");
+
+    Some((state, tenant, org, admin, admin_token))
+}
+
+#[tokio::test]
+async fn r1_06_signing_key_rotation_overlap_retire_and_multi_instance_cache() {
+    let Some((state, tenant, _org, _admin, admin_token)) = setup_db_env("f15").await else {
+        return;
+    };
+    let router = crate::routes::router(state.clone());
+
+    // 1. List initial key and confirm no private key material leaks.
+    let list_res = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/v1/signing-keys")
+                .header("authorization", format!("Bearer {admin_token}"))
+                .body(Body::empty())
+                .expect("req"),
+        )
+        .await
+        .expect("resp");
+    assert_eq!(list_res.status(), StatusCode::OK);
+    let list_bytes = axum::body::to_bytes(list_res.into_body(), 64 * 1024)
+        .await
+        .expect("bytes");
+    let list_raw = String::from_utf8_lossy(&list_bytes);
+    assert!(!list_raw.contains("\"d\":") && !list_raw.contains("PRIVATE KEY"));
+    let list_json: serde_json::Value = serde_json::from_slice(&list_bytes).expect("json");
+    let items = list_json["items"].as_array().expect("items");
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0]["state"], "active");
+    let first_id = items[0]["id"].as_str().expect("id").to_owned();
+    let first_kid = items[0]["kid"].as_str().expect("kid").to_owned();
+
+    // Pre-warm a second instance's cache with the initial key before rotation.
+    let state2 = test_state(state.store.separate_tenant_cache(2, 16));
+    let active2_before = state2.signing_key(&tenant).await.expect("state2 key before");
+    assert_eq!(active2_before.kid_string(), first_kid);
+
+    // 2. Reject invalid negative overlap_secs.
+    let bad_rot = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/v1/signing-keys/rotate")
+                .header("authorization", format!("Bearer {admin_token}"))
+                .header("content-type", "application/json")
+                .body(Body::from(r#"{"overlap_secs":-1}"#))
+                .expect("req"),
+        )
+        .await
+        .expect("resp");
+    assert_eq!(bad_rot.status(), StatusCode::BAD_REQUEST);
+
+    // 3. Rotate with 60s overlap.
+    let rot_res = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/v1/signing-keys/rotate")
+                .header("authorization", format!("Bearer {admin_token}"))
+                .header("content-type", "application/json")
+                .body(Body::from(r#"{"overlap_secs":60}"#))
+                .expect("req"),
+        )
+        .await
+        .expect("resp");
+    assert_eq!(rot_res.status(), StatusCode::OK);
+    let rot_json = json_body(rot_res).await;
+    let second_kid = rot_json["kid"].as_str().expect("new kid").to_owned();
+    assert_ne!(second_kid, first_kid);
+    assert_eq!(rot_json["previous_kid"], first_kid);
+
+    // JWKS contains both active and retiring key during overlap.
+    let jwks = state.jwks(&tenant).await.expect("jwks");
+    assert_eq!(jwks.len(), 2);
+
+    // Multi-instance cache check: second AppState seeded with old key detects DB rotation.
+    let active2 = state2.signing_key(&tenant).await.expect("state2 key");
+    assert_eq!(active2.kid_string(), second_kid);
+
+    // Active key cannot be retired (409).
+    let active_retire = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!("/v1/signing-keys/{second_kid}/retire"))
+                .header("authorization", format!("Bearer {admin_token}"))
+                .body(Body::empty())
+                .expect("req"),
+        )
+        .await
+        .expect("resp");
+    assert_eq!(active_retire.status(), StatusCode::CONFLICT);
+
+    // Unknown key returns 404.
+    let missing_retire = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/v1/signing-keys/key_missing/retire")
+                .header("authorization", format!("Bearer {admin_token}"))
+                .body(Body::empty())
+                .expect("req"),
+        )
+        .await
+        .expect("resp");
+    assert_eq!(missing_retire.status(), StatusCode::NOT_FOUND);
+
+    // Retire previous key by typed id.
+    let retire_res = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!("/v1/signing-keys/{first_id}/retire"))
+                .header("authorization", format!("Bearer {admin_token}"))
+                .body(Body::empty())
+                .expect("req"),
+        )
+        .await
+        .expect("resp");
+    assert_eq!(retire_res.status(), StatusCode::OK);
+    let retire_json = json_body(retire_res).await;
+    assert_eq!(retire_json["state"], "retired");
+    assert_eq!(state.jwks(&tenant).await.expect("jwks").len(), 1);
+
+    // Rotate with overlap_secs=0 (immediate retirement, satisfies retired_at > created_at) and
+    // verify DELETE /v1/signing-keys/{key} on a retiring key.
+    let rot0 = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/v1/signing-keys/rotate")
+                .header("authorization", format!("Bearer {admin_token}"))
+                .header("content-type", "application/json")
+                .body(Body::from(r#"{"overlap_secs":0}"#))
+                .expect("req"),
+        )
+        .await
+        .expect("resp");
+    assert_eq!(rot0.status(), StatusCode::OK);
+    assert_eq!(state.jwks(&tenant).await.expect("jwks").len(), 1);
+
+    // Rotate with overlap and retire via DELETE.
+    let rot_del = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/v1/signing-keys/rotate")
+                .header("authorization", format!("Bearer {admin_token}"))
+                .header("content-type", "application/json")
+                .body(Body::from(r#"{"overlap_secs":60}"#))
+                .expect("req"),
+        )
+        .await
+        .expect("resp");
+    let rot_del_json = json_body(rot_del).await;
+    let prev_to_delete = rot_del_json["previous_kid"].as_str().expect("prev");
+    let del_res = router
+        .oneshot(
+            Request::builder()
+                .method("DELETE")
+                .uri(format!("/v1/signing-keys/{prev_to_delete}"))
+                .header("authorization", format!("Bearer {admin_token}"))
+                .body(Body::empty())
+                .expect("req"),
+        )
+        .await
+        .expect("resp");
+    assert_eq!(del_res.status(), StatusCode::NO_CONTENT);
+    assert_eq!(state.jwks(&tenant).await.expect("jwks").len(), 1);
+}
+
+#[tokio::test]
+async fn r2_01_session_idle_timeout_sliding_renewal_and_non_resurrection() {
+    let Some((state, tenant, _org, admin, admin_token)) = setup_db_env("f18").await else {
+        return;
+    };
+    let router = crate::routes::router(state.clone());
+
+    // 1. Reject invalid bounds (0, -10, 99999999).
+    for bad in [0, -10, 99_999_999] {
+        let res = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("PATCH")
+                    .uri("/v1/sign-in-experience")
+                    .header("authorization", format!("Bearer {admin_token}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(format!(r#"{{"session_idle_timeout_secs":{bad}}}"#)))
+                    .expect("req"),
+            )
+            .await
+            .expect("resp");
+        assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+    }
+
+    // 2. Set idle timeout to 3s.
+    let patch_res = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("PATCH")
+                .uri("/v1/sign-in-experience")
+                .header("authorization", format!("Bearer {admin_token}"))
+                .header("content-type", "application/json")
+                .body(Body::from(r#"{"session_idle_timeout_secs":3}"#))
+                .expect("req"),
+        )
+        .await
+        .expect("resp");
+    assert_eq!(patch_res.status(), StatusCode::OK);
+    let patch_json = json_body(patch_res).await;
+    assert_eq!(patch_json["session_idle_timeout_secs"], 3);
+
+    // Public sign-in-experience also exposes session_idle_timeout_secs.
+    let pub_res = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(format!("/t/{}/sign-in-experience", tenant.slug))
+                .body(Body::empty())
+                .expect("req"),
+        )
+        .await
+        .expect("resp");
+    assert_eq!(pub_res.status(), StatusCode::OK);
+    assert_eq!(json_body(pub_res).await["session_idle_timeout_secs"], 3);
+
+    // 3. Insert an active session 2s old (within 3s window) with abs expiry 5s ahead.
+    let now = state.now();
+    let ses_id = uuid::Uuid::now_v7();
+    let abs_exp = now + time::Duration::seconds(5);
+    state
+        .store
+        .insert_session(
+            &tenant,
+            ses_id,
+            admin.id,
+            None,
+            now - time::Duration::seconds(2),
+            abs_exp,
+            3,
+            Some("test-agent"),
+        )
+        .await
+        .expect("insert session");
+
+    // GET /t/{tenant}/account succeeds and slides last_seen_at / idle_expires_at (capped at abs_exp).
+    let acct_ok = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(format!("/t/{}/account", tenant.slug))
+                .header("cookie", format!("monaca_session={ses_id}"))
+                .body(Body::empty())
+                .expect("req"),
+        )
+        .await
+        .expect("resp");
+    assert_eq!(acct_ok.status(), StatusCode::OK);
+    let slid = state
+        .store
+        .session_by_id(&tenant, ses_id)
+        .await
+        .expect("query")
+        .expect("row");
+    assert!(slid.last_seen_at >= now - time::Duration::seconds(1));
+    assert!(slid.idle_expires_at <= abs_exp);
+
+    // 4. Insert a second session already idle-expired (last_seen_at = now - 5s, idle_expires_at = now - 2s).
+    let dead_id = uuid::Uuid::now_v7();
+    state
+        .store
+        .insert_session(
+            &tenant,
+            dead_id,
+            admin.id,
+            None,
+            now - time::Duration::seconds(5),
+            now + time::Duration::seconds(3600),
+            3,
+            Some("test-agent"),
+        )
+        .await
+        .expect("insert dead session");
+
+    let acct_dead = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(format!("/t/{}/account", tenant.slug))
+                .header("cookie", format!("monaca_session={dead_id}"))
+                .body(Body::empty())
+                .expect("req"),
+        )
+        .await
+        .expect("resp");
+    assert_eq!(acct_dead.status(), StatusCode::UNAUTHORIZED);
+    assert!(!state.store.session_is_active(&tenant, dead_id).await.expect("active check"));
+
+    // 5. Non-resurrection: raise session_idle_timeout_secs to 3600; dead_id stays dead!
+    let raise_res = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("PATCH")
+                .uri("/v1/sign-in-experience")
+                .header("authorization", format!("Bearer {admin_token}"))
+                .header("content-type", "application/json")
+                .body(Body::from(r#"{"session_idle_timeout_secs":3600}"#))
+                .expect("req"),
+        )
+        .await
+        .expect("resp");
+    assert_eq!(raise_res.status(), StatusCode::OK);
+
+    let acct_still_dead = router
+        .oneshot(
+            Request::builder()
+                .uri(format!("/t/{}/account", tenant.slug))
+                .header("cookie", format!("monaca_session={dead_id}"))
+                .body(Body::empty())
+                .expect("req"),
+        )
+        .await
+        .expect("resp");
+    assert_eq!(acct_still_dead.status(), StatusCode::UNAUTHORIZED);
+    assert!(!state.store.session_is_active(&tenant, dead_id).await.expect("active check"));
+}
+
+#[tokio::test]
+async fn f19_client_assertion_without_client_id_and_jti_replay_rejected() {
+    use monaca_crypto::SigningKeyPair;
+    use monaca_types::{AgentId, GrantId, KeyId, TypedId};
+
+    let Some((state, tenant, org, admin, _admin_token)) = setup_db_env("f19").await else {
+        return;
+    };
+    let router = crate::routes::router(state.clone());
+
+    let org_ctx = org.ctx(&tenant);
+    let agent_id = AgentId::new();
+    let _agent = state
+        .store
+        .create_agent(&org_ctx, agent_id, "test-agent", "desc", admin.account_id())
+        .await
+        .expect("agent");
+
+    let agent_kp = SigningKeyPair::generate(KeyId::new()).expect("agent key");
+    let mut tx = state.store.begin_org(&org_ctx).await.expect("org tx");
+    state
+        .store
+        .insert_agent_key(
+            &mut tx,
+            uuid::Uuid::now_v7(),
+            agent_id,
+            agent_kp.public_jwk(),
+            &agent_kp.kid_string(),
+            "fp-1",
+        )
+        .await
+        .expect("agent key insert");
+    let grant_id = GrantId::new();
+    let resource = "https://mcp.example.test/tools";
+    state
+        .store
+        .create_grant(
+            &mut tx,
+            grant_id,
+            agent_id,
+            admin.account_id(),
+            &["tools:read".to_owned()],
+            resource,
+            &serde_json::json!({}),
+            None,
+            admin.id,
+        )
+        .await
+        .expect("grant");
+    tx.commit().await.expect("commit");
+
+    let now = state.now().unix_timestamp();
+    let token_endpoint = state.config.token_endpoint(&tenant.slug);
+    let assertion = agent_kp
+        .sign(
+            "JWT",
+            &serde_json::json!({
+                "iss": agent_id.to_typed_string(),
+                "sub": agent_id.to_typed_string(),
+                "aud": token_endpoint,
+                "jti": "single-use-jti-1",
+                "iat": now,
+                "exp": now + 60,
+            }),
+        )
+        .expect("sign assertion");
+
+    let form_body = format!(
+        "grant_type=client_credentials&client_assertion_type={}&client_assertion={}&authorization_details={}&scope=tools%3Aread&resource={}",
+        "urn%3Aietf%3Aparams%3Aoauth%3Aclient-assertion-type%3Ajwt-bearer",
+        assertion,
+        "%5B%7B%22type%22%3A%22monaca_grant%22%2C%22grant_id%22%3A%22".to_owned()
+            + &grant_id.to_typed_string()
+            + "%22%7D%5D",
+        "https%3A%2F%2Fmcp.example.test%2Ftools",
+    );
+
+    // First use (without form client_id!) succeeds 200.
+    let ok_res = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!("/t/{}/oauth2/token", tenant.slug))
+                .header("content-type", "application/x-www-form-urlencoded")
+                .body(Body::from(form_body.clone()))
+                .expect("req"),
+        )
+        .await
+        .expect("resp");
+    assert_eq!(ok_res.status(), StatusCode::OK);
+    let ok_json = json_body(ok_res).await;
+    assert_eq!(ok_json["token_type"], "Bearer");
+    assert!(ok_json["access_token"].as_str().is_some());
+
+    // Replay with the same jti fails 401 invalid_client + WWW-Authenticate.
+    let replay_res = router
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!("/t/{}/oauth2/token", tenant.slug))
+                .header("content-type", "application/x-www-form-urlencoded")
+                .body(Body::from(form_body))
+                .expect("req"),
+        )
+        .await
+        .expect("resp");
+    assert_eq!(replay_res.status(), StatusCode::UNAUTHORIZED);
+    assert!(replay_res.headers().get("www-authenticate").is_some());
+    assert_eq!(json_body(replay_res).await["error"], "invalid_client");
+}
+
 #[tokio::test]
 async fn readyz_answers_200_when_database_is_reachable() {
     let Ok(url) = std::env::var("DATABASE_URL") else {

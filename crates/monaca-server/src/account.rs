@@ -61,7 +61,19 @@ pub(crate) async fn signed_in_account(
     let Some(row) = state.store.session_by_id(&tenant, session_id).await? else {
         return Err(no_session());
     };
-    if !row.is_active(state.now()) {
+    let now = state.now();
+    let idle_timeout_secs = state
+        .store
+        .sign_in_experience(&tenant)
+        .await?
+        .session_idle_timeout_secs;
+    if !row.is_active(now, idle_timeout_secs) {
+        if row.is_idle_expired(now, idle_timeout_secs) {
+            let _ = state
+                .store
+                .mark_session_idle_expired(&tenant, row.id, now)
+                .await;
+        }
         return Err(no_session());
     }
     let Some(account) = state
@@ -73,6 +85,17 @@ pub(crate) async fn signed_in_account(
     };
     // A disabled account must not keep managing its security settings on an old session.
     if account.state != "active" {
+        return Err(no_session());
+    }
+    if !state
+        .store
+        .touch_session(&tenant, row.id, now, idle_timeout_secs)
+        .await?
+    {
+        let _ = state
+            .store
+            .mark_session_idle_expired(&tenant, row.id, now)
+            .await;
         return Err(no_session());
     }
     Ok((tenant, account))

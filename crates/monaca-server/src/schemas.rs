@@ -4,7 +4,7 @@
 //! and the SDK is generated from the same document. Only the operations a third party automates
 //! are here on purpose — the rest keep their `SURFACE` summary until a consumer needs them.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 /// A role reference embedded in an account row.
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -285,4 +285,63 @@ pub struct RevokedSessionsView {
     pub revoked: u64,
     /// How many live refresh tokens were revoked with them.
     pub refresh_revoked: u64,
+}
+
+/// Public metadata for one tenant ES256 signing key (`GET /v1/signing-keys`).
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct SigningKeyView {
+    /// The `key_…` typed id.
+    pub id: String,
+    /// The JWS `kid` published in JWKS.
+    pub kid: String,
+    /// Signing algorithm (`ES256`).
+    pub alg: String,
+    /// `active`, `retiring`, or `retired`.
+    pub state: String,
+    /// RFC 3339 creation time.
+    pub created_at: String,
+    /// RFC 3339 rotation time, or `null`.
+    pub rotated_at: Option<String>,
+    /// RFC 3339 end of JWKS overlap window, or `null`.
+    pub overlap_until: Option<String>,
+    /// RFC 3339 retirement time, or `null`.
+    pub retired_at: Option<String>,
+}
+
+/// `GET /v1/signing-keys`.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct SigningKeyList {
+    /// The tenant's signing keys, active first then newest.
+    pub items: Vec<SigningKeyView>,
+    /// Cursor for the next page; always `null`.
+    pub next: Option<String>,
+}
+
+/// `POST /v1/signing-keys/rotate` body.
+#[derive(Debug, Default, Deserialize, utoipa::ToSchema)]
+pub struct RotateSigningKeyBody {
+    /// Seconds the previous active key remains in JWKS for token verification (`0..=2592000`,
+    /// default `86400`).
+    pub overlap_secs: Option<i64>,
+}
+
+/// `POST /v1/signing-keys/rotate` response.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct RotatedSigningKeyView {
+    /// The new active key's `key_…` typed id.
+    pub id: String,
+    /// The new active key's JWS `kid`.
+    pub kid: String,
+    /// Signing algorithm (`ES256`).
+    pub alg: String,
+    /// Always `"active"`.
+    pub state: String,
+    /// RFC 3339 creation time of the new key.
+    pub created_at: String,
+    /// Previous active key's `key_…` id, if any.
+    pub previous_key_id: Option<String>,
+    /// Previous active key's JWS `kid`, if any.
+    pub previous_kid: Option<String>,
+    /// RFC 3339 end of the previous key's JWKS overlap window, if any.
+    pub overlap_until: Option<String>,
 }

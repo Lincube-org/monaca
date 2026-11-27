@@ -75,6 +75,8 @@ pub const WEBHOOK_EVENTS: &[&str] = &[
     "session.revoked",
     "session.revoked_all",
     "sign_in_experience.updated",
+    "signing_key.rotated",
+    "signing_key.retired",
     "webhook.created",
     "webhook.updated",
     "webhook.deleted",

@@ -44,7 +44,8 @@ pub use repo::{
     GrantRow, LoginFailureRow, MessageTemplateRow, OrgInvitationRow, OrgRoleRow, OutboxMailRow,
     ParRow, PasskeyRow, RateLimitRow, RefreshRow, RoleRow, SamlBindingRow, SamlConnectorRow,
     SamlStateRow, SessionRow, SignInExperienceRow, SignInGuardrailsPatch, SignInPhraseRow,
-    SigningKeyRow, SocialConnectorRow, SocialIdentityRow, SocialStateRow, SsoConnectorRow,
+    SigningKeyDetailRow, SigningKeyMetaRow, SigningKeyRow, SocialConnectorRow, SocialIdentityRow,
+    SocialStateRow, SsoConnectorRow,
     SsoStateRow, TrustedDeviceRow, UsageSummaryRow, VerificationRow, WebhookDeliveryRow,
     WebhookRow,
 };

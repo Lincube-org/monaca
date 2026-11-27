@@ -66,7 +66,11 @@ use crate::state::AppState;
         crate::orgs::update_org,
         crate::social::list_connectors,
         crate::social::create_connector,
-        crate::social::update_connector
+        crate::social::update_connector,
+        crate::management::list_signing_keys,
+        crate::management::rotate_signing_key,
+        crate::management::retire_signing_key,
+        crate::management::delete_signing_key
     ),
     components(schemas(
         crate::management::RateLimitItem,
@@ -110,6 +114,10 @@ use crate::state::AppState;
         crate::schemas::SessionView,
         crate::schemas::SessionList,
         crate::schemas::RevokedSessionsView,
+        crate::schemas::SigningKeyView,
+        crate::schemas::SigningKeyList,
+        crate::schemas::RotateSigningKeyBody,
+        crate::schemas::RotatedSigningKeyView,
         ReadyResponse
     ))
 )]
@@ -700,6 +708,22 @@ const SURFACE: &[(&str, &[&str], &str)] = &[
         &["get"],
         "Webhook deliveries",
     ),
+    ("/v1/signing-keys", &["get"], "List tenant signing keys"),
+    (
+        "/v1/signing-keys/rotate",
+        &["post"],
+        "Rotate the tenant ES256 signing key",
+    ),
+    (
+        "/v1/signing-keys/{key}/retire",
+        &["post"],
+        "Retire a non-active signing key",
+    ),
+    (
+        "/v1/signing-keys/{key}",
+        &["delete"],
+        "Retire a non-active signing key",
+    ),
 ];
 
 /// The generated document plus the path overlay above, as JSON.
@@ -1264,6 +1288,22 @@ pub fn management_routes() -> Router<Arc<AppState>> {
         .route(
             "/v1/webhooks/{webhook}/deliveries",
             get(crate::webhooks::list_webhook_deliveries),
+        )
+        .route(
+            "/v1/signing-keys",
+            get(crate::management::list_signing_keys),
+        )
+        .route(
+            "/v1/signing-keys/rotate",
+            post(crate::management::rotate_signing_key),
+        )
+        .route(
+            "/v1/signing-keys/{key}/retire",
+            post(crate::management::retire_signing_key),
+        )
+        .route(
+            "/v1/signing-keys/{key}",
+            delete(crate::management::delete_signing_key),
         )
 }
 

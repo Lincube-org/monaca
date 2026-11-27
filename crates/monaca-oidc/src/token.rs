@@ -166,6 +166,14 @@ impl TokenRequest {
             return Err(TokenErrorCode::InvalidRequest);
         }
 
+        let client_assertion = non_empty(&form.client_assertion);
+        if client_assertion.is_some() {
+            match form.client_assertion_type.as_deref().map(str::trim) {
+                Some("urn:ietf:params:oauth:client-assertion-type:jwt-bearer") => {}
+                _ => return Err(TokenErrorCode::InvalidRequest),
+            }
+        }
+
         let request = Self {
             grant_type,
             code: non_empty(&form.code),
@@ -177,7 +185,7 @@ impl TokenRequest {
             scope: form.scope.as_deref().map(parse_scope),
             resource: non_empty(&form.resource),
             authorization_details,
-            client_assertion: non_empty(&form.client_assertion),
+            client_assertion,
         };
 
         match grant_type {
@@ -551,6 +559,26 @@ mod tests {
             Some(r#"[{"type":"monaca_grant","grant_id":"grt_x"}]"#.into());
         let parsed = TokenRequest::parse(&request).expect("parses");
         assert_eq!(parsed.grant_id_from_details(), Some("grt_x"));
+    }
+
+    #[test]
+    fn client_assertion_requires_jwt_bearer_assertion_type() {
+        let mut request = form("client_credentials");
+        request.client_assertion = Some("a.b.c".into());
+        assert_eq!(
+            TokenRequest::parse(&request).unwrap_err(),
+            TokenErrorCode::InvalidRequest
+        );
+
+        request.client_assertion_type = Some("wrong".into());
+        assert_eq!(
+            TokenRequest::parse(&request).unwrap_err(),
+            TokenErrorCode::InvalidRequest
+        );
+
+        request.client_assertion_type =
+            Some("urn:ietf:params:oauth:client-assertion-type:jwt-bearer".into());
+        assert!(TokenRequest::parse(&request).is_ok());
     }
 
     #[test]

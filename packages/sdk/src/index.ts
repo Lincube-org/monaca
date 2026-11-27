@@ -4,6 +4,14 @@ import createClient from "openapi-fetch";
 import type { paths } from "./schema.gen.ts";
 
 export type { paths } from "./schema.gen.ts";
+export {
+  MonacaAgentTokenError,
+  exchangeAgentToken,
+  signClientAssertion,
+  type AgentTokenResponse,
+  type ExchangeAgentTokenOptions,
+  type SignClientAssertionOptions,
+} from "./agent.ts";
 
 /** Options for {@link createMonacaClient}. */
 export interface MonacaClientOptions {

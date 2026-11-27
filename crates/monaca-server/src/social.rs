@@ -825,7 +825,19 @@ pub async fn connector_callback(
                     "a signed-in session is required",
                 ));
             };
-            if !row.is_active(state.now()) || row.account_id != account_id {
+            let now = state.now();
+            let idle_timeout_secs = state
+                .store
+                .sign_in_experience(&tenant)
+                .await?
+                .session_idle_timeout_secs;
+            if !row.is_active(now, idle_timeout_secs) || row.account_id != account_id {
+                if row.is_idle_expired(now, idle_timeout_secs) {
+                    let _ = state
+                        .store
+                        .mark_session_idle_expired(&tenant, row.id, now)
+                        .await;
+                }
                 return Err(ApiError::problem(
                     kinds::UNAUTHORIZED,
                     "a signed-in session is required",

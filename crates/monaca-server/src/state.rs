@@ -3,12 +3,12 @@
 use std::collections::HashMap;
 use std::sync::{Arc, RwLock};
 
-use monaca_audit::AuditEvent;
+use monaca_audit::{AuditActor, AuditActorType, AuditDecision, AuditEvent, AuditSubject};
 use monaca_crypto::{Argon2Params, EnvKeyProvider, KeyProvider, SigningKeyPair, seal};
 use monaca_oidc::Interaction as InteractionRequest;
 use monaca_store::{InteractionRow, OrgRow, Store, TenantRow};
-use monaca_types::{Clock, KeyId, OrgCtx, SystemClock};
-use serde_json::Value;
+use monaca_types::{Clock, EventId, KeyId, OrgCtx, SystemClock, TypedId};
+use serde_json::{Value, json};
 use time::OffsetDateTime;
 use tokio::sync::Mutex;
 use uuid::Uuid;
@@ -302,14 +302,100 @@ impl AppState {
         Ok(self.store.org_by_slug(tenant, slug).await?)
     }
 
-    /// The tenant's active signing key, generated and sealed on first use.
-    pub async fn signing_key(&self, tenant: &TenantRow) -> Result<Arc<SigningKeyPair>, ApiError> {
-        if let Some(key) = self.signing.lock().await.get(&tenant.id).cloned() {
-            return Ok(key);
+    /// Insert or refresh the cached active signing key for a tenant.
+    pub async fn cache_signing_key(&self, tenant: &TenantRow, key: Arc<SigningKeyPair>) {
+        let mut cache = self.signing.lock().await;
+        if !cache.contains_key(&tenant.id) && cache.len() >= SIGNING_CACHE_CAP {
+            // The cache is a speed-up, not the source of truth: dropping any one entry only costs
+            // the next request for that tenant a database read.
+            if let Some(oldest) = cache.keys().next().copied() {
+                cache.remove(&oldest);
+            }
         }
+        cache.insert(tenant.id, key);
+    }
 
-        let rows = self.store.signing_keys(tenant).await?;
-        let key = if let Some(row) = rows.first() {
+    /// The tenant's active signing key, generated and sealed on first use.
+    ///
+    /// Verifies the active key id against PostgreSQL so rotations made on another instance take
+    /// effect immediately, and triggers optional TTL-based auto-rotation when configured.
+    pub async fn signing_key(&self, tenant: &TenantRow) -> Result<Arc<SigningKeyPair>, ApiError> {
+        let key = if let Some(meta) = self.store.active_signing_key_meta(tenant).await? {
+            if let Some(ttl) = self.config.signing_key_ttl
+                && self.now() - meta.created_at >= time::Duration::seconds(ttl.as_secs() as i64)
+            {
+                let dek = self.tenant_dek(tenant)?;
+                let kid = KeyId::new();
+                let generated = SigningKeyPair::generate(kid)
+                    .map_err(|err| ApiError::internal(format!("key generation: {err}")))?;
+                let sealed = seal(&dek, generated.pkcs8_der())
+                    .map_err(|err| ApiError::internal(format!("sealing key: {err}")))?;
+                let overlap_secs = self.config.signing_key_overlap_secs;
+                let (created, prev_id, overlap_until) = self
+                    .store
+                    .rotate_signing_key(
+                        tenant,
+                        kid.uuid(),
+                        &sealed,
+                        generated.public_jwk(),
+                        overlap_secs,
+                    )
+                    .await?;
+                let active_row = self
+                    .store
+                    .active_signing_key(tenant)
+                    .await?
+                    .ok_or_else(|| ApiError::internal("active signing key missing after rotation"))?;
+                let key = if active_row.id == created.id {
+                    generated
+                } else {
+                    let der = self
+                        .open_tenant(tenant, &active_row.private_enc)
+                        .map_err(|err| ApiError::internal(format!("signing key: {err}")))?;
+                    SigningKeyPair::from_pkcs8_der(KeyId::from_uuid(active_row.id), der)
+                        .map_err(|err| ApiError::internal(format!("signing key: {err}")))?
+                };
+                let key = Arc::new(key);
+                self.cache_signing_key(tenant, Arc::clone(&key)).await;
+                if active_row.id == created.id {
+                    let event = AuditEvent {
+                        id: EventId::new(),
+                        at: self.now(),
+                        action: "signing_key.rotated".into(),
+                        actor_chain: vec![AuditActor::tenant(tenant.tenant_id())],
+                        subject: AuditSubject {
+                            subject_type: AuditActorType::Tenant,
+                            id: Some(tenant.tenant_id().to_typed_string()),
+                        },
+                        decision: AuditDecision::Allow,
+                        grant_id: None,
+                        jti: None,
+                        payload: json!({
+                            "new_kid": kid.to_typed_string(),
+                            "previous_kid": prev_id.map(|id| KeyId::from_uuid(id).to_typed_string()),
+                            "overlap_secs": overlap_secs,
+                            "overlap_until": overlap_until.map(crate::management::ts),
+                            "auto": true,
+                        }),
+                    };
+                    if let Err(err) = self.audit_tenant(tenant, &event).await {
+                        tracing::warn!(%err, "could not append signing_key.rotated audit event");
+                    }
+                }
+                return Ok(key);
+            }
+
+            if let Some(cached) = self.signing.lock().await.get(&tenant.id).cloned()
+                && cached.kid().uuid() == meta.id
+            {
+                return Ok(cached);
+            }
+
+            let row = self
+                .store
+                .active_signing_key(tenant)
+                .await?
+                .ok_or_else(|| ApiError::internal("active signing key disappeared"))?;
             let der = self
                 .open_tenant(tenant, &row.private_enc)
                 .map_err(|err| ApiError::internal(format!("signing key: {err}")))?;
@@ -325,31 +411,34 @@ impl AppState {
             self.store
                 .insert_signing_key(tenant, kid.uuid(), &sealed, generated.public_jwk())
                 .await?;
-            generated
+            // Re-read the active row so concurrent initial provisioning converges on one key.
+            if let Some(active) = self.store.active_signing_key(tenant).await?
+                && active.id != kid.uuid()
+            {
+                let der = self
+                    .open_tenant(tenant, &active.private_enc)
+                    .map_err(|err| ApiError::internal(format!("signing key: {err}")))?;
+                SigningKeyPair::from_pkcs8_der(KeyId::from_uuid(active.id), der)
+                    .map_err(|err| ApiError::internal(format!("signing key: {err}")))?
+            } else {
+                generated
+            }
         };
 
         let key = Arc::new(key);
-        let mut cache = self.signing.lock().await;
-        if !cache.contains_key(&tenant.id) && cache.len() >= SIGNING_CACHE_CAP {
-            // The cache is a speed-up, not the source of truth: dropping any one entry only costs
-            // the next request for that tenant a database read.
-            if let Some(oldest) = cache.keys().next().copied() {
-                cache.remove(&oldest);
-            }
-        }
-        cache.insert(tenant.id, Arc::clone(&key));
+        self.cache_signing_key(tenant, Arc::clone(&key)).await;
         Ok(key)
     }
 
-    /// Every non-retired public JWK for the tenant.
+    /// Every JWKS public key for the tenant (active plus retiring keys in their overlap window).
     pub async fn jwks(&self, tenant: &TenantRow) -> Result<Vec<Value>, ApiError> {
-        let rows = self.store.signing_keys(tenant).await?;
+        let rows = self.store.jwks_signing_keys(tenant).await?;
         if rows.is_empty() {
             // Provision the key on first read so a freshly bootstrapped tenant has a JWKS.
             let _ = self.signing_key(tenant).await?;
             return Ok(self
                 .store
-                .signing_keys(tenant)
+                .jwks_signing_keys(tenant)
                 .await?
                 .into_iter()
                 .map(|row| row.public_jwk)

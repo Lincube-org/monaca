@@ -130,6 +130,11 @@ pub struct Config {
     /// How often the daily DNS re-check runs (`MONACA_DOMAIN_RECHECK_SECS`, 86400). One failed
     /// check degrades a serving binding; the next successful check restores it.
     pub domain_recheck_interval: Duration,
+    /// Optional automatic signing-key rotation age (`MONACA_SIGNING_KEY_TTL_SECS`, default `None`).
+    pub signing_key_ttl: Option<Duration>,
+    /// Default overlap window in seconds when rotating a signing key
+    /// (`MONACA_SIGNING_KEY_OVERLAP_SECS`, default 86400).
+    pub signing_key_overlap_secs: i64,
 }
 
 /// One entry of the `X-Forwarded-For` trust boundary.
@@ -346,6 +351,14 @@ impl Config {
                     .unwrap_or(86_400)
                     .clamp(60, 604_800),
             ),
+            signing_key_ttl: env("MONACA_SIGNING_KEY_TTL_SECS")
+                .and_then(|value| value.parse::<u64>().ok())
+                .filter(|&value| value > 0)
+                .map(Duration::from_secs),
+            signing_key_overlap_secs: env("MONACA_SIGNING_KEY_OVERLAP_SECS")
+                .and_then(|value| value.parse::<i64>().ok())
+                .unwrap_or(86_400)
+                .clamp(0, 2_592_000),
         }
     }
 
@@ -567,6 +580,8 @@ mod tests {
             domain_txt_endpoint: None,
             domain_cache_refresh: Duration::from_secs(5),
             domain_recheck_interval: Duration::from_secs(86_400),
+            signing_key_ttl: None,
+            signing_key_overlap_secs: 86_400,
         }
     }
 

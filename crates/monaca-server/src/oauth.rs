@@ -25,7 +25,7 @@ use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 
 use crate::error::ApiError;
-use crate::protocol::{authenticate_client, basic_auth, sha256_hex};
+use crate::protocol::{authenticate_client, basic_auth, client_id_from_assertion, sha256_hex};
 use crate::state::AppState;
 
 /// `GET /t/{tenant}/oauth2/userinfo` — OpenID Connect Core §5.3.
@@ -422,11 +422,22 @@ async fn authenticate_request_client(
     endpoint: &str,
 ) -> Result<ClientRow, ApiError> {
     let basic = basic_auth(headers);
-    let id = basic
+    let id = match basic
         .as_ref()
         .map(|(id, _)| id.clone())
         .or_else(|| client_id.map(str::to_owned))
-        .ok_or_else(|| ApiError::token(TokenErrorCode::InvalidClient, "client_id is required"))?;
+    {
+        Some(id) => id,
+        None => match client_assertion {
+            Some(assertion) => client_id_from_assertion(assertion)?,
+            None => {
+                return Err(ApiError::token(
+                    TokenErrorCode::InvalidClient,
+                    "client_id is required",
+                ));
+            }
+        },
+    };
     let client = state
         .store
         .client_by_client_id(tenant, &id)
@@ -438,6 +449,7 @@ async fn authenticate_request_client(
         .or_else(|| client_secret.map(str::to_owned));
     authenticate_client(
         state,
+        tenant,
         &client,
         secret.as_deref(),
         client_assertion,

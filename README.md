@@ -149,7 +149,7 @@ flows, the audit chain and its verification, plus the console's browser flow. St
 | `packages/core/` | `@monaca/core` | napi loader + generated `index.d.ts` — in-process verification |
 | `packages/kernel/` | `@monaca/kernel` | module system: registry, graph, config, verifier |
 | `packages/mcp/` | `@monaca/mcp` | MCP resource-server guard (RFC 9728, bearer, problem+json) |
-| `packages/sdk/` | `@monaca/sdk` | OpenAPI-derived client (agent helpers `signClientAssertion` / `exchangeAgentToken` planned in M2 Batch O / `R8-01`) |
+| `packages/sdk/` | `@monaca/sdk` | OpenAPI-derived client + RFC 7523/9396 agent helpers (`signClientAssertion`, `exchangeAgentToken`) |
 | `packages/ui/` | `@monaca/ui` | shadcn-vue components and domain components |
 | `modules/mcp-demo/` | `@monaca/module-mcp-demo` | demo MCP server mounted at `/mcp/demo` |
 | `apps/gateway/` | `@monaca/gateway` | Hono-on-Bun module host, console BFF, dev proxy |

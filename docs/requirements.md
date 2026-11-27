@@ -97,7 +97,7 @@
 | R1-03 | front-channel logout：实现或撤销虚标 | **discovery 宣称 `frontchannel_logout_supported:true`（`crates/monaca-oidc/src/discovery.rs:81-82`），但全库无 `frontchannel_logout_uri` 注册、无 iframe 渲染** | P0(缺陷) | 若实现：RP 注册 uri→登出时 iframe 触发；若撤销：discovery 改 false 且契约同步。负向：未注册 uri 的 RP 不产生悬挂 iframe |
 | R1-04 | back-channel logout（OIDC Back-Channel Logout 1.0） | 不存在（全库无 `backchannel_logout_uri`） | P1 | 登出→向已注册 RP 推送 logout token；负向：重放/错 aud 的 logout token 被拒 |
 | R1-05 | step-up 认证：`acr_values`/`acr`/`amr` 声明与重认证 | 全库无 acr/amr；仅 `prompt=login`/`max_age` | P1 | RP 请求高 acr→强制重认证/MFA；token 携带实际 acr/amr；负向：低 acr 会话访问高 acr 资源被拒 |
-| R1-06 | 签名密钥自动轮换（JWKS kid 版本化+重叠期） | 不存在（KEK 可轮换，但租户 ES256 签名密钥无轮换机制）。M1 计划 | P0 | 轮换后旧 kid 在重叠期内仍可验签、新 token 用新 kid；负向：重叠期外旧 kid 验签失败 |
+| R1-06 | 签名密钥自动轮换（JWKS kid 版本化+重叠期） | 已实现（`tenant_58`、`GET /v1/signing-keys`、`POST /v1/signing-keys/rotate`、`POST/DELETE /v1/signing-keys/{key}/retire`、多实例 DB active check 与可选 `MONACA_SIGNING_KEY_TTL_SECS`） | P0 | 轮换后旧 kid 在重叠期内仍可验签、新 token 用新 kid；负向：重叠期外旧 kid 验签失败 |
 | R1-07 | JAR / request object（RFC 9101） | 不存在（`request_uri` 仅供 PAR） | P2 | 签名 request object 被解析且参数以 object 为准；负向：篡改/错 alg 被拒 |
 | R1-08 | mTLS 客户端认证与证书绑定 token（RFC 8705） | 不存在 | P2 | 证书客户端认证+cnf 绑定；负向：无证书/错证书换 token 被拒 |
 | R1-09 | OpenID Foundation 一致性认证（Basic/Config OP） | M1 计划，无运行记录 | P1 | conformance suite 全绿并存档报告 |
@@ -107,7 +107,7 @@
 
 | 编号 | 需求 | 现状与证据 | 优先级 | 验收要点 |
 |---|---|---|---|---|
-| R2-01 | 会话空闲超时（sliding expiration） | 仅绝对 TTL：`revoked_at IS NULL AND expires_at > now()`（`crates/monaca-store/src/repo.rs:5257`）；`last_seen_at` 只记录不判定（`repo.rs:5220`） | P0 | 空闲超阈值后会话失效、refresh 被拒；活跃会话滑动续期；负向：篡改 last_seen 不延长绝对上限 |
+| R2-01 | 会话空闲超时（sliding expiration） | 已实现（`tenant_59` `session_idle_timeout_secs` + `sessions.idle_expires_at`、活跃请求滑动续期受绝对 `expires_at` 封顶、到期冻结防复活） | P0 | 空闲超阈值后会话失效、refresh 被拒；活跃会话滑动续期；负向：篡改 last_seen 不延长绝对上限 |
 | R2-02 | 手机号作为账户标识符 + 短信验证码登录 | 刻意删除（§2.3）；SMS 仅验证通道 | P0(国内)/P3 | 需 ADR 推翻 `tenant_49` 决策；手机号注册/登录/换绑全流程；负向：未验证手机号不能登录、撞库限流 |
 | R2-03 | 中国生态社交 provider：微信（扫码/公众号）、钉钉、飞书、企业微信 | 零匹配（grep wechat/weixin/dingtalk/feishu 无命中）；preset 仅 github/google/generic | P0(国内) | 各 provider 走通绑定三策略；负向：伪造 code/错 state 被拒（对齐批次 E 标准） |
 | R2-04 | 自适应/风险驱动认证（异常 IP/设备触发 MFA） | 不存在 | P2 | 风险信号触发 step-up（依赖 R1-05）；负向：低风险不打扰 |
@@ -171,7 +171,7 @@
 
 | 编号 | 需求 | 现状与证据 | 优先级 | 验收要点 |
 |---|---|---|---|---|
-| R8-01 | SDK agent helpers（签 private_key_jwt、换委托 token） | **README 宣称有，实际 `packages/sdk/src/` 仅 index.ts+schema.gen.ts** | P0(承诺兑现) | helper 走通 M0 验收③；与 Rust 端差分测试 |
+| R8-01 | SDK agent helpers（签 private_key_jwt、换委托 token） | 已实现（`packages/sdk/src/agent.ts` 导出 `signClientAssertion` / `exchangeAgentToken`，Rust 端补齐 RFC 7523 可选 `client_id` 与 `tenant_58` `jti` 防重放） | P0(承诺兑现) | helper 走通 M0 验收③；与 Rust 端差分测试 |
 | R8-02 | 框架适配器 `@monaca/node`、`@monaca/vue` 可嵌入组件 | M2 计划，未实现 | P1 | 示例应用 10 行内完成接入 |
 | R8-03 | 同步 hooks（Actions：登录前/后、注册前/后扩展点） | M2 计划；kernel 现状仅模块路由 | P1 | hook 超时预算与失败策略可配；负向：hook 拒绝能阻断流程 |
 | R8-04 | webhook 异步队列 + 死信重放 | 同步重试共 3 次（`crates/monaca-server/src/webhooks.rs:86` MAX_ATTEMPTS=3），失败即弃 | P1 | 失败入死信、可重放；负向：重放不产生重复副作用（幂等键） |
@@ -228,7 +228,7 @@
 | R13-01 | README 状态停留在"M0 walk-through complete" | `README.md:9`；实际批次 A–M+SAML 已完成 | 更新状态与能力摘要 |
 | R13-02 | roadmap 称 SAML SLO 未实现 | roadmap SAML 节 "Known limits"；实际 `saml.rs:343,366` 已实现双绑定 SLO | 更正 roadmap |
 | R13-03 | roadmap 批次 B 宣称 OTLP 导出 | crates 内 `otlp` 零匹配 | 更正为"未实现"或补实现（R11-02） |
-| R13-04 | README 宣称 SDK 含 agent helpers | `packages/sdk/src/` 仅生成 client | 更正或补实现（R8-01） |
+| R13-04 | README 宣称 SDK 含 agent helpers | 已补齐实现（`packages/sdk/src/agent.ts`）并同步 README/契约 | 随 R8-01 关闭 |
 | R13-05 | discovery 虚标 front-channel logout | `discovery.rs:81-82` | 见 R1-03（协议级缺陷） |
 | R13-06 | 架构布局中的 threat-model.md 缺失、adr/ 空 | `docs/` 目录实测 | 见 R10-03 |
 

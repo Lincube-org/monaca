@@ -94,6 +94,7 @@ pub async fn sign_in_experience(
             experience.password_reject_repetition_and_sequence,
         "password_rejected_words": experience.password_rejected_words,
         "session_ttl_secs": experience.session_ttl_secs,
+        "session_idle_timeout_secs": experience.session_idle_timeout_secs,
         "refresh_token_ttl_secs": experience.refresh_token_ttl_secs,
         "sign_up_identifiers": experience.sign_up_identifiers,
         "sign_up_email_verification_required": experience.sign_up_email_verification_required,
@@ -262,12 +263,25 @@ pub async fn authorize(
     // request needs no interaction at all. `prompt=login` and `max_age` are the two ways a client
     // asks for a fresh authentication anyway (OpenID Connect Core §3.1.2.1).
     let now = state.now();
-    let session = match session::session_id(&headers) {
+    let idle_timeout_secs = state
+        .store
+        .sign_in_experience(&tenant)
+        .await?
+        .session_idle_timeout_secs;
+    let raw_session = match session::session_id(&headers) {
         Some(id) => state.store.session_by_id(&tenant, id).await?,
         None => None,
     };
-    let session = session
-        .filter(|row| row.is_active(now))
+    if let Some(ref row) = raw_session
+        && row.is_idle_expired(now, idle_timeout_secs)
+    {
+        let _ = state
+            .store
+            .mark_session_idle_expired(&tenant, row.id, now)
+            .await;
+    }
+    let session = raw_session
+        .filter(|row| row.is_active(now, idle_timeout_secs))
         .filter(|_| !request.prompt.iter().any(|value| value == "login"))
         .filter(|row| match request.max_age {
             Some(max_age) => now - row.issued_at <= Duration::seconds(max_age),
@@ -328,43 +342,52 @@ pub async fn authorize(
                 }
             }
 
-            let code = issue_code(
-                &state,
-                &tenant,
-                client.id,
-                account.id,
-                org.id,
-                &request.redirect_uri,
-                &request.scopes,
-                &request.code_challenge,
-                request.nonce.as_deref(),
-                request.resource.as_deref(),
-                Some(session.id),
-                request.dpop_jkt.as_deref(),
-                session.issued_at,
-                client.client_id.as_str(),
-                true,
-            )
-            .await?;
-            state.store.touch_session(&tenant, session.id, now).await?;
-            if silent_approved {
-                audit_consent_granted(
+            if state
+                .store
+                .touch_session(&tenant, session.id, now, idle_timeout_secs)
+                .await?
+            {
+                let code = issue_code(
                     &state,
                     &tenant,
-                    account.account_id(),
-                    &client.client_id,
-                    &client.name,
+                    client.id,
+                    account.id,
+                    org.id,
+                    &request.redirect_uri,
                     &request.scopes,
+                    &request.code_challenge,
+                    request.nonce.as_deref(),
+                    request.resource.as_deref(),
+                    Some(session.id),
+                    request.dpop_jkt.as_deref(),
+                    session.issued_at,
+                    client.client_id.as_str(),
                     true,
-                    "silent",
-                    silent_interaction.as_deref(),
                 )
-                .await;
+                .await?;
+                if silent_approved {
+                    audit_consent_granted(
+                        &state,
+                        &tenant,
+                        account.account_id(),
+                        &client.client_id,
+                        &client.name,
+                        &request.scopes,
+                        true,
+                        "silent",
+                        silent_interaction.as_deref(),
+                    )
+                    .await;
+                }
+                return Ok(found(&append_query(
+                    &request.redirect_uri,
+                    &[("code", code.as_str()), ("state", request.state.as_str())],
+                )));
             }
-            return Ok(found(&append_query(
-                &request.redirect_uri,
-                &[("code", code.as_str()), ("state", request.state.as_str())],
-            )));
+            let _ = state
+                .store
+                .mark_session_idle_expired(&tenant, session.id, now)
+                .await;
         }
     }
 
@@ -944,13 +967,12 @@ async fn complete_sign_in(
     // Establish (or reuse) the cross-application session before the code is minted, so the browser
     // leaves sign-in with the SSO cookie and the next application skips the password page. The
     // tenant's session lifetime is read here, so this is the one place the cookie and the row agree.
-    let session_ttl_secs = (state
-        .store
-        .sign_in_experience(&tenant)
-        .await?
-        .session_ttl_secs
-        .max(60) as u64)
+    let experience = state.store.sign_in_experience(&tenant).await?;
+    let session_ttl_secs = (experience.session_ttl_secs.max(60) as u64)
         .min(state.config.session_ttl.as_secs());
+    let idle_timeout_secs = experience
+        .session_idle_timeout_secs
+        .clamp(1, session_ttl_secs.min(i32::MAX as u64) as i32);
     let session_id = establish_session(
         &state,
         &tenant,
@@ -958,6 +980,7 @@ async fn complete_sign_in(
         &account,
         interaction.client_row_id,
         session_ttl_secs,
+        idle_timeout_secs,
     )
     .await?;
 
@@ -2987,15 +3010,24 @@ async fn establish_session(
     account: &AccountRow,
     client_row_id: Uuid,
     session_ttl_secs: u64,
+    idle_timeout_secs: i32,
 ) -> Result<Uuid, ApiError> {
     let now = state.now();
     if let Some(id) = session::session_id(headers)
         && let Some(row) = state.store.session_by_id(tenant, id).await?
         && row.account_id == account.id
-        && row.is_active(now)
     {
-        state.store.touch_session(tenant, id, now).await?;
-        return Ok(id);
+        if row.is_active(now, idle_timeout_secs)
+            && state
+                .store
+                .touch_session(tenant, id, now, idle_timeout_secs)
+                .await?
+        {
+            return Ok(id);
+        }
+        if row.is_idle_expired(now, idle_timeout_secs) {
+            let _ = state.store.mark_session_idle_expired(tenant, id, now).await;
+        }
     }
 
     // A v7 uuid, like every other row id, so the session is addressable as a `ses_…` typed id.
@@ -3010,7 +3042,9 @@ async fn establish_session(
             id,
             account.id,
             Some(client_row_id),
+            now,
             now + Duration::seconds(session_ttl_secs as i64),
+            idle_timeout_secs,
             user_agent,
         )
         .await?;
@@ -3587,11 +3621,22 @@ pub async fn token(
         .map_err(|code| ApiError::token(code, "the token request is malformed"))?;
 
     let basic = basic_auth(&headers);
-    let client_id = basic
+    let client_id = match basic
         .as_ref()
         .map(|(id, _)| id.clone())
         .or_else(|| request.client_id.clone())
-        .ok_or_else(|| ApiError::token(TokenErrorCode::InvalidRequest, "client_id is required"))?;
+    {
+        Some(id) => id,
+        None => match request.client_assertion.as_deref() {
+            Some(assertion) => client_id_from_assertion(assertion)?,
+            None => {
+                return Err(ApiError::token(
+                    TokenErrorCode::InvalidRequest,
+                    "client_id is required",
+                ));
+            }
+        },
+    };
 
     // Count before authentication: a client that keeps guessing a secret is still a client, and
     // the tenant-wide layer has to bound it. The client layer is keyed by the claimed id.
@@ -3620,6 +3665,7 @@ pub async fn token(
 
     authenticate_client(
         &state,
+        &tenant,
         &client,
         secret.as_deref(),
         request.client_assertion.as_deref(),
@@ -4141,13 +4187,30 @@ async fn agent_token(
         )
     })?;
     let endpoint = state.config.token_endpoint(&tenant.slug);
-    monaca_oidc::validate_assertion_claims(
+    let assertion_claims = monaca_oidc::validate_assertion_claims(
         &claims,
         &client_id,
         &endpoint,
         state.now().unix_timestamp(),
     )
     .map_err(|err| ApiError::token(TokenErrorCode::InvalidClient, err.to_string()))?;
+    let assertion_expires_at = OffsetDateTime::from_unix_timestamp(assertion_claims.exp)
+        .unwrap_or_else(|_| state.now() + Duration::seconds(300));
+    if !state
+        .store
+        .record_client_assertion_jti(
+            &tenant,
+            &client_id,
+            &assertion_claims.jti,
+            assertion_expires_at,
+        )
+        .await?
+    {
+        return Err(ApiError::token(
+            TokenErrorCode::InvalidClient,
+            "client assertion jti was already used",
+        ));
+    }
 
     let grant_id = request
         .grant_id_from_details()
@@ -4342,9 +4405,34 @@ async fn issue_refresh(
     Ok(token)
 }
 
+/// Extract an unverified client/agent id (`sub`, falling back to `iss`) from a JWT client
+/// assertion when neither HTTP Basic nor the form `client_id` parameter was supplied (RFC 7523 §2.2).
+pub(crate) fn client_id_from_assertion(assertion: &str) -> Result<String, ApiError> {
+    let (_, claims) = monaca_crypto::decode_unverified(assertion).map_err(|err| {
+        ApiError::token(
+            TokenErrorCode::InvalidClient,
+            format!("client assertion: {err}"),
+        )
+    })?;
+    claims
+        .get("sub")
+        .or_else(|| claims.get("iss"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_owned)
+        .ok_or_else(|| {
+            ApiError::token(
+                TokenErrorCode::InvalidClient,
+                "client assertion must carry `sub` or `iss`",
+            )
+        })
+}
+
 /// Authenticate a client at a token-like endpoint — §7.4.
 pub(crate) async fn authenticate_client(
     state: &Arc<AppState>,
+    tenant: &TenantRow,
     client: &monaca_store::ClientRow,
     client_secret: Option<&str>,
     client_assertion: Option<&str>,
@@ -4384,13 +4472,31 @@ pub(crate) async fn authenticate_client(
                     format!("client assertion: {err}"),
                 )
             })?;
-            monaca_oidc::validate_assertion_claims(
+            let assertion_claims = monaca_oidc::validate_assertion_claims(
                 &claims,
                 &client.client_id,
                 endpoint,
                 state.now().unix_timestamp(),
             )
             .map_err(|err| ApiError::token(TokenErrorCode::InvalidClient, err.to_string()))?;
+            let assertion_expires_at =
+                OffsetDateTime::from_unix_timestamp(assertion_claims.exp)
+                    .unwrap_or_else(|_| state.now() + Duration::seconds(300));
+            if !state
+                .store
+                .record_client_assertion_jti(
+                    tenant,
+                    &client.client_id,
+                    &assertion_claims.jti,
+                    assertion_expires_at,
+                )
+                .await?
+            {
+                return Err(ApiError::token(
+                    TokenErrorCode::InvalidClient,
+                    "client assertion jti was already used",
+                ));
+            }
             Ok(())
         }
         other => Err(ApiError::token(

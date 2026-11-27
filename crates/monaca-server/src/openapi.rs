@@ -113,6 +113,8 @@ pub const M0_ACTIONS: &[&str] = &[
     "tenant_domain.recovered",
     "tenant_domain.revoked",
     "tenant_domain.renewed",
+    "signing_key.rotated",
+    "signing_key.retired",
 ];
 
 /// The `subject.type` values §8.1 allows.
@@ -245,7 +247,7 @@ mod tests {
     #[test]
     fn the_action_list_matches_the_contract() {
         // §8.1's fixed M0 set, spelled out — adding one is a contract change.
-        assert_eq!(M0_ACTIONS.len(), 86);
+        assert_eq!(M0_ACTIONS.len(), 88);
         for action in [
             "account.created",
             "account.updated",
