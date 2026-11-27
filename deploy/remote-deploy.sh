@@ -145,7 +145,14 @@ if [ "$ready" != "1" ]; then
 fi
 
 echo "--- 2/6 pull"
-compose pull
+for img in postgres:18 "$MONACA_SERVER_IMAGE" "$MONACA_GATEWAY_IMAGE"; do
+  if [ "${MONACA_FORCE_PULL:-0}" != "1" ] && docker image inspect "$img" >/dev/null 2>&1; then
+    echo "remote-deploy: image already present locally: $img"
+  else
+    echo "remote-deploy: pulling $img"
+    docker pull "$img"
+  fi
+done
 
 echo "--- 3/6 backup"
 if [ "${MONACA_SKIP_BACKUP:-0}" = "1" ]; then

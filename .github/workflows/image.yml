@@ -83,6 +83,25 @@ jobs:
           cache-from: type=gha,scope=monaca-server
           cache-to: type=gha,mode=max,scope=monaca-server
 
+      - name: Export image tarball + SHA256
+        run: |
+          set -euo pipefail
+          image_ref="${{ env.REGISTRY }}/${{ steps.ns.outputs.owner }}/monaca-server:${GITHUB_SHA}"
+          tarball="monaca-server-${GITHUB_SHA}.tar.gz"
+          mkdir -p artifacts
+          docker pull "$image_ref"
+          docker save "$image_ref" | gzip -c > "artifacts/$tarball"
+          (cd artifacts && sha256sum "$tarball" > "${tarball}.sha256")
+          ls -lh artifacts/
+
+      - name: Upload monaca-server image artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: monaca-server-image
+          path: artifacts/
+          retention-days: 7
+          if-no-files-found: error
+
   # ---------------------------------------------------------------------------------------
   # monaca-gateway: the Bun workspace, unbuilt (Bun runs TypeScript directly).
   # ---------------------------------------------------------------------------------------
@@ -151,3 +170,22 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha,scope=monaca-gateway
           cache-to: type=gha,mode=max,scope=monaca-gateway
+
+      - name: Export image tarball + SHA256
+        run: |
+          set -euo pipefail
+          image_ref="${{ env.REGISTRY }}/${{ steps.ns.outputs.owner }}/monaca-gateway:${GITHUB_SHA}"
+          tarball="monaca-gateway-${GITHUB_SHA}.tar.gz"
+          mkdir -p artifacts
+          docker pull "$image_ref"
+          docker save "$image_ref" | gzip -c > "artifacts/$tarball"
+          (cd artifacts && sha256sum "$tarball" > "${tarball}.sha256")
+          ls -lh artifacts/
+
+      - name: Upload monaca-gateway image artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: monaca-gateway-image
+          path: artifacts/
+          retention-days: 7
+          if-no-files-found: error
