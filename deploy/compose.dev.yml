@@ -71,7 +71,7 @@ services:
   # Their depends_on is for a hand-run `docker compose up` on the host; remote-deploy.sh does
   # not rely on it, because `docker compose run` does not reliably wait on a health condition.
   migrate:
-    image: ${MONACA_SERVER_IMAGE:-ghcr.io/tinadec/monaca-server:latest}
+    image: ${MONACA_SERVER_IMAGE:-ghcr.io/lincube-org/monaca-server:latest}
     restart: "no"
     depends_on:
       postgres:
@@ -88,7 +88,7 @@ services:
     networks: [monaca]
 
   bootstrap:
-    image: ${MONACA_SERVER_IMAGE:-ghcr.io/tinadec/monaca-server:latest}
+    image: ${MONACA_SERVER_IMAGE:-ghcr.io/lincube-org/monaca-server:latest}
     restart: "no"
     depends_on:
       postgres:
@@ -105,7 +105,7 @@ services:
     networks: [monaca]
 
   server:
-    image: ${MONACA_SERVER_IMAGE:-ghcr.io/tinadec/monaca-server:latest}
+    image: ${MONACA_SERVER_IMAGE:-ghcr.io/lincube-org/monaca-server:latest}
     restart: unless-stopped
     depends_on:
       postgres:
@@ -143,7 +143,7 @@ services:
     networks: [monaca]
 
   gateway:
-    image: ${MONACA_GATEWAY_IMAGE:-ghcr.io/tinadec/monaca-gateway:latest}
+    image: ${MONACA_GATEWAY_IMAGE:-ghcr.io/lincube-org/monaca-gateway:latest}
     restart: unless-stopped
     depends_on:
       server:

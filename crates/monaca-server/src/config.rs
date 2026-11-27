@@ -56,6 +56,8 @@ pub struct Config {
     pub default_org: String,
     /// The console's OIDC client id.
     pub console_client_id: String,
+    /// The console's OAuth callback URL (`MONACA_CONSOLE_REDIRECT_URI`).
+    pub console_redirect_uri: Option<String>,
     /// The console's client secret (a dev default outside `prod`).
     pub console_client_secret: String,
     /// The automation client's secret (a dev default outside `prod`).
@@ -270,6 +272,7 @@ impl Config {
             default_org: env("MONACA_BFF_DEFAULT_ORG").unwrap_or_else(|| "acme".to_owned()),
             console_client_id: env("MONACA_CONSOLE_CLIENT_ID")
                 .unwrap_or_else(|| "monaca-console".to_owned()),
+            console_redirect_uri: env("MONACA_CONSOLE_REDIRECT_URI"),
             console_client_secret: seeded(
                 "MONACA_CONSOLE_CLIENT_SECRET",
                 DEV_CONSOLE_CLIENT_SECRET,
@@ -537,6 +540,7 @@ mod tests {
             console_tenant: "demo".into(),
             default_org: "acme".into(),
             console_client_id: "monaca-console".into(),
+            console_redirect_uri: None,
             console_client_secret: DEV_CONSOLE_CLIENT_SECRET.into(),
             admin_client_secret: DEV_ADMIN_CLIENT_SECRET.into(),
             bootstrap_admin_email: "admin@demo.localhost".into(),

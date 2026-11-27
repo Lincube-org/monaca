@@ -12,8 +12,9 @@ import {
 
 /**
  * `navigateTo` is the one place the sign-in page acts on a value it received from the network. The
- * contract says it always points at the console's BFF callback; these tests pin the refusal of
- * anything else, because a cross-origin redirect here is a login-CSRF vector.
+ * server validates `redirect_uri` against registered client URIs; `navigateTo` permits `http:` and
+ * `https:` targets (including cross-origin OIDC RPs and multi-domain console callbacks) while
+ * rejecting unsafe protocols and malformed URLs.
  */
 describe("navigateTo", () => {
   const original = globalThis.window;
@@ -39,20 +40,29 @@ describe("navigateTo", () => {
     expect(visited).toBe("http://localhost:5174/bff/callback?error=access_denied");
   });
 
-  test("refuses a different origin", () => {
-    withWindow("http://localhost:5174", () => {
-      throw new Error("must not navigate");
-    });
+  test("accepts a cross-origin HTTPS redirect for multi-domain console or third-party RPs", () => {
+    let visited: string | undefined;
+    withWindow("https://auth.lincube.top", (url) => (visited = url));
 
-    expect(() => navigateTo("https://evil.example/bff/callback?code=abc")).toThrow(InteractionError);
-    expect(() => navigateTo("https://evil.example/bff/callback")).toThrow(/another origin/);
+    navigateTo("https://logto.lincube.top/bff/callback?code=abc&state=xyz");
+    expect(visited).toBe("https://logto.lincube.top/bff/callback?code=abc&state=xyz");
   });
 
-  test("refuses a different port on the same host", () => {
-    withWindow("http://localhost:5174", () => {
+  test("accepts a different port on the same host in dev", () => {
+    let visited: string | undefined;
+    withWindow("http://localhost:5174", (url) => (visited = url));
+
+    navigateTo("http://localhost:5173/bff/callback?code=abc");
+    expect(visited).toBe("http://localhost:5173/bff/callback?code=abc");
+  });
+
+  test("refuses javascript: and data: protocols", () => {
+    withWindow("https://auth.lincube.top", () => {
       throw new Error("must not navigate");
     });
-    expect(() => navigateTo("http://localhost:8080/bff/callback")).toThrow(InteractionError);
+
+    expect(() => navigateTo("javascript:alert(1)")).toThrow(InteractionError);
+    expect(() => navigateTo("data:text/html,<script>alert(1)</script>")).toThrow(/unsupported protocol/);
   });
 
   test("refuses a malformed redirect", () => {

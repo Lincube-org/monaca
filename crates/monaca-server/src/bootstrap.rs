@@ -95,6 +95,11 @@ pub async fn run(state: &Arc<AppState>) -> anyhow::Result<()> {
     // when the row exists: the attempted insert must satisfy `clients_check` before the conflict
     // is resolved.
     let console_phc = hash_password(config.console_client_secret.clone(), state.argon).await?;
+    let console_redirects = console_redirect_uris(
+        &config.public_base_url,
+        config.console_redirect_uri.as_deref(),
+        config.production,
+    );
     store
         .create_client(
             &demo,
@@ -114,14 +119,8 @@ pub async fn run(state: &Arc<AppState>) -> anyhow::Result<()> {
                 // (§6.1 scope grants).
                 "tools:read".into(),
             ],
-            &[
-                "http://localhost:5173/bff/callback".into(),
-                "http://localhost:8080/bff/callback".into(),
-            ],
-            &[
-                "http://localhost:5173/bff/callback".into(),
-                "http://localhost:8080/bff/callback".into(),
-            ],
+            &console_redirects,
+            &console_redirects,
         )
         .await?;
 
@@ -204,4 +203,76 @@ pub async fn migrate(store: &Store) -> anyhow::Result<()> {
         store.reconcile_delivery_connector_index(&tenant).await?;
     }
     Ok(())
+}
+
+fn console_redirect_uris(
+    public_base_url: &str,
+    console_redirect_uri: Option<&str>,
+    production: bool,
+) -> Vec<String> {
+    let mut uris = Vec::new();
+    if let Some(uri) = console_redirect_uri
+        .map(str::trim)
+        .filter(|u| !u.is_empty())
+    {
+        uris.push(uri.to_owned());
+    }
+    let public_callback = format!("{}/bff/callback", public_base_url.trim_end_matches('/'));
+    if !uris.contains(&public_callback) {
+        uris.push(public_callback);
+    }
+    if !production {
+        for dev_uri in [
+            "http://localhost:5173/bff/callback",
+            "http://localhost:8080/bff/callback",
+        ] {
+            if !uris.iter().any(|uri| uri == dev_uri) {
+                uris.push(dev_uri.to_owned());
+            }
+        }
+    }
+    uris
+}
+
+#[cfg(test)]
+mod tests {
+    use super::console_redirect_uris;
+
+    #[test]
+    fn prod_registers_explicit_console_redirect_and_public_callback_without_localhost() {
+        let uris = console_redirect_uris(
+            "https://auth.lincube.top",
+            Some("https://logto.lincube.top/bff/callback"),
+            true,
+        );
+        assert_eq!(
+            uris,
+            vec![
+                "https://logto.lincube.top/bff/callback",
+                "https://auth.lincube.top/bff/callback",
+            ]
+        );
+    }
+
+    #[test]
+    fn prod_deduplicates_when_console_redirect_matches_public_base() {
+        let uris = console_redirect_uris(
+            "https://auth.lincube.top/",
+            Some("https://auth.lincube.top/bff/callback"),
+            true,
+        );
+        assert_eq!(uris, vec!["https://auth.lincube.top/bff/callback"]);
+    }
+
+    #[test]
+    fn dev_keeps_localhost_callbacks_for_ci_and_local_console() {
+        let uris = console_redirect_uris("http://localhost:8080", None, false);
+        assert_eq!(
+            uris,
+            vec![
+                "http://localhost:8080/bff/callback",
+                "http://localhost:5173/bff/callback",
+            ]
+        );
+    }
 }

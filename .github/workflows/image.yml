@@ -104,10 +104,18 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          run_id=$(gh run list --workflow rust.yml --branch main --status success --limit 1 \
+          run_id=$(gh run list --workflow rust.yml --commit "$GITHUB_SHA" --status success --limit 1 \
                      --json databaseId --jq '.[0].databaseId // empty')
+          if [ -z "$run_id" ] && [ -n "${GITHUB_REF_NAME:-}" ]; then
+            run_id=$(gh run list --workflow rust.yml --branch "$GITHUB_REF_NAME" --status success --limit 1 \
+                       --json databaseId --jq '.[0].databaseId // empty')
+          fi
           if [ -z "$run_id" ]; then
-            echo "::notice::no successful rust.yml run on main yet; building the gateway without a native binding"
+            run_id=$(gh run list --workflow rust.yml --branch main --status success --limit 1 \
+                       --json databaseId --jq '.[0].databaseId // empty')
+          fi
+          if [ -z "$run_id" ]; then
+            echo "::notice::no successful rust.yml run yet; building the gateway without a native binding"
             exit 0
           fi
           gh run download "$run_id" --name binding-x86_64-unknown-linux-gnu --dir packages/core

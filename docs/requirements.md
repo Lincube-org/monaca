@@ -1,0 +1,279 @@
+# Monaca 需求文档：面向通用统一认证基座
+
+> **状态**：草案 v1（2026-11-27），供讨论与排期，不构成实施授权。批准后应转化为 roadmap 批次与契约（`docs/contracts/m0.md`）变更，并走 `docs/adr/` 记录定位级决策。
+> **证据基线**：本文所有"现状"结论来自 2026-11-27 的代码盘点，关键论断经直接 grep 仲裁；文中 `file:line` 均为实测。文档与代码冲突时以代码为准，漂移本身列为需求（R13 域）。
+> **文档关系**：`docs/architecture.md` 是 M0–M4 权威计划；`docs/roadmap.md` 是 M0 后硬化记录（批次 A–M、角色模型、控制台、SAML SP 均已完成）。本文回答：距离"完整的通用统一认证基座"还缺什么、按什么顺序补。
+
+---
+
+## 1. 背景与目标
+
+### 1.1 当前定位
+
+已批准架构将 Monaca 定义为三者合一的全栈 IAM：**协议引擎**（OIDC/OAuth 2.1）、**开发者平台**（SDK、托管登录页、控制台）、**agent 原生授权层**（委托链、权限衰减、审批、审计取证）。代码实际进度已远超 README 的"M0"表述：roadmap 批次 A–M 与 SAML SP 联邦均已落地。
+
+### 1.2 目标定位："通用统一认证基座"
+
+"通用"意味着不预设接入方形态，能作为一个组织（或多租户 SaaS）的**唯一身份权威**，覆盖：
+
+1. **协议通用**：现代协议（OIDC/OAuth 2.1 全家桶）+ 存量协议（SAML IdP、LDAP/AD、CAS）都能接；
+2. **身份源通用**：自有目录 + 上游企业 IdP 联邦 + 目录同步（SCIM/LDAP）+ 社交登录（含中国生态）；
+3. **认证方式通用**：密码、passkey、TOTP、短信、邮箱链接，含 step-up 与自适应策略；
+4. **授权通用**：从 OAuth scope 到资源实例级 RBAC/ABAC；
+5. **接入通用**：第三方开发者可自助注册客户端、拿 SDK、看文档完成接入，不依赖平台管理员手工操作；
+6. **运维通用**：可 HA、可备份恢复、可观测、可合规审计，能过企业采购的安全审查。
+
+### 1.3 成功判据（可度量）
+
+- 一个从未接触过 Monaca 的开发者，**不经过平台管理员**，能自助完成客户端注册 → 集成 SDK → 用户登录 → 吊销的全流程；
+- 一个只有 AD/LDAP 或只支持 SAML 的存量系统，能把 Monaca 当唯一登录入口；
+- 国内场景下，用户能用手机号 + 短信验证码 / 微信扫码完成登录；
+- 通过 OpenID Foundation Basic/Config OP 一致性认证；
+- 任一实例宕机不丢在途登录、不丢审计；RPO/RTO 有实测数字且可配置到分钟级。
+
+---
+
+## 2. 现状基线（代码实证）
+
+### 2.1 规模数字（实测）
+
+| 指标 | 数值 | 来源 |
+|---|---|---|
+| OpenAPI 路径 | 133 | `spec/openapi.json`（脚本计数） |
+| 事件 schema | 86 | `spec/events/`（目录计数） |
+| 端到端验收步 | 80 | `scripts/e2e/skeleton.ts:42` ACCEPTANCE_STEPS |
+| 控制台路由 | 21 | `apps/console/src/router.ts` |
+| Rust crate | 10 | `crates/monaca-*` |
+
+### 2.2 已实现能力矩阵
+
+| 域 | 已实现 | 证据 |
+|---|---|---|
+| OIDC/OAuth 协议 | code+PKCE(强制 S256)、refresh 轮换+家族重用检测、client_credentials、private_key_jwt、RAR、PAR、DPoP(含 DB 防重放)、内省、吊销、userinfo、双 discovery、JWKS、RP-Initiated Logout | `crates/monaca-server/src/routes.rs:173-179`；`crates/monaca-oidc/src/dpop.rs`；`crates/monaca-store/src/repo.rs:5640` |
+| 认证方式 | Argon2id 密码、TOTP、passkey(主认证+MFA)、邮箱验证码登录、登录链接(sign_in_link)、恢复码(backup codes)、记住设备/可信设备、密码重置、注册/换邮箱验证 | `crates/monaca-server/src/protocol.rs:539,793,1917,1988,2116` |
+| 账户安全 | 密码强度策略、登录失败锁定、CAPTCHA 四家(turnstile/recaptcha/hcaptcha/cap)、账户枚举统一应答、租户/客户端/IP 三层限流 | `crates/monaca-store/src/repo.rs:1638`；`crates/monaca-server/src/captcha.rs:37-39,94` |
+| 社交登录 | github/google/generic 三种 preset，三种 link_policy，绑定/确认/解绑；Google id_token 完整验签(防算法混淆) | `crates/monaca-server/src/social.rs:83,90,1909`；roadmap 批次 E |
+| 企业联邦 | OIDC 上游 IdP(邮箱域名归属)、SAML SP(XML-DSig、防包装、DB 防重放、**SLO 双绑定已实现**)；拒 IdP-initiated | `crates/monaca-server/src/saml.rs:343,366`；`routes.rs:342-347` |
+| Agent 授权 | 单跳委托(private_key_jwt+RAR)、scope 单调衰减、嵌套 act、MCP guard(fail-closed)、组织审计链 | `crates/monaca-agent/src/lib.rs`；`packages/mcp/src/guard.ts` |
+| 管理面 | /v1 全资源族(accounts/roles/sessions/clients/orgs/connectors/sso/saml/rate-limits/usage/tenant/tenant-domains/webhooks/templates/resources/sign-in-experience/me/audit)、三层管理角色(read/write/admin)、租户生命周期 CLI、配额 | `crates/monaca-server/src/routes.rs:1001-1263`；roadmap 角色模型/批次 I/M |
+| 审计 | 租户+组织双哈希链、链校验、/v1/audit 过滤器与分页、86 种事件 | `crates/monaca-store/migrations/tenant.sql`、`org.sql`；roadmap 批次 L |
+| 通知 | email(http/smtp 含 TLS 不降级)、sms(http/twilio)、outbox 指数退避、en/zh-cn 模板+按 locale 覆盖 | `crates/monaca-server/src/delivery.rs`；`crates/monaca-store/templates/` |
+| 运维 | KEK 轮换+rewrap(36 项演练)、备份/恢复演练/一键运维验收、多实例验收脚本、Prometheus /metrics、最小权限 monaca_app 角色 | `scripts/verify-kek-rotation.ts`；`deploy/`；`scripts/multi-instance.ts` |
+| 前端 | 托管登录页(登录/注册/MFA/passkey/社交/同意/账户自助)、21 路由控制台、BFF(HttpOnly cookie+PKCE) | `apps/auth-ui/`；`apps/console/`；`apps/gateway/src/bff.ts` |
+
+### 2.3 刻意的取舍（不是缺陷，改动需先推翻决策）
+
+| 取舍 | 出处 |
+|---|---|
+| 手机号不作账户标识符（`tenant_49` 删除 phone kind，存在 phone 行则迁移报错而非删数据） | roadmap 批次 I |
+| SMS 仅是验证通道，不是登录方式 | roadmap 批次 J |
+| 拒绝 IdP-initiated SSO（会话绑定 interaction+client redirect，无松散第二入口） | roadmap SAML 节 |
+| SAML SP 不签 AuthnRequest（配置期拒绝 `WantAuthnRequestsSigned=true` 的 IdP） | roadmap SAML 节 |
+| 拒绝加密断言（SP 不持解密钥） | roadmap SAML 节 |
+| 限流用共享 DB 计数器而非 Redis；租户/密钥/客户端/吊销数据不做缓存（每请求读库，吊销零延迟） | roadmap 批次 C/D |
+| `is_tenant_admin` 只能 CLI 降级（`tenant demote-admin`），API 不可清除 | roadmap 控制台节 |
+| 邀请无显式 accept 端点：接受 = 被邀邮箱登录 | `crates/monaca-server/src/orgs.rs:359` |
+
+---
+
+## 3. 需求清单
+
+**优先级定义**
+
+- **P0**：缺陷修复，或"通用"准入硬缺口（缺了就不能称通用统一认证基座）；
+- **P1**：企业竞争力 / 已宣称差异化的兑现（多为 M1–M4 已计划未实现）；
+- **P2**：规模、生态与体验增强；
+- **P3**：需先做定位决策（M0–M4 计划外，或与 §2.3 刻意取舍冲突）。
+
+市场条件优先级标注为 `P0(国内)` / `P1(企业)` 等，取决于 §5 开放问题 1 的决策。
+每条需求的验收遵循 §6 总则；"验收要点"只写该需求特有的正/负向判定。
+
+### R1 协议引擎（Monaca 作为 OP）
+
+| 编号 | 需求 | 现状与证据 | 优先级 | 验收要点 |
+|---|---|---|---|---|
+| R1-01 | 动态客户端注册 DCR（RFC 7591）+ 初始访问令牌策略 | 不存在；客户端只能管理员走 `/v1/clients`（`routes.rs:1165`）。M2 计划 | P0 | 匿名/受控自助注册→立即完成 code 流程；负向：无效 redirect_uri、超配额注册被拒 |
+| R1-02 | Device Authorization Grant（RFC 8628） | 不存在（全库无 `device_code`）。计划外，建议并入 M1 | P0 | 无浏览器设备发起→用户侧批准→设备拿到 token；负向：过期/拒绝/慢速轮询 `slow_down` |
+| R1-03 | front-channel logout：实现或撤销虚标 | **discovery 宣称 `frontchannel_logout_supported:true`（`crates/monaca-oidc/src/discovery.rs:81-82`），但全库无 `frontchannel_logout_uri` 注册、无 iframe 渲染** | P0(缺陷) | 若实现：RP 注册 uri→登出时 iframe 触发；若撤销：discovery 改 false 且契约同步。负向：未注册 uri 的 RP 不产生悬挂 iframe |
+| R1-04 | back-channel logout（OIDC Back-Channel Logout 1.0） | 不存在（全库无 `backchannel_logout_uri`） | P1 | 登出→向已注册 RP 推送 logout token；负向：重放/错 aud 的 logout token 被拒 |
+| R1-05 | step-up 认证：`acr_values`/`acr`/`amr` 声明与重认证 | 全库无 acr/amr；仅 `prompt=login`/`max_age` | P1 | RP 请求高 acr→强制重认证/MFA；token 携带实际 acr/amr；负向：低 acr 会话访问高 acr 资源被拒 |
+| R1-06 | 签名密钥自动轮换（JWKS kid 版本化+重叠期） | 不存在（KEK 可轮换，但租户 ES256 签名密钥无轮换机制）。M1 计划 | P0 | 轮换后旧 kid 在重叠期内仍可验签、新 token 用新 kid；负向：重叠期外旧 kid 验签失败 |
+| R1-07 | JAR / request object（RFC 9101） | 不存在（`request_uri` 仅供 PAR） | P2 | 签名 request object 被解析且参数以 object 为准；负向：篡改/错 alg 被拒 |
+| R1-08 | mTLS 客户端认证与证书绑定 token（RFC 8705） | 不存在 | P2 | 证书客户端认证+cnf 绑定；负向：无证书/错证书换 token 被拒 |
+| R1-09 | OpenID Foundation 一致性认证（Basic/Config OP） | M1 计划，无运行记录 | P1 | conformance suite 全绿并存档报告 |
+| R1-10 | Client ID Metadata Documents | M2 计划，未实现 | P2 | 按 M2 契约定义 |
+
+### R2 认证方式与账户安全
+
+| 编号 | 需求 | 现状与证据 | 优先级 | 验收要点 |
+|---|---|---|---|---|
+| R2-01 | 会话空闲超时（sliding expiration） | 仅绝对 TTL：`revoked_at IS NULL AND expires_at > now()`（`crates/monaca-store/src/repo.rs:5257`）；`last_seen_at` 只记录不判定（`repo.rs:5220`） | P0 | 空闲超阈值后会话失效、refresh 被拒；活跃会话滑动续期；负向：篡改 last_seen 不延长绝对上限 |
+| R2-02 | 手机号作为账户标识符 + 短信验证码登录 | 刻意删除（§2.3）；SMS 仅验证通道 | P0(国内)/P3 | 需 ADR 推翻 `tenant_49` 决策；手机号注册/登录/换绑全流程；负向：未验证手机号不能登录、撞库限流 |
+| R2-03 | 中国生态社交 provider：微信（扫码/公众号）、钉钉、飞书、企业微信 | 零匹配（grep wechat/weixin/dingtalk/feishu 无命中）；preset 仅 github/google/generic | P0(国内) | 各 provider 走通绑定三策略；负向：伪造 code/错 state 被拒（对齐批次 E 标准） |
+| R2-04 | 自适应/风险驱动认证（异常 IP/设备触发 MFA） | 不存在 | P2 | 风险信号触发 step-up（依赖 R1-05）；负向：低风险不打扰 |
+| R2-05 | 泄露密码库校验（HIBP k-anonymity 或本地库） | 密码策略已有，泄露库校验无 | P2 | 命中泄露库的密码被拒且不明文外泄查询 |
+
+### R3 用户目录与组织
+
+| 编号 | 需求 | 现状与证据 | 优先级 | 验收要点 |
+|---|---|---|---|---|
+| R3-01 | SCIM 2.0（Users/Groups，Bun 模块调 Rust API） | 不存在（全库无 scim）。M4 计划 | P1(企业) | HR 系统推送创建/更新/停用→Monaca 账户与会话同步失效；负向：越权租户 SCIM 被拒 |
+| R3-02 | LDAP/AD 连接器（认证代理 + 目录同步） | 不存在，**M0–M4 计划外** | P1(企业)/P3 | AD 用户密码校验透传/JIT 开户；负向：LDAP 注入、错域名归属被拒 |
+| R3-03 | 用户组（groups） | DDL 无 groups 表；成员关系仅 org membership | P1 | 组→角色/授权映射；SCIM Groups 依赖此项 |
+| R3-04 | 账户自定义字段（custom attributes + schema 校验） | 仅固定列 display_name/avatar_url/locale | P1 | 租户定义字段→注册/profile/token claim 透出；负向：类型/长度越界被拒 |
+| R3-05 | 用户批量导入/导出（CSV/JSON，含 dry-run） | 不存在 | P1 | 导入幂等可回滚、导出含审计；负向：超配额部分失败的处置明确 |
+| R3-06 | 账户合并/迁移（社交重复账户、跨 org） | 不存在 | P2 | 合并后凭证/会话/grant/审计归属正确；负向：合并不能绕过邮箱唯一性 |
+| R3-07 | 邀请显式接受流程（可选开关） | 现状为刻意取舍（§2.3） | P2 | 若立项：接受令牌单次有效；负向：过期/他人令牌被拒 |
+
+### R4 联邦与存量协议
+
+| 编号 | 需求 | 现状与证据 | 优先级 | 验收要点 |
+|---|---|---|---|---|
+| R4-01 | SAML **IdP** 模式（对存量系统提供 SSO） | 不存在（仅 SP）。计划外 | P1/P3 | SP 发起 AuthnRequest→签名断言→ACS；负向：未注册 ACS/错 audience 被拒 |
+| R4-02 | IdP-initiated SSO（受控支持） | 刻意拒绝（§2.3） | P3 | 需安全设计（绑定租户默认客户端+显式开关）；负向：默认仍拒绝 |
+| R4-03 | SAML SP 签名 AuthnRequest | 刻意不签（§2.3） | P2 | 支持 `WantAuthnRequestsSigned=true` 的 IdP 配置并通过 |
+| R4-04 | SAML 加密断言支持 | 刻意拒绝（§2.3） | P2 | SP 解密钥管理+KEK 封装；负向：错钥断言被拒 |
+| R4-05 | CAS 协议（server/validator） | 不存在，计划外 | P3 | 视目标客户（高校/政企）决策 |
+| R4-06 | 工作负载身份联邦（RFC 7523：GitHub Actions/K8s/云 OIDC 换 agent 身份） | M3 计划，未实现 | P1 | 外部 OIDC token 验签→换受限 agent token；负向：错 iss/aud/过期被拒 |
+
+### R5 授权模型
+
+| 编号 | 需求 | 现状与证据 | 优先级 | 验收要点 |
+|---|---|---|---|---|
+| R5-01 | Cedar 策略引擎（组织级版本化策略集，进 napi 与 server） | **刻意留空**（`crates/monaca-policy/src/lib.rs:34-38`）；`policies` 表已建无人读（`crates/monaca-store/migrations/org.sql:101`）。M1 计划 | P1 | 策略变更→下一请求生效；负向：默认拒绝、策略绕过路径不存在；proptest 覆盖 |
+| R5-02 | 资源实例级 RBAC/ABAC（超出 scope+resource indicator） | 业务授权仅到 OAuth scope/resource（`crates/monaca-server/src/resources.rs`） | P1 | 实例级允许/拒绝可演示；与 R5-01 协同 |
+| R5-03 | 管理 API 细粒度权限（超越 read/write/admin 三层） | roadmap 自认 known limit | P2 | 按资源族授权；负向：越权族 403 |
+| R5-04 | API key（面向自动化/开发者，区别于 client secret） | 无 api_key 表（migrations 零匹配）。M2 计划 | P1 | 创建/轮换/吊销/范围限定；负向：吊销后立即 401 |
+
+### R6 Agent 授权层（差异化兑现）
+
+| 编号 | 需求 | 现状与证据 | 优先级 | 验收要点 |
+|---|---|---|---|---|
+| R6-01 | RFC 8693 多跳 token exchange + 深度上限 | 仅注释（`crates/monaca-agent/src/lib.rs:15`）。M3 计划 | P1 | 嵌套 act 链、每跳单调收窄（proptest）；负向：超深度/扩权被拒 |
+| R6-02 | CIBA 人在回路审批 | 仅注释。M3 计划 | P1 | agent 发起→用户设备批准→token；负向：拒绝/超时/重放 |
+| R6-03 | 用户自助 grant 同意页（替代管理员代发） | grant 仅管理员 API 创建（`crates/monaca-server/src/management.rs:3070`）。M1/M3 计划 | P1 | 用户在托管页审批 grant；负向：未批准 agent 换不到 token |
+| R6-04 | grant 吊销集推送到验证端（SSE） | M3 计划；现状短 TTL+每请求查库 | P2 | 吊销→验证端秒级失效；负向：断线重连补推 |
+| R6-05 | MCP 网关模块（按工具配 Cedar 策略、逐次调用审计） | M3 计划；现状 demo 模块+固定 scope | P2 | 工具级策略生效；负向：策略拒绝写审计 |
+| R6-06 | 审计检查点签名、委托图浏览器、链批量封签 | M3 计划（缓解链头锁） | P2 | 封签后校验仍通过；吞吐实测对比 |
+| R6-07 | Biscuit 离线衰减凭证 | M3 可选 | P3 | 视离线场景需求决策 |
+
+### R7 管理控制台与管理 API
+
+| 编号 | 需求 | 现状与证据 | 优先级 | 验收要点 |
+|---|---|---|---|---|
+| R7-01 | 租户审计链控制台页面 | API 已有（`GET /v1/audit`），控制台审计页只读 org 链（`apps/console/src/pages/AuditPage.vue:24`） | P0(廉价) | 租户链过滤/分页/校验可视化；负向：read 角色无写控件 |
+| R7-02 | 只读角色守卫覆盖全部页面 | roadmap 自认：仅部分页面应用，其余靠服务端 403 | P1 | 逐页快照断言无写控件；服务端 403 仍兜底 |
+| R7-03 | Grants 页资源选择去硬编码 | `apps/console/src/pages/GrantsPage.vue:25,60` 默认值取 mock 常量 `DEMO_RESOURCE` | P0(廉价) | 从 `/v1/resources` 拉真实列表；负向：无资源时明确空态 |
+| R7-04 | BFF 管理 tier 实时刷新 | 登录时缓存 tier，降权后 UI 滞后到下次登录（roadmap known limit；服务端已即时） | P2 | 降权→UI 在不重新登录的情况下收敛 |
+| R7-05 | 租户设置页补全（生命周期/配额/域名可视化） | SettingsPage 仅主题/诊断/会话；tenant-domains API 已全生命周期 | P2 | 页面覆盖已有 API；危险操作二次确认 |
+
+### R8 开发者平台
+
+| 编号 | 需求 | 现状与证据 | 优先级 | 验收要点 |
+|---|---|---|---|---|
+| R8-01 | SDK agent helpers（签 private_key_jwt、换委托 token） | **README 宣称有，实际 `packages/sdk/src/` 仅 index.ts+schema.gen.ts** | P0(承诺兑现) | helper 走通 M0 验收③；与 Rust 端差分测试 |
+| R8-02 | 框架适配器 `@monaca/node`、`@monaca/vue` 可嵌入组件 | M2 计划，未实现 | P1 | 示例应用 10 行内完成接入 |
+| R8-03 | 同步 hooks（Actions：登录前/后、注册前/后扩展点） | M2 计划；kernel 现状仅模块路由 | P1 | hook 超时预算与失败策略可配；负向：hook 拒绝能阻断流程 |
+| R8-04 | webhook 异步队列 + 死信重放 | 同步重试共 3 次（`crates/monaca-server/src/webhooks.rs:86` MAX_ATTEMPTS=3），失败即弃 | P1 | 失败入死信、可重放；负向：重放不产生重复副作用（幂等键） |
+| R8-05 | 按租户品牌化托管页（logo/主题色/自定义 CSS 边界） | sign-in-experience 有 copy/开关；完整品牌化 M2 计划 | P1 | 租户品牌生效；负向：CSS 注入边界 |
+| R8-06 | 托管页前端多语言字典 | 内置字典仅英文（`apps/auth-ui/src/i18n.ts:11`），中文靠服务端短语覆盖 | P1 | zh-cn 完整字典；负向：缺词回落 en 且不露 key |
+| R8-07 | 文档站（接入指南、协议参考、agent 教程） | M2 计划，无 | P1 | 新开发者按文档自助走通 R1-01 全流程 |
+| R8-08 | wasm 版 core（edge/浏览器验签） | M2 计划，无 | P2 | 与 napi 版差分一致 |
+| R8-09 | OpenAPI 响应 schema 全量覆盖 | 133 路径已全，响应 schema 增量中（roadmap 批次 F/I 自认） | P2 | 漂移校验覆盖全部操作 |
+
+### R9 通知与消息
+
+| 编号 | 需求 | 现状与证据 | 优先级 | 验收要点 |
+|---|---|---|---|---|
+| R9-01 | 国内短信/邮件 provider preset（阿里云/腾讯云 SMS 等） | 通用 http 网关可接，但无 preset 与签名适配 | P1(国内) | preset 走通真实签名；负向：错签名被拒 |
+| R9-02 | 更多 locale（ja/ko/de…）与 RTL | 模板仅 en/zh-cn | P2 | 回落链完整；负向：缺模板 500 而非静默英文 |
+
+### R10 审计与合规
+
+| 编号 | 需求 | 现状与证据 | 优先级 | 验收要点 |
+|---|---|---|---|---|
+| R10-01 | 审计导出 / SIEM 对接（Syslog/OTLP logs/对象存储归档） | 链可读可校验，无导出通道 | P1 | 导出含链完整性证明；负向：导出后链仍可校验 |
+| R10-02 | 数据主体权利：个人数据导出（GDPR/个保法） | 账户删除已实现（批次 K），数据导出无 | P2 | 导出覆盖 profile/会话/授权/审计引用；负向：他人数据不可导出 |
+| R10-03 | 威胁模型文档与 ADR 补齐 | `docs/threat-model.md` 在架构布局中列出但**不存在**；`docs/adr/` 为空目录 | P1(廉价) | 覆盖本文全部 P0/P1 面的 STRIDE 分析 |
+
+### R11 安全运维
+
+| 编号 | 需求 | 现状与证据 | 优先级 | 验收要点 |
+|---|---|---|---|---|
+| R11-01 | `/healthz` 探 DB + 独立 `/readyz` | 静态返回 ok（`crates/monaca-server/src/routes.rs:1303-1305`），LB 健康检查形同虚设 | P0(缺陷) | 断库→非 200；负向：恢复后自动回 200 |
+| R11-02 | OTLP tracing/metrics 导出 | **roadmap 批次 B 宣称"含 OTLP 导出"，代码零匹配**；仅手写 Prometheus 文本 | P1 | OTLP collector 收到 span/metric；负向：collector 不可达不阻塞请求 |
+| R11-03 | WAL 归档 / PITR | 无；RPO=备份间隔（`deploy/backup-all.sh`） | P1 | 恢复到任意时间点演练实测 RPO/RTO |
+| R11-04 | KMS/Vault 托管 KEK（KeyProvider 生产实现） | 仅环境变量 KEK+手动轮换；roadmap 明确排除 | P1 | KMS 故障降级路径明确；负向：无 KMS 权限拒绝启动 |
+| R11-05 | 内部通信 mTLS（/internal/* 共享密钥升级） | M1 计划；现状共享密钥+常量时间比较 | P1 | 无证书 401；负向：错 CN 被拒 |
+| R11-06 | 生产边缘分流（协议端点不依赖 gateway 进程） | M1 计划；现状 dev 代理单 origin | P1 | gateway 宕机协议端点仍可用 |
+| R11-07 | 限流配置跨实例即时传播 | 5s 每进程配置缓存，实测突发 28/30 通过（roadmap 批次 M，已记录） | P2 | 配置写后突发按新限执行；或契约明确 5s 窗口 |
+
+### R12 部署、可用性与规模
+
+| 编号 | 需求 | 现状与证据 | 优先级 | 验收要点 |
+|---|---|---|---|---|
+| R12-01 | Helm chart / 生产部署参考架构 | 仅 Dockerfile+compose.dev。M4 计划 | P2 | 一键起 HA 栈 |
+| R12-02 | 跨集群租户迁移与数据驻留 | clusters 表存在但无迁移 CLI（`cli.rs` 零匹配）。M4 计划 | P2 | 迁移中租户可用性/审计连续性实测 |
+| R12-03 | mailer 独立进程/暖连接集 | 每租户开池仍在（roadmap 批次 H known limit） | P2 | 400 连接器租户 sweep 不扰动热路径（已有探针方法） |
+| R12-04 | 真实 LB 下的多实例验收 | 现状同机 round-robin dispatcher（roadmap 批次 M known limit） | P2 | 跨机部署重跑批次 M 断言 |
+| R12-05 | PgBouncer 事务模式兼容验证与指南 | 架构提及，无验证记录 | P2 | `SET LOCAL` 语义在 PgBouncer 下实测 |
+| R12-06 | 热数据缓存+跨实例失效通道（租户行/密钥/客户端/吊销） | 批次 D 明确不做（语义决策）；每请求查库是现状契约 | P2 | 需契约先定义失效延迟上限，再实测吊销传播 |
+
+### R13 契约真相（文档-代码一致性）
+
+本仓库以 contract truth 为文化（批次 I 专门修过一轮），当前仍有以下漂移，**全部 P0、成本最低、建议最先做**：
+
+| 编号 | 漂移 | 证据 | 处置 |
+|---|---|---|---|
+| R13-01 | README 状态停留在"M0 walk-through complete" | `README.md:9`；实际批次 A–M+SAML 已完成 | 更新状态与能力摘要 |
+| R13-02 | roadmap 称 SAML SLO 未实现 | roadmap SAML 节 "Known limits"；实际 `saml.rs:343,366` 已实现双绑定 SLO | 更正 roadmap |
+| R13-03 | roadmap 批次 B 宣称 OTLP 导出 | crates 内 `otlp` 零匹配 | 更正为"未实现"或补实现（R11-02） |
+| R13-04 | README 宣称 SDK 含 agent helpers | `packages/sdk/src/` 仅生成 client | 更正或补实现（R8-01） |
+| R13-05 | discovery 虚标 front-channel logout | `discovery.rs:81-82` | 见 R1-03（协议级缺陷） |
+| R13-06 | 架构布局中的 threat-model.md 缺失、adr/ 空 | `docs/` 目录实测 | 见 R10-03 |
+
+---
+
+## 4. 分期建议（批次草案，待批准后细化）
+
+沿用 roadmap 的批次文化：每批 = 契约更新 + 迁移（如涉及存储）+ 正向 e2e + 负向 e2e，且按"真实部署里什么先坏"排序。
+
+| 批次 | 主题 | 包含需求 | 理由 |
+|---|---|---|---|
+| **N** | 契约真相与廉价修复 | R13 全部、R1-03、R7-01、R7-03、R11-01、R10-03 | 虚标会真实伤害 RP 集成；healthz 影响一切 HA 部署；成本最低 |
+| **O** | 通用准入 | R1-01、R1-02、R1-06、R2-01、R8-01 | 没有自助注册/device flow/密钥轮换/空闲超时，"通用基座"不成立 |
+| **P** | 市场轨道（二选一先行，见 §5 问题 1） | 国内轨：R2-02、R2-03、R9-01；企业轨：R3-01、R3-02、R3-03 | 准入级缺口由目标市场决定；两轨共用 R3-04/05 目录基础 |
+| **Q** | 授权与 agent 深化 | R5-01、R5-02、R6-01、R6-02、R6-03、R1-04、R1-05、R4-06 | 兑现差异化承诺；Cedar 是 R5-02/R6-05 的前置 |
+| **R** | 企业合规与规模 | R11-02/03/04/05/06、R10-01、R12-01/02、R4-01、R1-09 | 过企业采购审查与一致性认证；SAML IdP 依赖定位决策 |
+
+P2/P3 项不预排批次，随相邻批次顺带或单独立项。
+
+---
+
+## 5. 开放问题（排期前必须决策）
+
+1. **目标市场**：国内（手机号+微信/钉钉/飞书为准入）还是海外企业（SCIM/LDAP/SAML IdP 为准入）？决定批次 P 走哪条轨，以及 R2-02 是否推翻 `tenant_49` 决策。
+2. **存量协议定位**：SAML IdP、LDAP/AD、CAS 均不在 M0–M4 计划内。"通用统一认证基座"是否必须覆盖存量系统？若是，需要修订 architecture.md（走 ADR），而非仅排批次。
+3. **手机号标识符**：批次 I 刚以迁移报错的方式删除 phone kind。重新引入是定位反转，需要 ADR 说明理由与迁移路径。
+4. **IdP-initiated SSO**：现状刻意拒绝且有安全论证。若企业客户要求，需要设计受控开关而非简单放开。
+5. **一致性认证投入**：OpenID conformance suite 需要公网可达的部署与持续维护，是否纳入 M1 验收。
+6. **多集群/数据驻留**：clusters 表已建但无工具。是否有真实客户诉求，还是维持单集群+备份方案。
+
+---
+
+## 6. 验收总则（继承 roadmap 文化）
+
+1. 每条能力的关闭方式：**契约更新 + 迁移（当存储变化）+ 正向 e2e 步 + 负向 e2e 步（绕过该能力时必须红）**。仅配置开关不构成验收。
+2. 负向测试必须证明"没有该能力时会失败"：删除/禁用实现后重跑，断言变红（A/B 验证）。
+3. 性能与容量数字只来自实测报告（`docs/bench/results/`），不做无前后对比的优化。
+4. 语义变更（缓存、失效延迟、信任边界）必须先改契约再改代码；文档与代码同批提交，漂移即缺陷。
+5. 本文档的"现状"栏在每条需求关闭时同步更新，保持其作为差距视图的时效性。
+
+---
+
+## 附录：证据方法说明
+
+- 端点清单以 `crates/monaca-server/src/routes.rs` 的路由注册为权威来源，不以文档推断；
+- "不存在"结论均为排除 `node_modules/`、`target/`、`.monaca/`、`dist/` 后的全库 grep 零匹配；
+- 规模数字（133 路径 / 86 事件 / 80 步 / 21 路由）为脚本/计数实测；
+- 子代理盘点结论中凡被本文引用的 file:line，均经直接 grep/read 复核；两处初始报告偏差（SAML SLO"未实现"、OTLP"已导出"）已按代码纠正并列入 R13。

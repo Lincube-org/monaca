@@ -543,9 +543,10 @@ export function abortInteraction(tenant: string, iid: string): Promise<{ redirec
 /**
  * Send the browser to `redirect_to` with a full-page navigation, as §6.1 requires.
  *
- * The target is validated before it is used. It always points at a console BFF callback, but an
- * unexpected redirect target is a login-CSRF vector, so an off-origin value is refused rather than
- * followed — a defensive check that costs one comparison and closes a real class of bug.
+ * The target is validated before it is used. Only `http:` and `https:` URLs are allowed
+ * (blocking `javascript:`, `data:`, and malformed strings); OIDC clients and multi-domain
+ * console setups legitimately redirect across origins, and the server validates `redirect_uri`
+ * against the client's registered `redirect_uris`.
  */
 export function navigateTo(redirectTo: string): void {
   let target: URL;
@@ -557,11 +558,11 @@ export function navigateTo(redirectTo: string): void {
     });
   }
 
-  if (target.origin !== window.location.origin) {
+  if (target.protocol !== "http:" && target.protocol !== "https:") {
     throw new InteractionError(
       "MONACA_INVALID_REQUEST",
-      "the sign-in service returned a redirect to another origin, which was refused",
-      { status: 0, problem: { title: "Refused a cross-origin redirect", detail: target.origin } },
+      "the sign-in service returned a redirect with an unsupported protocol, which was refused",
+      { status: 0, problem: { title: "Refused an unsupported redirect protocol", detail: target.protocol } },
     );
   }
 
