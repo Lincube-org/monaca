@@ -10,6 +10,7 @@ export {
   signClientAssertion,
   type AgentTokenResponse,
   type ExchangeAgentTokenOptions,
+  type FetchLike,
   type SignClientAssertionOptions,
 } from "./agent.ts";
 

@@ -423,8 +423,9 @@ async fn setup_db_env(
         .connect(&admin_url)
         .await
         .expect("admin pool");
+    let create_sql = format!("CREATE DATABASE {control_db}");
     admin_pool
-        .execute(format!("CREATE DATABASE {control_db}").as_str())
+        .execute(create_sql.as_str())
         .await
         .expect("create control db");
 
@@ -546,7 +547,10 @@ async fn r1_06_signing_key_rotation_overlap_retire_and_multi_instance_cache() {
 
     // Pre-warm a second instance's cache with the initial key before rotation.
     let state2 = test_state(state.store.separate_tenant_cache(2, 16));
-    let active2_before = state2.signing_key(&tenant).await.expect("state2 key before");
+    let active2_before = state2
+        .signing_key(&tenant)
+        .await
+        .expect("state2 key before");
     assert_eq!(active2_before.kid_string(), first_kid);
 
     // 2. Reject invalid negative overlap_secs.
@@ -707,7 +711,9 @@ async fn r2_01_session_idle_timeout_sliding_renewal_and_non_resurrection() {
                     .uri("/v1/sign-in-experience")
                     .header("authorization", format!("Bearer {admin_token}"))
                     .header("content-type", "application/json")
-                    .body(Body::from(format!(r#"{{"session_idle_timeout_secs":{bad}}}"#)))
+                    .body(Body::from(format!(
+                        r#"{{"session_idle_timeout_secs":{bad}}}"#
+                    )))
                     .expect("req"),
             )
             .await
@@ -817,7 +823,13 @@ async fn r2_01_session_idle_timeout_sliding_renewal_and_non_resurrection() {
         .await
         .expect("resp");
     assert_eq!(acct_dead.status(), StatusCode::UNAUTHORIZED);
-    assert!(!state.store.session_is_active(&tenant, dead_id).await.expect("active check"));
+    assert!(
+        !state
+            .store
+            .session_is_active(&tenant, dead_id)
+            .await
+            .expect("active check")
+    );
 
     // 5. Non-resurrection: raise session_idle_timeout_secs to 3600; dead_id stays dead!
     let raise_res = router
@@ -846,7 +858,13 @@ async fn r2_01_session_idle_timeout_sliding_renewal_and_non_resurrection() {
         .await
         .expect("resp");
     assert_eq!(acct_still_dead.status(), StatusCode::UNAUTHORIZED);
-    assert!(!state.store.session_is_active(&tenant, dead_id).await.expect("active check"));
+    assert!(
+        !state
+            .store
+            .session_is_active(&tenant, dead_id)
+            .await
+            .expect("active check")
+    );
 }
 
 #[tokio::test]

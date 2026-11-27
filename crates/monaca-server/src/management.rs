@@ -3972,9 +3972,7 @@ pub async fn rotate_signing_key(
         )
         .await?;
 
-    state
-        .cache_signing_key(&tenant, Arc::new(generated))
-        .await;
+    state.cache_signing_key(&tenant, Arc::new(generated)).await;
 
     let new_view = signing_key_view(&created, state.now());
     let prev_kid = prev_id.map(|id| KeyId::from_uuid(id).to_typed_string());

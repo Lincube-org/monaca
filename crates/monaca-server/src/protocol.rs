@@ -968,8 +968,8 @@ async fn complete_sign_in(
     // leaves sign-in with the SSO cookie and the next application skips the password page. The
     // tenant's session lifetime is read here, so this is the one place the cookie and the row agree.
     let experience = state.store.sign_in_experience(&tenant).await?;
-    let session_ttl_secs = (experience.session_ttl_secs.max(60) as u64)
-        .min(state.config.session_ttl.as_secs());
+    let session_ttl_secs =
+        (experience.session_ttl_secs.max(60) as u64).min(state.config.session_ttl.as_secs());
     let idle_timeout_secs = experience
         .session_idle_timeout_secs
         .clamp(1, session_ttl_secs.min(i32::MAX as u64) as i32);
@@ -4479,9 +4479,8 @@ pub(crate) async fn authenticate_client(
                 state.now().unix_timestamp(),
             )
             .map_err(|err| ApiError::token(TokenErrorCode::InvalidClient, err.to_string()))?;
-            let assertion_expires_at =
-                OffsetDateTime::from_unix_timestamp(assertion_claims.exp)
-                    .unwrap_or_else(|_| state.now() + Duration::seconds(300));
+            let assertion_expires_at = OffsetDateTime::from_unix_timestamp(assertion_claims.exp)
+                .unwrap_or_else(|_| state.now() + Duration::seconds(300));
             if !state
                 .store
                 .record_client_assertion_jti(

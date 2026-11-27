@@ -22,6 +22,9 @@ export interface SignClientAssertionOptions {
   expSeconds?: number;
 }
 
+/** Minimal fetch signature compatible with both `globalThis.fetch` and test mocks. */
+export type FetchLike = (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
+
 /** Options for {@link exchangeAgentToken}. */
 export interface ExchangeAgentTokenOptions {
   /** Base origin, e.g. `http://localhost:8080` (used with `tenant` if `tokenEndpoint` is omitted). */
@@ -47,7 +50,7 @@ export interface ExchangeAgentTokenOptions {
   /** Optional RFC 8707 resource indicator URL. */
   resource?: string;
   /** Optional `fetch` implementation override. */
-  fetch?: typeof globalThis.fetch;
+  fetch?: FetchLike;
 }
 
 /** Token response returned by {@link exchangeAgentToken}. */
@@ -153,7 +156,8 @@ export async function exchangeAgentToken(
     form.set("resource", options.resource.trim());
   }
 
-  const fetchImpl = options.fetch ?? globalThis.fetch;
+  const fetchImpl: FetchLike =
+    options.fetch ?? ((input, init) => globalThis.fetch(input, init));
   const response = await fetchImpl(tokenEndpoint, {
     method: "POST",
     headers: {

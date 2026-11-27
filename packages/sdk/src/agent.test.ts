@@ -11,6 +11,7 @@ import {
   MonacaAgentTokenError,
   exchangeAgentToken,
   signClientAssertion,
+  type FetchLike,
 } from "./index.ts";
 
 describe("@monaca/sdk agent helpers", () => {
@@ -105,7 +106,7 @@ describe("@monaca/sdk agent helpers", () => {
     let capturedBody = "";
     let capturedContentType = "";
 
-    const mockFetch: typeof globalThis.fetch = async (input, init) => {
+    const mockFetch: FetchLike = async (input, init) => {
       capturedUrl = typeof input === "string" ? input : input.toString();
       capturedBody = String(init?.body ?? "");
       const headers = new Headers(init?.headers);
@@ -165,7 +166,7 @@ describe("@monaca/sdk agent helpers", () => {
   test("exchangeAgentToken throws informative errors containing monaca_error_code or OAuth error", async () => {
     const { privateKey } = await generateKeyPair("ES256");
 
-    const problemFetch: typeof globalThis.fetch = async () =>
+    const problemFetch: FetchLike = async () =>
       new Response(
         JSON.stringify({
           type: "https://monaca.dev/errors/grant_revoked",
@@ -193,7 +194,7 @@ describe("@monaca/sdk agent helpers", () => {
     expect(caughtProblem).toBeInstanceOf(MonacaAgentTokenError);
     expect((caughtProblem as Error).message).toContain("MONACA_GRANT_REVOKED");
 
-    const oauthFetch: typeof globalThis.fetch = async () =>
+    const oauthFetch: FetchLike = async () =>
       new Response(
         JSON.stringify({
           error: "invalid_scope",

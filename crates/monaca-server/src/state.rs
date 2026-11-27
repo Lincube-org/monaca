@@ -319,7 +319,10 @@ impl AppState {
     ///
     /// Verifies the active key id against PostgreSQL so rotations made on another instance take
     /// effect immediately, and triggers optional TTL-based auto-rotation when configured.
-    pub async fn signing_key(&self, tenant: &TenantRow) -> Result<Arc<SigningKeyPair>, ApiError> {
+    pub async fn signing_key(
+        self: &Arc<Self>,
+        tenant: &TenantRow,
+    ) -> Result<Arc<SigningKeyPair>, ApiError> {
         let key = if let Some(meta) = self.store.active_signing_key_meta(tenant).await? {
             if let Some(ttl) = self.config.signing_key_ttl
                 && self.now() - meta.created_at >= time::Duration::seconds(ttl.as_secs() as i64)
@@ -345,7 +348,9 @@ impl AppState {
                     .store
                     .active_signing_key(tenant)
                     .await?
-                    .ok_or_else(|| ApiError::internal("active signing key missing after rotation"))?;
+                    .ok_or_else(|| {
+                        ApiError::internal("active signing key missing after rotation")
+                    })?;
                 let key = if active_row.id == created.id {
                     generated
                 } else {
@@ -431,7 +436,7 @@ impl AppState {
     }
 
     /// Every JWKS public key for the tenant (active plus retiring keys in their overlap window).
-    pub async fn jwks(&self, tenant: &TenantRow) -> Result<Vec<Value>, ApiError> {
+    pub async fn jwks(self: &Arc<Self>, tenant: &TenantRow) -> Result<Vec<Value>, ApiError> {
         let rows = self.store.jwks_signing_keys(tenant).await?;
         if rows.is_empty() {
             // Provision the key on first read so a freshly bootstrapped tenant has a JWKS.
