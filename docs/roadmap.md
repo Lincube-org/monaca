@@ -1275,6 +1275,20 @@ and acceptance step 80); encrypted assertions are refused because the SP holds n
 mapping is additive (it never removes a role the assertion does not name); and metadata is trusted as
 the administrator pasted it, so metadata signing is not verified.
 
+## Batch O — universal access
+
+- **DCR (R1-01)**: `POST /t/{tenant}/oauth2/register` implements RFC 7591 metadata validation,
+  public/confidential clients, one-time secrets, audit, the tenant-level
+  `dcr_require_initial_access_token` switch and `usage_counters.max_clients` quota enforcement.
+- **Device authorization (R1-02)**: `POST /t/{tenant}/oauth2/device_authorization` plus
+  `/device/verify` (and its `/oauth2/device/verify` alias) implement RFC 8628's user-code flow;
+  the token endpoint returns `authorization_pending`, `slow_down`, `access_denied` and
+  `expired_token`, and redemption is single-use and client-bound.
+- Discovery advertises `registration_endpoint`, `device_authorization_endpoint` and the
+  device-code grant; migrations `tenant_60` and `tenant_61` add the policy/quota and device tables.
+- Verification: `rust.yml` green on Linux/Windows builds, nextest, codegen and e2e; the
+  `e2e-suite` F16/F17 tiers 1–2 pass against the HK deployment (20/20).
+
 ## Not in these batches
 
 Consent/interaction storage beyond the three state tables, Redis-backed rate limiting (the
