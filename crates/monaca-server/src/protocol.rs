@@ -1438,7 +1438,7 @@ pub(crate) fn check_username(
 }
 
 /// The interaction and its tenant, or the interaction error the page should render.
-async fn interaction_and_tenant(
+pub(crate) async fn interaction_and_tenant(
     state: &Arc<AppState>,
     tenant_slug: &str,
     iid: &str,

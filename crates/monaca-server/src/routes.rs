@@ -248,6 +248,21 @@ const SURFACE: &[(&str, &[&str], &str)] = &[
         "Verify a sign-in code",
     ),
     (
+        "/t/{tenant}/interaction/{iid}/sign-in/phone",
+        &["post"],
+        "Sign-in by SMS code to a phone identifier",
+    ),
+    (
+        "/t/{tenant}/interaction/{iid}/sign-in/phone/verify",
+        &["post"],
+        "Verify a phone sign-in code",
+    ),
+    (
+        "/t/{tenant}/account/phone/verify",
+        &["post"],
+        "Bind a verified phone number to the signed-in account",
+    ),
+    (
         "/t/{tenant}/interaction/{iid}/sign-in/link",
         &["post"],
         "Sign-in by emailed link",
@@ -861,6 +876,14 @@ pub fn protocol_routes() -> Router<Arc<AppState>> {
             post(crate::protocol::sign_in_code_verify),
         )
         .route(
+            "/t/{tenant}/interaction/{iid}/sign-in/phone",
+            post(crate::phone::request_sign_in_code),
+        )
+        .route(
+            "/t/{tenant}/interaction/{iid}/sign-in/phone/verify",
+            post(crate::phone::verify_sign_in_code),
+        )
+        .route(
             "/t/{tenant}/interaction/{iid}/sign-in/link",
             post(crate::protocol::sign_in_link),
         )
@@ -984,6 +1007,10 @@ pub fn account_routes() -> Router<Arc<AppState>> {
         .route(
             "/t/{tenant}/account/email/verify",
             post(crate::account::verify_email_change),
+        )
+        .route(
+            "/t/{tenant}/account/phone/verify",
+            post(crate::phone::bind_verified_phone),
         )
         .route(
             "/t/{tenant}/account/deletion",

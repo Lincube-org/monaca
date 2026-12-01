@@ -1324,6 +1324,9 @@ pub struct UpdateSignInExperienceBody {
     pub sign_up_profile_fields: Option<Vec<String>>,
     /// Whether dynamic client registration requires an Initial Access Token.
     pub dcr_require_initial_access_token: Option<bool>,
+    /// Whether an account with a verified phone identifier may sign in with an SMS code
+    /// (ADR-0005 §4). Independent of `sign_up_identifiers`: this never creates an account.
+    pub phone_sign_in_enabled: Option<bool>,
     /// The CAPTCHA provider and the entrances it gates.
     pub captcha: Option<CaptchaPatch>,
     /// Consecutive wrong passwords before the identifier is refused; zero disables lockout.
@@ -1389,6 +1392,7 @@ pub async fn update_sign_in_experience(
         && body.username_reserved_words.is_none()
         && body.sign_up_profile_fields.is_none()
         && body.dcr_require_initial_access_token.is_none()
+        && body.phone_sign_in_enabled.is_none()
         && body.captcha.as_ref().is_none_or(CaptchaPatch::is_empty)
         && body.login_lockout_threshold.is_none()
         && body.login_lockout_duration_secs.is_none()
@@ -1434,11 +1438,11 @@ pub async fn update_sign_in_experience(
     if let Some(identifiers) = body.sign_up_identifiers.as_deref() {
         let allowed = identifiers
             .iter()
-            .all(|identifier| matches!(identifier.as_str(), "email" | "username"));
+            .all(|identifier| matches!(identifier.as_str(), "email" | "username" | "phone"));
         if identifiers.is_empty() || !allowed || !identifiers.iter().any(|id| id == "email") {
             return Err(ApiError::problem(
                 kinds::INVALID_REQUEST,
-                "sign_up_identifiers must be a non-empty subset of email, username that contains email",
+                "sign_up_identifiers must be a non-empty subset of email, username, phone that contains email",
             ));
         }
     }
@@ -1683,6 +1687,7 @@ pub async fn update_sign_in_experience(
             body.username_preserve_case,
             username_reserved_words,
             body.sign_up_profile_fields,
+            body.phone_sign_in_enabled,
         )
         .await?;
     let captcha = body.captcha.as_ref();
@@ -1843,6 +1848,7 @@ fn sign_in_experience_json(
         "username_preserve_case": experience.username_preserve_case,
         "username_reserved_words": experience.username_reserved_words,
         "sign_up_profile_fields": experience.sign_up_profile_fields,
+        "phone_sign_in_enabled": experience.phone_sign_in_enabled,
         "dcr_require_initial_access_token": dcr_require_initial_access_token,
         "captcha": captcha_json(experience, true),
         "login_lockout_threshold": experience.login_lockout_threshold,

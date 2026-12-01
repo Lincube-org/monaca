@@ -35,6 +35,7 @@ mod openapi;
 mod org_roles;
 mod orgs;
 mod passkey;
+mod phone;
 mod protocol;
 mod rate_limit;
 mod resources;

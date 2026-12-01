@@ -161,6 +161,9 @@ pub struct SignInExperienceRow {
     pub password_sign_in_enabled: bool,
     /// Whether emailed sign-in codes and links are offered.
     pub email_code_sign_in_enabled: bool,
+    /// Whether an account with a verified phone identifier may sign in by redeeming an SMS code
+    /// (ADR-0005 §4). This never creates an account; `sign_up_identifiers` decides that.
+    pub phone_sign_in_enabled: bool,
     /// Whether passwordless passkey sign-in is offered.
     pub passkey_sign_in_enabled: bool,
     /// Whether enterprise SSO connectors are reachable from the hosted page.
@@ -1558,7 +1561,7 @@ impl Store {
         let pool = self.tenant_pool(&tenant.db_name).await?;
         Ok(sqlx::query_as::<_, SignInExperienceRow>(
             "SELECT sign_up_enabled, password_sign_in_enabled, email_code_sign_in_enabled,
-                    passkey_sign_in_enabled, single_sign_on_enabled, mfa_enabled, mfa_policy,
+                    phone_sign_in_enabled, passkey_sign_in_enabled, single_sign_on_enabled, mfa_enabled, mfa_policy,
                     mfa_trusted_devices_enabled, mfa_trusted_device_ttl_days,
                     password_min_length, password_min_character_types, password_reject_user_info,
                     password_reject_repetition_and_sequence, password_rejected_words,
@@ -1609,6 +1612,7 @@ impl Store {
         username_preserve_case: Option<bool>,
         username_reserved_words: Option<Vec<String>>,
         sign_up_profile_fields: Option<Vec<String>>,
+        phone_sign_in_enabled: Option<bool>,
     ) -> Result<SignInExperienceRow, StoreError> {
         let pool = self.tenant_pool(&tenant.db_name).await?;
         Ok(sqlx::query_as::<_, SignInExperienceRow>(
@@ -1644,10 +1648,11 @@ impl Store {
                  username_preserve_case = COALESCE($25, username_preserve_case),
                  username_reserved_words = COALESCE($26, username_reserved_words),
                  sign_up_profile_fields = COALESCE($22, sign_up_profile_fields),
+                 phone_sign_in_enabled = COALESCE($28, phone_sign_in_enabled),
                  updated_at = now()
              WHERE singleton
              RETURNING sign_up_enabled, password_sign_in_enabled, email_code_sign_in_enabled,
-                       passkey_sign_in_enabled, single_sign_on_enabled, mfa_enabled, mfa_policy,
+                       phone_sign_in_enabled, passkey_sign_in_enabled, single_sign_on_enabled, mfa_enabled, mfa_policy,
                        mfa_trusted_devices_enabled, mfa_trusted_device_ttl_days,
                        password_min_length, password_min_character_types,
                        password_reject_user_info, password_reject_repetition_and_sequence,
@@ -1690,6 +1695,7 @@ impl Store {
         .bind(username_preserve_case)
         .bind(username_reserved_words)
         .bind(session_idle_timeout_secs)
+        .bind(phone_sign_in_enabled)
         .fetch_one(&pool)
         .await?)
     }
@@ -1716,7 +1722,7 @@ impl Store {
                  updated_at = now()
              WHERE singleton
              RETURNING sign_up_enabled, password_sign_in_enabled, email_code_sign_in_enabled,
-                       passkey_sign_in_enabled, single_sign_on_enabled, mfa_enabled, mfa_policy,
+                       phone_sign_in_enabled, passkey_sign_in_enabled, single_sign_on_enabled, mfa_enabled, mfa_policy,
                        mfa_trusted_devices_enabled, mfa_trusted_device_ttl_days,
                        password_min_length, password_min_character_types,
                        password_reject_user_info, password_reject_repetition_and_sequence,
@@ -2489,6 +2495,112 @@ impl Store {
 
         let phc = secret.and_then(|(bytes,)| String::from_utf8(bytes).ok());
         Ok(Some((account, phc)))
+    }
+
+    /// An account and its password PHC string, by verified phone identifier (§6.1, ADR-0005).
+    ///
+    /// A phone identifier only exists after an SMS code was redeemed for that exact number, so
+    /// there is no unverified state to filter out here.
+    pub async fn account_by_phone(
+        &self,
+        tenant: &TenantRow,
+        phone: &str,
+    ) -> Result<Option<(AccountRow, Option<String>)>, StoreError> {
+        let pool = self.tenant_pool(&tenant.db_name).await?;
+        let account = sqlx::query_as::<_, AccountRow>(
+            "SELECT a.id, a.primary_email, a.display_name, a.avatar_url, a.state,
+                    a.is_tenant_admin, a.created_at
+             FROM tenant.accounts a
+             JOIN tenant.account_identifiers i ON i.account_id = a.id
+             WHERE i.kind = 'phone' AND i.value = $1
+             LIMIT 1",
+        )
+        .bind(phone)
+        .fetch_optional(&pool)
+        .await?;
+
+        let Some(account) = account else {
+            return Ok(None);
+        };
+
+        let secret: Option<(Vec<u8>,)> = sqlx::query_as(
+            "SELECT secret_enc FROM tenant.credentials
+             WHERE account_id = $1 AND kind = 'password' LIMIT 1",
+        )
+        .bind(account.id)
+        .fetch_optional(&pool)
+        .await?;
+
+        let phc = secret.and_then(|(bytes,)| String::from_utf8(bytes).ok());
+        Ok(Some((account, phc)))
+    }
+
+    /// The account's verified phone number in E.164, if it has one (ADR-0005).
+    pub async fn account_phone(
+        &self,
+        tenant: &TenantRow,
+        account_id: crate::AccountId,
+    ) -> Result<Option<String>, StoreError> {
+        let pool = self.tenant_pool(&tenant.db_name).await?;
+        Ok(sqlx::query_as::<_, (String,)>(
+            "SELECT value FROM tenant.account_identifiers
+             WHERE account_id = $1 AND kind = 'phone' LIMIT 1",
+        )
+        .bind(account_id.uuid())
+        .fetch_optional(&pool)
+        .await?
+        .map(|(value,)| value))
+    }
+
+    /// Attach a verified phone identifier to an existing account (ADR-0005 §5).
+    ///
+    /// The caller has already redeemed an SMS code for this exact number, so `verified_at` is
+    /// stamped now. The unique `(kind, value)` constraint is what stops two accounts from claiming
+    /// one number; a violation surfaces as [`StoreError::AlreadyExists`] so the handler can answer
+    /// a problem document instead of a 500.
+    pub async fn bind_phone_identifier(
+        &self,
+        tenant: &TenantRow,
+        account_id: crate::AccountId,
+        phone: &str,
+    ) -> Result<(), StoreError> {
+        let pool = self.tenant_pool(&tenant.db_name).await?;
+        let existing: Option<(Uuid,)> = sqlx::query_as(
+            "SELECT id FROM tenant.account_identifiers
+             WHERE account_id = $1 AND kind = 'phone' LIMIT 1",
+        )
+        .bind(account_id.uuid())
+        .fetch_optional(&pool)
+        .await?;
+
+        let outcome = match existing {
+            Some((id,)) => {
+                sqlx::query(
+                    "UPDATE tenant.account_identifiers
+                     SET value = $2, verified_at = now() WHERE id = $1",
+                )
+                .bind(id)
+                .bind(phone)
+                .execute(&pool)
+                .await
+            }
+            None => {
+                sqlx::query(
+                    "INSERT INTO tenant.account_identifiers
+                       (id, account_id, kind, value, verified_at)
+                     VALUES ($1,$2,'phone',$3,now())",
+                )
+                .bind(Uuid::now_v7())
+                .bind(account_id.uuid())
+                .bind(phone)
+                .execute(&pool)
+                .await
+            }
+        };
+        match outcome {
+            Ok(_) => Ok(()),
+            Err(err) => Err(unique_conflict(err, "phone")),
+        }
     }
 
     /// The account's username, if one was set: the preserved display form when the tenant keeps

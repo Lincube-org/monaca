@@ -316,6 +316,20 @@ pub mod kinds {
         "Verification code expired",
         401,
     );
+    /// Phone sign-in is switched off for this tenant (ADR-0005 §4).
+    pub const PHONE_SIGN_IN_DISABLED: ProblemKind = ProblemKind::new(
+        "phone_sign_in_disabled",
+        "MONACA_PHONE_SIGN_IN_DISABLED",
+        "Phone sign-in disabled",
+        403,
+    );
+    /// The number already reaches another account (ADR-0005 §5).
+    pub const PHONE_TAKEN: ProblemKind = ProblemKind::new(
+        "phone_taken",
+        "MONACA_PHONE_TAKEN",
+        "Phone number already in use",
+        409,
+    );
     /// The server could not complete a valid request.
     pub const INTERNAL: ProblemKind =
         ProblemKind::new("internal", "MONACA_INTERNAL", "Internal error", 500);
