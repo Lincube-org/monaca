@@ -2053,6 +2053,16 @@
         "summary": "Social provider callback"
       }
     },
+    "/t/{tenant}/device/verify": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "See docs/contracts/m0.md for the body."
+          }
+        },
+        "summary": "Device authorization approval"
+      }
+    },
     "/t/{tenant}/interaction/{iid}": {
       "get": {
         "responses": {
@@ -2251,6 +2261,26 @@
           }
         },
         "summary": "Authorization request"
+      }
+    },
+    "/t/{tenant}/oauth2/device/verify": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "See docs/contracts/m0.md for the body."
+          }
+        },
+        "summary": "Device authorization approval (protocol alias)"
+      }
+    },
+    "/t/{tenant}/oauth2/device_authorization": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "See docs/contracts/m0.md for the body."
+          }
+        },
+        "summary": "Device authorization"
       }
     },
     "/t/{tenant}/oauth2/end-session": {
