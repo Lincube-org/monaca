@@ -10,6 +10,7 @@
 mod account;
 mod bootstrap;
 mod captcha;
+mod china_messaging;
 mod china_social;
 mod cli;
 mod client_ip;

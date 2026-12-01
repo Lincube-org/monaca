@@ -28,7 +28,8 @@ use crate::state::AppState;
 /// clears it. The route fields replace the previous route wholesale.
 #[derive(Debug, Deserialize)]
 pub struct UpdateConnectorBody {
-    /// Delivery mechanism: `http`|`smtp` for email, `http`|`twilio` for SMS.
+    /// Delivery mechanism: `http`|`smtp` for email, `http`|`twilio` for SMS, or one of the China
+    /// providers (`aliyun_dm`/`tencent_ses` for email, `aliyun_sms`/`tencent_sms` for SMS).
     pub provider: String,
     /// Absolute http(s) URL, or an SMTP URL for the `smtp` provider.
     pub endpoint: String,
@@ -194,16 +195,24 @@ fn validate_route(
             "endpoint must be at most 2000 characters",
         ));
     }
+    if !crate::china_messaging::matches_channel(channel, provider) {
+        return Err(ApiError::problem(
+            kinds::INVALID_REQUEST,
+            format!("`{provider}` cannot deliver on the {channel} channel"),
+        ));
+    }
 
     match channel {
         EMAIL => {
-            if !matches!(provider, "http" | "smtp") {
+            if crate::china_messaging::owns(provider) {
+                crate::china_messaging::validate_endpoint(provider, endpoint, state.config.production)
+                    .map_err(|why| ApiError::problem(kinds::INVALID_REQUEST, why))?;
+            } else if !matches!(provider, "http" | "smtp") {
                 return Err(ApiError::problem(
                     kinds::INVALID_REQUEST,
-                    "provider must be `http` or `smtp`",
+                    "provider must be `http`, `smtp`, `aliyun_dm` or `tencent_ses`",
                 ));
-            }
-            if provider == "http" {
+            } else if provider == "http" {
                 if !is_absolute_http_url(endpoint) {
                     return Err(ApiError::problem(
                         kinds::INVALID_REQUEST,
@@ -222,13 +231,15 @@ fn validate_route(
             }
         }
         SMS => {
-            if !matches!(provider, "http" | "twilio") {
+            if crate::china_messaging::owns(provider) {
+                crate::china_messaging::validate_endpoint(provider, endpoint, state.config.production)
+                    .map_err(|why| ApiError::problem(kinds::INVALID_REQUEST, why))?;
+            } else if !matches!(provider, "http" | "twilio") {
                 return Err(ApiError::problem(
                     kinds::INVALID_REQUEST,
-                    "provider must be `http` or `twilio`",
+                    "provider must be `http`, `twilio`, `aliyun_sms` or `tencent_sms`",
                 ));
-            }
-            if provider == "http" {
+            } else if provider == "http" {
                 if !is_absolute_http_url(endpoint) {
                     return Err(ApiError::problem(
                         kinds::INVALID_REQUEST,
@@ -333,6 +344,10 @@ fn seal_secret(
             kinds::INVALID_REQUEST,
             "the Twilio secret must be `account_sid:auth_token`",
         ));
+    }
+    if crate::china_messaging::owns(provider) {
+        crate::china_messaging::validate_secret_shape(provider, secret)
+            .map_err(|why| ApiError::problem(kinds::INVALID_REQUEST, why))?;
     }
     let sealed = seal(&state.tenant_dek(tenant)?, secret.as_bytes()).map_err(ApiError::internal)?;
     Ok(Some(sealed))

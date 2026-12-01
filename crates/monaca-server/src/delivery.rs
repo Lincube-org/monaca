@@ -3,9 +3,10 @@
 //! Email and SMS share the connector row shape, the outbox retry path, the per-address cooldown
 //! counters and the metrics. Only the transport differs:
 //!
-//! * email: `http` (JSON POST with an optional bearer) or `smtp`;
-//! * SMS: `http` (JSON POST with an optional bearer) or `twilio` (form POST to the documented
-//!   Messages endpoint).
+//! * email: `http` (JSON POST with an optional bearer), `smtp`, or one of the China providers
+//!   in [`crate::china_messaging`];
+//! * SMS: `http` (JSON POST with an optional bearer), `twilio` (form POST to the documented
+//!   Messages endpoint), or one of the China providers.
 //!
 //! SMTP TLS is never downgraded: `smtps://` and `smtp+starttls://` use the default rustls
 //! verification, and plain `smtp://` is accepted only for loopback (the local capture in dev and
@@ -58,6 +59,14 @@ pub async fn deliver(
         (EMAIL, "smtp") => deliver_smtp(connector, secret, &row.payload).await,
         (SMS, "http") => deliver_sms_http(state, tenant, connector, secret, row).await,
         (SMS, "twilio") => deliver_twilio(state, connector, secret, row).await,
+        // The China providers sign their requests, so they need the credential; a missing one is
+        // a configuration error rather than a transport failure.
+        (_, provider) if crate::china_messaging::owns(provider) => {
+            let secret = secret.ok_or_else(|| {
+                format!("the {provider} connector has no credential")
+            })?;
+            crate::china_messaging::deliver(state, tenant, connector, secret, row).await
+        }
         (channel, provider) => Err(format!("unsupported {channel} provider `{provider}`")),
     }
 }
