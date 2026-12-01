@@ -818,6 +818,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/t/{tenant}/account/phone/verify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Bind a verified phone number to the signed-in account */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description See docs/contracts/m0.md for the body. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/t/{tenant}/account/sessions": {
         parameters: {
             query?: never;
@@ -1662,6 +1696,74 @@ export interface paths {
         get?: never;
         put?: never;
         /** Passkey sign-in options */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description See docs/contracts/m0.md for the body. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/t/{tenant}/interaction/{iid}/sign-in/phone": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Sign-in by SMS code to a phone identifier */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description See docs/contracts/m0.md for the body. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/t/{tenant}/interaction/{iid}/sign-in/phone/verify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Verify a phone sign-in code */
         post: {
             parameters: {
                 query?: never;
@@ -2834,6 +2936,66 @@ export interface paths {
         post?: never;
         /** Revoke one session */
         delete: operations["revoke_account_session"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/api-keys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List API keys */
+        get: operations["list_api_keys"];
+        put?: never;
+        /**
+         * Create an API key
+         * @description The plaintext appears in this response and nowhere else, ever.
+         */
+        post: operations["create_api_key"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/api-keys/{key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read one API key */
+        get: operations["get_api_key"];
+        put?: never;
+        post?: never;
+        /** Revoke an API key */
+        delete: operations["revoke_api_key"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/api-keys/{key}/rotate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Rotate an API key secret
+         * @description Rotation issues a new secret for the same row, so the id, the name, the scopes and the audit
+         *     history all survive while the old credential stops working on the next request.
+         */
+        post: operations["rotate_api_key"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -5105,6 +5267,48 @@ export interface components {
             /** @description `active` or `disabled`. */
             state: string;
         };
+        /** @description `GET /v1/api-keys`. */
+        ApiKeyList: {
+            /** @description Every key the tenant holds, newest first and including revoked ones. */
+            items: components["schemas"]["ApiKeyView"][];
+        };
+        /** @description `GET /v1/api-keys` row, and the shape a create or rotate returns minus the secret. */
+        ApiKeyView: {
+            /** @description `read`, `write` or `full`. */
+            access: string;
+            /** @description The owning `acc_…` id, or `null` for a tenant-owned key. */
+            account_id?: string | null;
+            /** @description Whether the key may authenticate a request right now. */
+            active: boolean;
+            /**
+             * Format: int64
+             * @description RFC 3339 creation time.
+             */
+            created_at: number;
+            /**
+             * Format: int64
+             * @description RFC 3339 expiry, or `null` for "until revoked".
+             */
+            expires_at?: number | null;
+            /** @description The `akey_…` resource id. */
+            id: string;
+            /** @description The public half of the credential, `[a-z0-9]{16}`. */
+            key_id: string;
+            /**
+             * Format: int64
+             * @description RFC 3339 time the key was last presented, or `null`.
+             */
+            last_used_at?: number | null;
+            /** @description The human label. */
+            name: string;
+            /**
+             * Format: int64
+             * @description RFC 3339 revocation time, or `null`.
+             */
+            revoked_at?: number | null;
+            /** @description The scope ceiling. */
+            scopes: string[];
+        };
         /** @description `GET /v1/clients`. */
         ClientList: {
             /** @description The applications. */
@@ -5187,6 +5391,27 @@ export interface components {
             /** @description Initial password. */
             password: string;
         };
+        /** @description `POST /v1/api-keys`. */
+        CreateApiKeyBody: {
+            /** @description `read`, `write` or `full`; defaults to `read`, the least privilege that is still useful. */
+            access?: string | null;
+            /**
+             * @description An absolute expiry as an RFC 3339 timestamp.
+             *
+             *     Takes precedence over `expires_in_days`, and may be in the past: a key that is already
+             *     expired is a legitimate way to hand out a credential that must be replaced before use.
+             */
+            expires_at?: string | null;
+            /**
+             * Format: int64
+             * @description An optional lifetime in days. Absent means "until revoked".
+             */
+            expires_in_days?: number | null;
+            /** @description A human label. Required: an unlabelled machine credential is unmanageable. */
+            name: string;
+            /** @description The scope ceiling. At least one entry, and each must be a valid scope. */
+            scopes: string[];
+        };
         /** @description The body of `POST /v1/clients`. */
         CreateClientBody: {
             /** @description The protocol id that appears in authorize URLs. */
@@ -5249,6 +5474,45 @@ export interface components {
         CreateTenantDomainBody: {
             /** @description The hostname, for example `login.acme.com`. A scheme, port or path is refused. */
             domain: string;
+        };
+        /** @description `POST /v1/api-keys` response: the metadata plus the one-time credential. */
+        CreatedApiKeyView: {
+            /** @description `read`, `write` or `full`. */
+            access: string;
+            /** @description The owning `acc_…` id, or `null`. */
+            account_id?: string | null;
+            /** @description Always `true` at creation. */
+            active: boolean;
+            /**
+             * Format: int64
+             * @description Unix-seconds creation time.
+             */
+            created_at: number;
+            /**
+             * Format: int64
+             * @description Unix-seconds expiry, or `null`.
+             */
+            expires_at?: number | null;
+            /** @description The `akey_…` resource id. */
+            id: string;
+            /** @description The one-time plaintext, `mon_<key_id>_<secret>`. Never returned again. */
+            key: string;
+            /** @description The public half of the credential. */
+            key_id: string;
+            /**
+             * Format: int64
+             * @description Always `null` at creation.
+             */
+            last_used_at?: number | null;
+            /** @description The human label. */
+            name: string;
+            /**
+             * Format: int64
+             * @description Always `null` at creation.
+             */
+            revoked_at?: number | null;
+            /** @description The scope ceiling. */
+            scopes: string[];
         };
         /** @description `POST /v1/clients`; the secret appears only for a confidential client and only here. */
         CreatedClientView: {
@@ -5502,6 +5766,26 @@ export interface components {
              *     default `86400`).
              */
             overlap_secs?: number | null;
+        };
+        /** @description `POST /v1/api-keys/{key}/rotate` response. */
+        RotatedApiKeyView: {
+            /** @description `read`, `write` or `full`. */
+            access: string;
+            /**
+             * Format: int64
+             * @description Unix-seconds creation time of the key, not of the rotation.
+             */
+            created_at: number;
+            /** @description The `akey_…` resource id, unchanged by rotation. */
+            id: string;
+            /** @description The new one-time plaintext. */
+            key: string;
+            /** @description The public half of the credential, unchanged by rotation. */
+            key_id: string;
+            /** @description The human label. */
+            name: string;
+            /** @description The scope ceiling. */
+            scopes: string[];
         };
         /** @description `POST /v1/signing-keys/rotate` response. */
         RotatedSigningKeyView: {
@@ -5969,6 +6253,145 @@ export interface operations {
                 content?: never;
             };
             /** @description No such session for this account. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    list_api_keys: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Every key the tenant holds, newest first and including revoked ones. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiKeyList"];
+                };
+            };
+        };
+    };
+    create_api_key: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateApiKeyBody"];
+            };
+        };
+        responses: {
+            /** @description The key and its one-time mon_ credential. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreatedApiKeyView"];
+                };
+            };
+            /** @description A blank or over-long name, an empty or duplicated scope list, an invalid scope, an unknown access tier, or an out-of-range expiry. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    get_api_key: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The akey_ id */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The key metadata; the secret is never included. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiKeyView"];
+                };
+            };
+            /** @description No such key. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    revoke_api_key: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The akey_ id */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Revoked; the credential is refused on the next request. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No such key, or it was already revoked. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    rotate_api_key: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The akey_ id */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The same key with a new one-time credential. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RotatedApiKeyView"];
+                };
+            };
+            /** @description No such key, or it was revoked. */
             404: {
                 headers: {
                     [name: string]: unknown;

@@ -127,6 +127,100 @@
         ],
         "type": "object"
       },
+      "ApiKeyList": {
+        "description": "`GET /v1/api-keys`.",
+        "properties": {
+          "items": {
+            "description": "Every key the tenant holds, newest first and including revoked ones.",
+            "items": {
+              "$ref": "#/components/schemas/ApiKeyView"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "ApiKeyView": {
+        "description": "`GET /v1/api-keys` row, and the shape a create or rotate returns minus the secret.",
+        "properties": {
+          "access": {
+            "description": "`read`, `write` or `full`.",
+            "type": "string"
+          },
+          "account_id": {
+            "description": "The owning `acc_…` id, or `null` for a tenant-owned key.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "active": {
+            "description": "Whether the key may authenticate a request right now.",
+            "type": "boolean"
+          },
+          "created_at": {
+            "description": "RFC 3339 creation time.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "expires_at": {
+            "description": "RFC 3339 expiry, or `null` for \"until revoked\".",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "id": {
+            "description": "The `akey_…` resource id.",
+            "type": "string"
+          },
+          "key_id": {
+            "description": "The public half of the credential, `[a-z0-9]{16}`.",
+            "type": "string"
+          },
+          "last_used_at": {
+            "description": "RFC 3339 time the key was last presented, or `null`.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "name": {
+            "description": "The human label.",
+            "type": "string"
+          },
+          "revoked_at": {
+            "description": "RFC 3339 revocation time, or `null`.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "scopes": {
+            "description": "The scope ceiling.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "key_id",
+          "name",
+          "scopes",
+          "access",
+          "created_at",
+          "active"
+        ],
+        "type": "object"
+      },
       "ClientList": {
         "description": "`GET /v1/clients`.",
         "properties": {
@@ -362,6 +456,49 @@
         ],
         "type": "object"
       },
+      "CreateApiKeyBody": {
+        "description": "`POST /v1/api-keys`.",
+        "properties": {
+          "access": {
+            "description": "`read`, `write` or `full`; defaults to `read`, the least privilege that is still useful.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "expires_at": {
+            "description": "An absolute expiry as an RFC 3339 timestamp.\n\nTakes precedence over `expires_in_days`, and may be in the past: a key that is already\nexpired is a legitimate way to hand out a credential that must be replaced before use.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "expires_in_days": {
+            "description": "An optional lifetime in days. Absent means \"until revoked\".",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "name": {
+            "description": "A human label. Required: an unlabelled machine credential is unmanageable.",
+            "type": "string"
+          },
+          "scopes": {
+            "description": "The scope ceiling. At least one entry, and each must be a valid scope.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "name",
+          "scopes"
+        ],
+        "type": "object"
+      },
       "CreateClientBody": {
         "description": "The body of `POST /v1/clients`.",
         "properties": {
@@ -541,6 +678,89 @@
         },
         "required": [
           "domain"
+        ],
+        "type": "object"
+      },
+      "CreatedApiKeyView": {
+        "description": "`POST /v1/api-keys` response: the metadata plus the one-time credential.",
+        "properties": {
+          "access": {
+            "description": "`read`, `write` or `full`.",
+            "type": "string"
+          },
+          "account_id": {
+            "description": "The owning `acc_…` id, or `null`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "active": {
+            "description": "Always `true` at creation.",
+            "type": "boolean"
+          },
+          "created_at": {
+            "description": "Unix-seconds creation time.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "expires_at": {
+            "description": "Unix-seconds expiry, or `null`.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "id": {
+            "description": "The `akey_…` resource id.",
+            "type": "string"
+          },
+          "key": {
+            "description": "The one-time plaintext, `mon_<key_id>_<secret>`. Never returned again.",
+            "type": "string"
+          },
+          "key_id": {
+            "description": "The public half of the credential.",
+            "type": "string"
+          },
+          "last_used_at": {
+            "description": "Always `null` at creation.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "name": {
+            "description": "The human label.",
+            "type": "string"
+          },
+          "revoked_at": {
+            "description": "Always `null` at creation.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "scopes": {
+            "description": "The scope ceiling.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "key_id",
+          "name",
+          "scopes",
+          "access",
+          "created_at",
+          "active",
+          "key"
         ],
         "type": "object"
       },
@@ -1130,6 +1350,53 @@
             ]
           }
         },
+        "type": "object"
+      },
+      "RotatedApiKeyView": {
+        "description": "`POST /v1/api-keys/{key}/rotate` response.",
+        "properties": {
+          "access": {
+            "description": "`read`, `write` or `full`.",
+            "type": "string"
+          },
+          "created_at": {
+            "description": "Unix-seconds creation time of the key, not of the rotation.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "id": {
+            "description": "The `akey_…` resource id, unchanged by rotation.",
+            "type": "string"
+          },
+          "key": {
+            "description": "The new one-time plaintext.",
+            "type": "string"
+          },
+          "key_id": {
+            "description": "The public half of the credential, unchanged by rotation.",
+            "type": "string"
+          },
+          "name": {
+            "description": "The human label.",
+            "type": "string"
+          },
+          "scopes": {
+            "description": "The scope ceiling.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "key_id",
+          "name",
+          "scopes",
+          "access",
+          "created_at",
+          "key"
+        ],
         "type": "object"
       },
       "RotatedSigningKeyView": {
@@ -1975,6 +2242,16 @@
         "summary": "Change the account password"
       }
     },
+    "/t/{tenant}/account/phone/verify": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "See docs/contracts/m0.md for the body."
+          }
+        },
+        "summary": "Bind a verified phone number to the signed-in account"
+      }
+    },
     "/t/{tenant}/account/sessions": {
       "delete": {
         "responses": {
@@ -2231,6 +2508,26 @@
           }
         },
         "summary": "Passkey sign-in options"
+      }
+    },
+    "/t/{tenant}/interaction/{iid}/sign-in/phone": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "See docs/contracts/m0.md for the body."
+          }
+        },
+        "summary": "Sign-in by SMS code to a phone identifier"
+      }
+    },
+    "/t/{tenant}/interaction/{iid}/sign-in/phone/verify": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "See docs/contracts/m0.md for the body."
+          }
+        },
+        "summary": "Verify a phone sign-in code"
       }
     },
     "/t/{tenant}/interaction/{iid}/sign-up": {
@@ -2825,6 +3122,157 @@
           }
         },
         "summary": "Revoke one session",
+        "tags": [
+          "management"
+        ]
+      }
+    },
+    "/v1/api-keys": {
+      "get": {
+        "operationId": "list_api_keys",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiKeyList"
+                }
+              }
+            },
+            "description": "Every key the tenant holds, newest first and including revoked ones."
+          }
+        },
+        "summary": "List API keys",
+        "tags": [
+          "management"
+        ]
+      },
+      "post": {
+        "description": "The plaintext appears in this response and nowhere else, ever.",
+        "operationId": "create_api_key",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateApiKeyBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreatedApiKeyView"
+                }
+              }
+            },
+            "description": "The key and its one-time mon_ credential."
+          },
+          "400": {
+            "description": "A blank or over-long name, an empty or duplicated scope list, an invalid scope, an unknown access tier, or an out-of-range expiry."
+          }
+        },
+        "summary": "Create an API key",
+        "tags": [
+          "management"
+        ]
+      }
+    },
+    "/v1/api-keys/{key}": {
+      "delete": {
+        "operationId": "revoke_api_key",
+        "parameters": [
+          {
+            "description": "The akey_ id",
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Revoked; the credential is refused on the next request."
+          },
+          "404": {
+            "description": "No such key, or it was already revoked."
+          }
+        },
+        "summary": "Revoke an API key",
+        "tags": [
+          "management"
+        ]
+      },
+      "get": {
+        "operationId": "get_api_key",
+        "parameters": [
+          {
+            "description": "The akey_ id",
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiKeyView"
+                }
+              }
+            },
+            "description": "The key metadata; the secret is never included."
+          },
+          "404": {
+            "description": "No such key."
+          }
+        },
+        "summary": "Read one API key",
+        "tags": [
+          "management"
+        ]
+      }
+    },
+    "/v1/api-keys/{key}/rotate": {
+      "post": {
+        "description": "Rotation issues a new secret for the same row, so the id, the name, the scopes and the audit\nhistory all survive while the old credential stops working on the next request.",
+        "operationId": "rotate_api_key",
+        "parameters": [
+          {
+            "description": "The akey_ id",
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RotatedApiKeyView"
+                }
+              }
+            },
+            "description": "The same key with a new one-time credential."
+          },
+          "404": {
+            "description": "No such key, or it was revoked."
+          }
+        },
+        "summary": "Rotate an API key secret",
         "tags": [
           "management"
         ]

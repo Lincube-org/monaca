@@ -163,7 +163,7 @@
 |---|---|---|---|---|
 | R7-01 | 租户审计链控制台页面 | API 已有（`GET /v1/audit`），控制台审计页只读 org 链（`apps/console/src/pages/AuditPage.vue:24`） | P0(廉价) | 租户链过滤/分页/校验可视化；负向：read 角色无写控件 |
 | R7-02 | 只读角色守卫覆盖全部页面 | roadmap 自认：仅部分页面应用，其余靠服务端 403 | P1 | 逐页快照断言无写控件；服务端 403 仍兜底 |
-| R7-03 | Grants 页资源选择去硬编码 | `apps/console/src/pages/GrantsPage.vue:25,60` 默认值取 mock 常量 `DEMO_RESOURCE` | P0(廉价) | 从 `/v1/resources` 拉真实列表；负向：无资源时明确空态 |
+| R7-03 | Grants 页资源选择去硬编码 | **已实现**：`GrantsPage.vue` 改由 `useResources` 动态拉取 `GET /v1/resources`，`DEMO_RESOURCE` 常量已移除；零资源时禁止创建并给出跳转 CTA | P1 | 无资源时明确空态；切换资源后 grant 正确创建。**已关闭** |
 | R7-04 | BFF 管理 tier 实时刷新 | 登录时缓存 tier，降权后 UI 滞后到下次登录（roadmap known limit；服务端已即时） | P2 | 降权→UI 在不重新登录的情况下收敛 |
 | R7-05 | 租户设置页补全（生命周期/配额/域名可视化） | SettingsPage 仅主题/诊断/会话；tenant-domains API 已全生命周期 | P2 | 页面覆盖已有 API；危险操作二次确认 |
 
