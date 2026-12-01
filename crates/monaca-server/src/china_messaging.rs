@@ -191,7 +191,9 @@ fn hmac_sha256(key: &[u8], message: &[u8]) -> Vec<u8> {
 /// `host:port` otherwise. Signing must use this exact string, because the vendor rebuilds the
 /// canonical request from the header it received.
 fn host_header(url: &reqwest::Url) -> Result<String, String> {
-    let host = host_header(&url)?;
+    let host = url
+        .host_str()
+        .ok_or_else(|| "the endpoint has no host".to_owned())?;
     match url.port() {
         Some(port) if !is_default_port(url.scheme(), port) => Ok(format!("{host}:{port}")),
         _ => Ok(host.to_owned()),
@@ -664,6 +666,22 @@ mod tests {
         assert!(validate_secret_shape("tencent_sms", "id:key:app:template").is_ok());
         assert!(validate_secret_shape("tencent_sms", "id:key").is_err());
         assert!(validate_secret_shape("tencent_ses", "id:key").is_ok());
+    }
+
+    #[test]
+    fn the_signed_host_carries_a_non_default_port() {
+        // The vendor rebuilds the canonical request from the `Host` header it received, so the
+        // signature must be computed over the same string reqwest sends.
+        let default =
+            reqwest::Url::parse("https://dysmsapi.aliyuncs.com/path").expect("literal URL");
+        assert_eq!(host_header(&default).unwrap(), "dysmsapi.aliyuncs.com");
+        let explicit_https =
+            reqwest::Url::parse("https://dysmsapi.aliyuncs.com:443/path").expect("literal URL");
+        assert_eq!(host_header(&explicit_https).unwrap(), "dysmsapi.aliyuncs.com");
+        let local = reqwest::Url::parse("http://127.0.0.1:38520").expect("literal URL");
+        assert_eq!(host_header(&local).unwrap(), "127.0.0.1:38520");
+        let plain_http = reqwest::Url::parse("http://127.0.0.1").expect("literal URL");
+        assert_eq!(host_header(&plain_http).unwrap(), "127.0.0.1");
     }
 
     #[test]
