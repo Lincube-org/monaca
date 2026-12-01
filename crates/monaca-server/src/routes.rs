@@ -502,8 +502,8 @@ const SURFACE: &[(&str, &[&str], &str)] = &[
     ),
     (
         "/v1/api-keys/{key}",
-        &["delete"],
-        "Revoke an API key",
+        &["get", "delete"],
+        "Read or revoke one API key",
     ),
     ("/v1/usage", &["get", "patch"], "Tenant usage and quota"),
     (
@@ -1242,7 +1242,7 @@ pub fn management_routes() -> Router<Arc<AppState>> {
         )
         .route(
             "/v1/api-keys/{key}",
-            delete(crate::api_keys::revoke_api_key),
+            get(crate::api_keys::get_api_key).delete(crate::api_keys::revoke_api_key),
         )
         .route("/v1/orgs/{org}/audit", get(crate::management::list_audit))
         .route(

@@ -64,6 +64,12 @@ pub struct CreateApiKeyBody {
     /// An optional lifetime in days. Absent means "until revoked".
     #[serde(default)]
     pub expires_in_days: Option<i64>,
+    /// An absolute expiry as an RFC 3339 timestamp.
+    ///
+    /// Takes precedence over `expires_in_days`, and may be in the past: a key that is already
+    /// expired is a legitimate way to hand out a credential that must be replaced before use.
+    #[serde(default)]
+    pub expires_at: Option<String>,
 }
 
 /// A generated credential: the plaintext exists only in the response that created it.
@@ -168,7 +174,7 @@ pub async fn principal_from_key(
     let (key_id, secret) = parse_credential(raw.trim())
         .ok_or_else(|| ApiError::problem(kinds::UNAUTHORIZED, "the token is malformed"))?;
 
-    let tenant = tenant_for_key(state, headers).await?;
+    let tenant = tenant_for_key(state, headers, key_id).await?;
 
     let Some(found) = state.store.api_key_by_id(&tenant, key_id).await? else {
         return Err(ApiError::problem(kinds::UNAUTHORIZED, "the token is malformed"));
@@ -281,10 +287,16 @@ pub async fn principal_from_key(
 /// Which tenant a key belongs to.
 ///
 /// A credential carries no tenant, and `/v1` has no tenant in its path. The `X-Monaca-Tenant`
-/// header makes a multi-tenant deployment explicit; when it is absent and the deployment has
-/// exactly one active tenant, that tenant is the only possible answer. A deployment with several
-/// tenants answers `401` rather than guessing.
-async fn tenant_for_key(state: &Arc<AppState>, headers: &HeaderMap) -> Result<TenantRow, ApiError> {
+/// header makes a multi-tenant deployment explicit and is always the cheapest answer. Without it,
+/// the key id itself is the locator: it is 16 random characters, so it exists in at most one
+/// tenant database, and the row is found by a primary-key read per active tenant. That scan is
+/// bounded and only happens on the no-header path; a deployment that cares about the cost should
+/// send the header.
+async fn tenant_for_key(
+    state: &Arc<AppState>,
+    headers: &HeaderMap,
+    key_id: &str,
+) -> Result<TenantRow, ApiError> {
     if let Some(slug) = headers
         .get("x-monaca-tenant")
         .and_then(|value| value.to_str().ok())
@@ -293,21 +305,27 @@ async fn tenant_for_key(state: &Arc<AppState>, headers: &HeaderMap) -> Result<Te
     {
         return state.tenant(slug).await;
     }
-    let active = state
+    let mut candidates = state
         .store
         .tenants()
         .await?
         .into_iter()
-        .filter(|tenant| tenant.is_active())
-        .collect::<Vec<_>>();
-    match active.len() {
-        1 => Ok(active.into_iter().next().expect("one tenant")),
-        0 => Err(ApiError::problem(kinds::UNAUTHORIZED, "no tenant is active")),
-        _ => Err(ApiError::problem(
-            kinds::UNAUTHORIZED,
-            "an API key requires the X-Monaca-Tenant header on a multi-tenant deployment",
-        )),
+        .filter(|tenant| tenant.is_active());
+    // The common single-tenant deployment resolves on the first probe; a multi-tenant one stops at
+    // the tenant that actually holds the row.
+    for tenant in candidates.by_ref() {
+        if state
+            .store
+            .api_key_by_id(&tenant, key_id)
+            .await?
+            .is_some()
+        {
+            return Ok(tenant);
+        }
     }
+    // No tenant holds the id. The answer must not distinguish "wrong tenant" from "wrong secret",
+    // so it is the same 401 the comparison would produce.
+    Err(ApiError::problem(kinds::UNAUTHORIZED, "the token is malformed"))
 }
 
 /// Scopes every account holds by virtue of being signed in, so a key naming one is never stale.
@@ -341,6 +359,24 @@ pub async fn list_api_keys(
     Ok(Json(json!({
         "items": rows.iter().map(key_json).collect::<Vec<_>>(),
     })))
+}
+
+/// `GET /v1/api-keys/{key}`.
+pub async fn get_api_key(
+    State(state): State<Arc<AppState>>,
+    Path(raw_id): Path<String>,
+    headers: HeaderMap,
+) -> Result<Json<Value>, ApiError> {
+    let (tenant, _principal) =
+        authorize_management(&state, &headers, ManagementAccess::Read, false).await?;
+    let key_id = parse_resource_id(&raw_id)
+        .ok_or_else(|| ApiError::problem(kinds::NOT_FOUND, "no such API key"))?;
+    let row = state
+        .store
+        .api_key(&tenant, key_id)
+        .await?
+        .ok_or_else(|| ApiError::problem(kinds::NOT_FOUND, "no such API key"))?;
+    Ok(Json(key_json(&row)))
 }
 
 /// `POST /v1/api-keys`.
@@ -388,15 +424,29 @@ pub async fn create_api_key(
     })?;
 
     let now = state.now();
-    let expires_at = match body.expires_in_days {
-        None => None,
-        Some(days) if (1..=3650).contains(&days) => Some(now + time::Duration::days(days)),
-        Some(_) => {
-            return Err(ApiError::problem(
-                kinds::INVALID_REQUEST,
-                "expires_in_days must be between 1 and 3650",
-            ));
-        }
+    let expires_at = match body.expires_at.as_deref() {
+        Some(raw) => Some(
+            OffsetDateTime::parse(
+                raw.trim(),
+                &time::format_description::well_known::Rfc3339,
+            )
+            .map_err(|_| {
+                ApiError::problem(
+                    kinds::INVALID_REQUEST,
+                    "expires_at must be an RFC 3339 timestamp",
+                )
+            })?,
+        ),
+        None => match body.expires_in_days {
+            None => None,
+            Some(days) if (1..=3650).contains(&days) => Some(now + time::Duration::days(days)),
+            Some(_) => {
+                return Err(ApiError::problem(
+                    kinds::INVALID_REQUEST,
+                    "expires_in_days must be between 1 and 3650",
+                ));
+            }
+        },
     };
 
     let key_id = generate_key_id();

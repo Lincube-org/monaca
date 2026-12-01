@@ -7418,6 +7418,24 @@ impl Store {
         .await?)
     }
 
+    /// One key by its public id, without the digest.
+    pub async fn api_key(
+        &self,
+        tenant: &TenantRow,
+        key_id: &str,
+    ) -> Result<Option<ApiKeyRow>, StoreError> {
+        let pool = self.tenant_pool(&tenant.db_name).await?;
+        Ok(sqlx::query_as::<_, ApiKeyRow>(
+            "SELECT id, key_id, name, account_id, scopes, access, expires_at, last_used_at,
+                    revoked_at, created_at
+             FROM tenant.api_keys
+             WHERE key_id = $1",
+        )
+        .bind(key_id)
+        .fetch_optional(&pool)
+        .await?)
+    }
+
     /// One key by its public id, with the stored hash for the caller to compare.
     ///
     /// Returns the hash alongside the row so the comparison stays in one place in the server, and
