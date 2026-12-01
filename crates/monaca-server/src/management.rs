@@ -51,6 +51,12 @@ pub struct AdminPrincipal {
     pub actor_uuid: Uuid,
     /// The strongest management tier the caller currently holds.
     pub access: ManagementAccess,
+    /// The scope ceiling this credential carries, when it is narrower than the account's roles.
+    ///
+    /// A JWT carries no ceiling: its scopes were already narrowed at issuance, so `None` means
+    /// "whatever the roles grant". An API key sets it from its own row (R5-04), which is what makes
+    /// a key strictly less powerful than the account that owns it.
+    pub scope_ceiling: Option<Vec<String>>,
 }
 
 impl AdminPrincipal {
@@ -246,7 +252,7 @@ pub enum ManagementAccess {
 
 impl ManagementAccess {
     /// Map the level `account_liveness` computed from the account's current roles.
-    fn from_level(level: i32) -> Self {
+    pub(crate) fn from_level(level: i32) -> Self {
         match level {
             3 => Self::Full,
             2 => Self::Write,
@@ -277,7 +283,11 @@ impl ManagementAccess {
 }
 
 /// Resolve and verify the caller's bearer token, then require a management tier.
-async fn authorize_management(
+///
+/// Two credential shapes reach `/v1`: a JWT minted by this server, and an API key (R5-04). They
+/// differ only in how the principal is resolved; the tier check below is the same code, so a key
+/// can never take a path a token could not.
+pub(crate) async fn authorize_management(
     state: &Arc<AppState>,
     headers: &HeaderMap,
     required: ManagementAccess,
@@ -288,6 +298,13 @@ async fn authorize_management(
         .and_then(|value| value.to_str().ok())
         .and_then(|value| value.strip_prefix("Bearer "))
         .ok_or_else(|| ApiError::problem(kinds::UNAUTHORIZED, "a bearer token is required"))?;
+
+    // An API key is recognisable by its prefix, so the JWT path never tries to parse one and the
+    // key path never tries to verify a JWT. A malformed value falls through to the JWT parser,
+    // which rejects it with the same 401.
+    if crate::api_keys::parse_credential(token.trim()).is_some() {
+        return crate::api_keys::principal_from_key(state, headers, required, allow_archived).await;
+    }
 
     let (_, claims) = monaca_crypto::decode_unverified(token)
         .map_err(|_| ApiError::problem(kinds::UNAUTHORIZED, "the token is malformed"))?;
@@ -396,6 +413,7 @@ async fn authorize_management(
                 account_id: Some(account_id),
                 actor_uuid: account_id.uuid(),
                 access,
+                scope_ceiling: None,
             },
         ));
     }
@@ -449,6 +467,7 @@ async fn authorize_management(
             account_id: None,
             actor_uuid: client.id,
             access: ManagementAccess::Full,
+            scope_ceiling: None,
         },
     ))
 }

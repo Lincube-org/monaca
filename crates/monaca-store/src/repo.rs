@@ -726,8 +726,7 @@ pub struct MessageTemplateRow {
 
 /// The tenant's outbound route for one channel in `tenant.delivery_connector` (§6.3).
 #[derive(Debug, Clone, FromRow)]
-pub struct DeliveryConnectorRow {
-    /// `email` or `sms`.
+pub struct DeliveryConnectorRow {    /// `email` or `sms`.
     pub channel: String,
     /// The delivery mechanism: `http`, `smtp` (email) or `twilio` (sms).
     pub provider: String,
@@ -745,10 +744,47 @@ pub struct DeliveryConnectorRow {
     pub updated_at: OffsetDateTime,
 }
 
+/// One API key in `tenant.api_keys` (R5-04).
+///
+/// The secret half is never in this row: only its SHA-256 is stored, so a listing can never leak a
+/// usable credential.
+#[derive(Debug, Clone, FromRow)]
+pub struct ApiKeyRow {
+    /// Row id.
+    pub id: Uuid,
+    /// The public half of the credential, `[a-z0-9]{16}`.
+    pub key_id: String,
+    /// A human label, so a listing is readable without the secret.
+    pub name: String,
+    /// The owning account.
+    pub account_id: Uuid,
+    /// The scope ceiling.
+    pub scopes: Vec<String>,
+    /// The management tier ceiling: `read`, `write` or `full`.
+    pub access: String,
+    /// When the key stops working, if it ever does.
+    pub expires_at: Option<OffsetDateTime>,
+    /// When the key was last presented, for "is this key still in use".
+    pub last_used_at: Option<OffsetDateTime>,
+    /// When the key was revoked, if it was.
+    pub revoked_at: Option<OffsetDateTime>,
+    /// When the key was created.
+    pub created_at: OffsetDateTime,
+}
+
+impl ApiKeyRow {
+    /// Whether the key may authenticate a request at `now`.
+    ///
+    /// A revoked or expired key is refused; there is no grace period, because a key is revoked
+    /// precisely when it must stop working.
+    pub fn is_usable(&self, now: OffsetDateTime) -> bool {
+        self.revoked_at.is_none() && self.expires_at.is_none_or(|expires| expires > now)
+    }
+}
+
 /// One claimable outbox mail row (§6.3).
 #[derive(Debug, Clone, FromRow)]
-pub struct OutboxMailRow {
-    /// `outbox.id`, also sent to the provider so a retry can be de-duplicated.
+pub struct OutboxMailRow {    /// `outbox.id`, also sent to the provider so a retry can be de-duplicated.
     pub id: Uuid,
     /// The rendered mail payload.
     pub payload: Value,
@@ -7280,6 +7316,120 @@ impl Store {
         .execute(&pool)
         .await?;
         Ok(())
+    }
+
+    // ------------------------------------------------------------------------------------------
+    // API keys (R5-04)
+    // ------------------------------------------------------------------------------------------
+
+    /// Create a key. The caller hashes the secret; the store never sees plaintext.
+    pub async fn insert_api_key(
+        &self,
+        tenant: &TenantRow,
+        key_id: &str,
+        secret_hash: &str,
+        name: &str,
+        account_id: AccountId,
+        scopes: &[String],
+        access: &str,
+        expires_at: Option<OffsetDateTime>,
+        created_by: Uuid,
+    ) -> Result<ApiKeyRow, StoreError> {
+        let pool = self.tenant_pool(&tenant.db_name).await?;
+        sqlx::query_as::<_, ApiKeyRow>(
+            "INSERT INTO tenant.api_keys
+               (id, key_id, secret_hash, name, account_id, scopes, access, expires_at, created_by)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+             RETURNING id, key_id, name, account_id, scopes, access, expires_at, last_used_at,
+                       revoked_at, created_at",
+        )
+        .bind(Uuid::now_v7())
+        .bind(key_id)
+        .bind(secret_hash)
+        .bind(name)
+        .bind(account_id.uuid())
+        .bind(scopes)
+        .bind(access)
+        .bind(expires_at)
+        .bind(created_by)
+        .fetch_one(&pool)
+        .await
+        .map_err(|err| unique_conflict(err, "api_key"))
+    }
+
+    /// Every key the tenant holds, newest first, revoked ones included so a listing is an audit.
+    pub async fn api_keys(&self, tenant: &TenantRow) -> Result<Vec<ApiKeyRow>, StoreError> {
+        let pool = self.tenant_pool(&tenant.db_name).await?;
+        Ok(sqlx::query_as::<_, ApiKeyRow>(
+            "SELECT id, key_id, name, account_id, scopes, access, expires_at, last_used_at,
+                    revoked_at, created_at
+             FROM tenant.api_keys
+             ORDER BY created_at DESC",
+        )
+        .fetch_all(&pool)
+        .await?)
+    }
+
+    /// One key by its public id, with the stored hash for the caller to compare.
+    ///
+    /// Returns the hash alongside the row so the comparison stays in one place in the server, and
+    /// so the store never needs to know how a secret is verified.
+    pub async fn api_key_by_id(
+        &self,
+        tenant: &TenantRow,
+        key_id: &str,
+    ) -> Result<Option<(ApiKeyRow, String)>, StoreError> {
+        let pool = self.tenant_pool(&tenant.db_name).await?;
+        let row = sqlx::query_as::<_, (ApiKeyRow, String)>(
+            "SELECT id, key_id, name, account_id, scopes, access, expires_at, last_used_at,
+                    revoked_at, created_at, secret_hash
+             FROM tenant.api_keys
+             WHERE key_id = $1",
+        )
+        .bind(key_id)
+        .fetch_optional(&pool)
+        .await?;
+        Ok(row)
+    }
+
+    /// Record that a key was presented, at most once a minute so the write does not follow every
+    /// request on a hot key.
+    pub async fn touch_api_key(
+        &self,
+        tenant: &TenantRow,
+        id: Uuid,
+        now: OffsetDateTime,
+    ) -> Result<(), StoreError> {
+        let pool = self.tenant_pool(&tenant.db_name).await?;
+        sqlx::query(
+            "UPDATE tenant.api_keys SET last_used_at = $2
+             WHERE id = $1
+               AND (last_used_at IS NULL OR last_used_at < $2 - interval '60 seconds')",
+        )
+        .bind(id)
+        .bind(now)
+        .execute(&pool)
+        .await?;
+        Ok(())
+    }
+
+    /// Revoke a key. Returns whether a live key was revoked, so a second call is a 404 rather than
+    /// a silent success.
+    pub async fn revoke_api_key(
+        &self,
+        tenant: &TenantRow,
+        key_id: &str,
+    ) -> Result<bool, StoreError> {
+        let pool = self.tenant_pool(&tenant.db_name).await?;
+        let affected = sqlx::query(
+            "UPDATE tenant.api_keys SET revoked_at = now()
+             WHERE key_id = $1 AND revoked_at IS NULL",
+        )
+        .bind(key_id)
+        .execute(&pool)
+        .await?
+        .rows_affected();
+        Ok(affected > 0)
     }
 }
 

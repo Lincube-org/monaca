@@ -494,6 +494,12 @@ const SURFACE: &[(&str, &[&str], &str)] = &[
         "Disconnect a social provider",
     ),
     ("/v1/accounts", &["get", "post"], "List and create accounts"),
+    ("/v1/api-keys", &["get", "post"], "API keys for automation"),
+    (
+        "/v1/api-keys/{key}",
+        &["delete"],
+        "Revoke an API key",
+    ),
     ("/v1/usage", &["get", "patch"], "Tenant usage and quota"),
     (
         "/v1/accounts/{id}",
@@ -1221,6 +1227,14 @@ pub fn management_routes() -> Router<Arc<AppState>> {
             delete(crate::management::revoke_grant),
         )
         .route("/v1/audit", get(crate::management::list_tenant_audit))
+        .route(
+            "/v1/api-keys",
+            get(crate::api_keys::list_api_keys).post(crate::api_keys::create_api_key),
+        )
+        .route(
+            "/v1/api-keys/{key}",
+            delete(crate::api_keys::revoke_api_key),
+        )
         .route("/v1/orgs/{org}/audit", get(crate::management::list_audit))
         .route(
             "/v1/orgs/{org}/audit/verify",
