@@ -38,6 +38,15 @@ reserved domain that can never be registered or delivered to. This keeps one inv
 every account has exactly one unique addressing key — without inventing a nullable-primary-email
 mode that would touch every mail path, every invitation path and every admin listing.
 
+The placeholder is not routable, which matters at exactly one place: organization admission. A
+non-member joins an org through a pending invitation naming their primary email, or through a
+registered email domain (§6.2 of the contract). Neither can reach `@phone.invalid`. The sign-in
+flow therefore accepts an **optional real address** alongside the number: when the caller supplies
+one it becomes the account's addressing key and the account behaves like any other; when it does
+not, the account is created with the placeholder and the operator must have the holder add an
+address before the account can join an org. Both outcomes are honest — the flow never invents an
+address the user did not give, and it never claims an unroutable account is invitable.
+
 ### 2. Normalisation is E.164, enforced at the boundary
 
 A number is stored in `account_identifiers.value` as E.164: a leading `+`, a country calling code

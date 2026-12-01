@@ -62,6 +62,14 @@ pub struct PhoneVerifyBody {
     pub phone: String,
     /// The six-digit code.
     pub code: String,
+    /// An optional real address for a phone-first account.
+    ///
+    /// The placeholder in `phone.invalid` is not routable, so an account created with only that
+    /// address cannot be reached by an organization invitation or admitted by an email domain
+    /// (ADR-0005 §7). A caller that supplies an address gets an ordinary account instead, and the
+    /// phone identifier is still what proved the sign-in.
+    #[serde(default)]
+    pub email: Option<String>,
 }
 
 /// `POST /t/{tenant}/account/phone/verify` body.
@@ -214,7 +222,7 @@ pub async fn verify_sign_in_code(
                     "phone or code is incorrect",
                 ));
             }
-            create_phone_account(&state, &tenant, &phone).await?
+            create_phone_account(&state, &tenant, &phone, body.email.as_deref()).await?
         }
     };
     if account.state != "active" {
@@ -249,15 +257,11 @@ pub async fn bind_verified_phone(
         })?;
     require_phone_channel(&state, &tenant).await?;
     let phone = normalise(&body.phone)?;
-    // Binding redeems a code from the channel-verification endpoint, not the sign-in purpose:
-    // `POST /verification/sms` proves possession of a number without addressing any account, which
-    // is exactly what "attach this number to me" needs. A `phone_sign_in` code would be a code
-    // minted for a different intent.
-    take_verification_code(&state, &tenant, PURPOSE_SMS_VERIFICATION, &phone, &body.code).await?;
 
-    // The number may already reach another account. Refuse rather than steal it: a number's
-    // controller is not the email's controller, and silently moving it would hand one account's
-    // sign-in to another.
+    // The number may already reach another account. Refuse before redeeming the code: the caller
+    // has proved nothing yet, and a consumed code would leave them unable to retry even after
+    // unbinding elsewhere. Checking first also makes the answer the same whatever code was sent,
+    // so this endpoint cannot be used to probe a number's ownership by guessing codes.
     if let Some((owner, _)) = state.store.account_by_phone(&tenant, &phone).await?
         && owner.id != account.id
     {
@@ -266,6 +270,12 @@ pub async fn bind_verified_phone(
             "this phone number is already bound to another account",
         ));
     }
+
+    // Binding redeems a code from the channel-verification endpoint, not the sign-in purpose:
+    // `POST /verification/sms` proves possession of a number without addressing any account, which
+    // is exactly what "attach this number to me" needs. A `phone_sign_in` code would be a code
+    // minted for a different intent.
+    take_verification_code(&state, &tenant, PURPOSE_SMS_VERIFICATION, &phone, &body.code).await?;
 
     state
         .store
@@ -314,8 +324,16 @@ async fn create_phone_account(
     state: &Arc<AppState>,
     tenant: &TenantRow,
     phone: &str,
+    email: Option<&str>,
 ) -> Result<monaca_store::AccountRow, ApiError> {
-    let email = placeholder_email(phone);
+    // A caller-supplied address becomes the account's addressing key, so the account is reachable
+    // by invitation and by an email-domain rule; otherwise the reserved placeholder keeps the
+    // "one unique addressing key" invariant for a phone-only account (ADR-0005 §1, §7).
+    let address = match email.map(str::trim).filter(|value| !value.is_empty()) {
+        Some(raw) => crate::protocol::normalise_email(raw)?,
+        None => placeholder_email(phone),
+    };
+    let email = address.as_str();
     // A display name is required by the schema and a phone sign-up form may not collect one, so
     // the masked number is the honest default.
     let display_name = masked_display_name(phone);
@@ -324,7 +342,7 @@ async fn create_phone_account(
         .create_account(
             tenant,
             monaca_types::AccountId::new(),
-            &email,
+            email,
             &display_name,
             None,
             false,
