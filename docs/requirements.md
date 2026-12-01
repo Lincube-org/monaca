@@ -109,7 +109,7 @@
 |---|---|---|---|---|
 | R2-01 | 会话空闲超时（sliding expiration） | 已实现（`tenant_59` `session_idle_timeout_secs` + `sessions.idle_expires_at`、活跃请求滑动续期受绝对 `expires_at` 封顶、到期冻结防复活） | P0 | 空闲超阈值后会话失效、refresh 被拒；活跃会话滑动续期；负向：篡改 last_seen 不延长绝对上限 |
 | R2-02 | 手机号作为账户标识符 + 短信验证码登录 | 刻意删除（§2.3）；SMS 仅验证通道 | P0(国内)/P3 | 需 ADR 推翻 `tenant_49` 决策；手机号注册/登录/换绑全流程；负向：未验证手机号不能登录、撞库限流 |
-| R2-03 | 中国生态社交 provider：微信（扫码/公众号）、钉钉、飞书、企业微信 | 零匹配（grep wechat/weixin/dingtalk/feishu 无命中）；preset 仅 github/google/generic | P0(国内) | 各 provider 走通绑定三策略；负向：伪造 code/错 state 被拒（对齐批次 E 标准） |
+| R2-03 | 中国生态社交 provider：微信（扫码/公众号）、钉钉、飞书、企业微信 | 已实现：`wechat_qr` / `wechat_mp` / `feishu` / `wecom` / `dingtalk` 五个 preset（各自授权参数、token 形态、userinfo 字段映射）；微信无邮箱断言，用 RFC 2606 保留的 `{subject}@{provider}.invalid` 占位地址作为账户键。批次 P | P0(国内) | 各 provider 走通绑定三策略；负向：伪造 code/错 state 被拒（对齐批次 E 标准） |
 | R2-04 | 自适应/风险驱动认证（异常 IP/设备触发 MFA） | 不存在 | P2 | 风险信号触发 step-up（依赖 R1-05）；负向：低风险不打扰 |
 | R2-05 | 泄露密码库校验（HIBP k-anonymity 或本地库） | 密码策略已有，泄露库校验无 | P2 | 命中泄露库的密码被拒且不明文外泄查询 |
 
