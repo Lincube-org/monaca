@@ -108,9 +108,13 @@ async fn wechat_user(
     }
     let token_document = read_json(response, connector, "token response").await?;
     if !wechat_ok(&token_document) {
+        let errcode = token_document
+            .get("errcode")
+            .and_then(|value| value.as_i64())
+            .unwrap_or(-1);
         tracing::warn!(
             connector = %connector.connector_id,
-            errcode = token_document.get("errcode").and_then(Value::as_i64).unwrap_or(-1),
+            errcode,
             "WeChat refused the code exchange"
         );
         return Err(provider_error("the provider rejected the code exchange"));
