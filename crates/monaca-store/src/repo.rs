@@ -756,8 +756,8 @@ pub struct ApiKeyRow {
     pub key_id: String,
     /// A human label, so a listing is readable without the secret.
     pub name: String,
-    /// The owning account.
-    pub account_id: Uuid,
+    /// The owning account, or None for a key minted by an automation client.
+    pub account_id: Option<Uuid>,
     /// The scope ceiling.
     pub scopes: Vec<String>,
     /// The management tier ceiling: `read`, `write` or `full`.
@@ -794,8 +794,8 @@ pub struct ApiKeySecretRow {
     pub key_id: String,
     /// A human label.
     pub name: String,
-    /// The owning account.
-    pub account_id: Uuid,
+    /// The owning account, or None for a key minted by an automation client.
+    pub account_id: Option<Uuid>,
     /// The scope ceiling.
     pub scopes: Vec<String>,
     /// The management tier ceiling.
@@ -7377,7 +7377,7 @@ impl Store {
         key_id: &str,
         secret_hash: &str,
         name: &str,
-        account_id: AccountId,
+        account_id: Option<AccountId>,
         scopes: &[String],
         access: &str,
         expires_at: Option<OffsetDateTime>,
@@ -7395,7 +7395,7 @@ impl Store {
         .bind(key_id)
         .bind(secret_hash)
         .bind(name)
-        .bind(account_id.uuid())
+        .bind(account_id.map(|id| id.uuid()))
         .bind(scopes)
         .bind(access)
         .bind(expires_at)
@@ -7461,10 +7461,32 @@ impl Store {
         Ok(())
     }
 
+    /// Replace a live key's secret, keeping its id, name, scopes and audit history.
+    ///
+    /// Returns `None` when no live key has that id, so a revoked key cannot be rotated back to
+    /// life: rotation renews a credential, it does not resurrect one.
+    pub async fn rotate_api_key(
+        &self,
+        tenant: &TenantRow,
+        key_id: &str,
+        secret_hash: &str,
+    ) -> Result<Option<ApiKeyRow>, StoreError> {
+        let pool = self.tenant_pool(&tenant.db_name).await?;
+        Ok(sqlx::query_as::<_, ApiKeyRow>(
+            "UPDATE tenant.api_keys SET secret_hash = $2
+             WHERE key_id = $1 AND revoked_at IS NULL
+             RETURNING id, key_id, name, account_id, scopes, access, expires_at, last_used_at,
+                       revoked_at, created_at",
+        )
+        .bind(key_id)
+        .bind(secret_hash)
+        .fetch_optional(&pool)
+        .await?)
+    }
+
     /// Revoke a key. Returns whether a live key was revoked, so a second call is a 404 rather than
     /// a silent success.
-    pub async fn revoke_api_key(
-        &self,
+    pub async fn revoke_api_key(        &self,
         tenant: &TenantRow,
         key_id: &str,
     ) -> Result<bool, StoreError> {

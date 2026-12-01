@@ -22,8 +22,12 @@ CREATE TABLE IF NOT EXISTS tenant.api_keys (
   -- request path down. Stored as text to match every other digest in this schema.
   secret_hash  text NOT NULL CHECK (secret_hash ~ '^[0-9a-f]{64}$'),
   name         text NOT NULL CHECK (char_length(name) BETWEEN 1 AND 100),
-  -- The account that owns the key. Its live roles decide what the key may actually do.
-  account_id   uuid NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  -- The account that owns the key, or NULL for a key minted by an automation client.
+  --
+  -- NULL is not a loophole: a client token already holds full management, so a tenant-owned key
+  -- cannot exceed the credential that created it. An account-owned key is bounded by that
+  -- account's live roles on every request.
+  account_id   uuid REFERENCES accounts(id) ON DELETE CASCADE,
   -- The scope ceiling, never empty: an unscoped key would be an unlabelled full-access credential.
   scopes       text[] NOT NULL CHECK (array_length(scopes, 1) >= 1),
   -- The strongest management tier the key may reach, on top of the owner's live roles.

@@ -2,28 +2,28 @@
 //!
 //! An API key is a bearer credential a script presents directly to `/v1`. It is deliberately not a
 //! client secret: a client secret authenticates a *client* at the token endpoint and never reaches
-//! a resource, while a key names an *account* and is checked on every management request.
+//! a resource, while a key is checked on every management request.
 //!
 //! Three properties are load-bearing:
 //!
 //! 1. **The plaintext is shown once.** Only the SHA-256 of the secret half is stored, so a lost key
 //!    is rotated rather than recovered.
-//! 2. **A key is a ceiling, not a grant.** The key carries its own scope list and management tier,
-//!    and the caller's *live* roles are still checked on every request. Revoking a role therefore
-//!    narrows every key that account holds, without touching the keys.
+//! 2. **A key is a ceiling, not a grant.** When the key belongs to an account, its `access` and
+//!    `scopes` are compared against that account's *live* roles on every request and the weaker
+//!    wins, so revoking a role narrows every key the account holds without touching the keys.
 //! 3. **Revocation is immediate.** The lookup is a primary-key read on every request, so there is
 //!    no token cache to outlive a revoke.
 //!
-//! The credential shape is `mk_<key_id>_<secret>`: the `mk_` prefix lets a leak scanner recognise
-//! it, the middle is the row's public id, and the tail is 256 bits of randomness.
+//! The credential shape is `mon_<key_id>_<secret>`, and the resource id is `akey_<key_id>`: the
+//! two are distinct so a listing can name a key without ever printing something usable.
 
 use std::sync::Arc;
 
 use axum::Json;
 use axum::extract::{Path, State};
-use axum::http::HeaderMap;
+use axum::http::{HeaderMap, StatusCode};
 use monaca_audit::{AuditActorType, AuditDecision, AuditEvent, AuditSubject};
-use monaca_store::TenantRow;
+use monaca_store::{ApiKeyRow, TenantRow};
 use monaca_types::{AccountId, EventId, TypedId};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -33,15 +33,18 @@ use crate::error::{ApiError, kinds};
 use crate::management::{AdminPrincipal, ManagementAccess, authorize_management};
 use crate::state::AppState;
 
-/// The prefix every key carries, so a leaked string is recognisable as one.
-pub const KEY_PREFIX: &str = "mk_";
+/// The prefix the credential carries, so a leaked string is recognisable as one.
+pub const CREDENTIAL_PREFIX: &str = "mon_";
 
-/// Characters in the public id half. 16 base32-ish symbols is ~80 bits, far more than needed to
-/// avoid a collision, and short enough that the whole credential stays one line in a config file.
+/// The prefix the resource id carries, so an id can never be mistaken for a credential.
+pub const ID_PREFIX: &str = "akey_";
+
+/// Characters in the public id half. 16 symbols over a 36-character alphabet is ~82 bits, far more
+/// than needed to avoid a collision, and short enough that the credential stays one line.
 const KEY_ID_LEN: usize = 16;
 
-/// Bytes of randomness in the secret half. 32 bytes = 256 bits, which is the ceiling for a bearer
-/// credential that must remain unguessable for its whole life.
+/// Bytes of randomness in the secret half: 256 bits, the ceiling for a bearer credential that must
+/// stay unguessable for its whole life.
 const SECRET_BYTES: usize = 32;
 
 /// The alphabet the public id is drawn from: lowercase digits and letters, so it survives a URL, a
@@ -63,33 +66,39 @@ pub struct CreateApiKeyBody {
     pub expires_in_days: Option<i64>,
 }
 
-/// A generated credential: the plaintext exists only in this response.
-struct GeneratedKey {
-    key_id: String,
+/// A generated credential: the plaintext exists only in the response that created it.
+struct GeneratedSecret {
     secret: String,
 }
 
-/// `mk_<id>_<secret>`.
-impl GeneratedKey {
-    fn plaintext(&self) -> String {
-        format!("{KEY_PREFIX}{}_{}", self.key_id, self.secret)
+impl GeneratedSecret {
+    fn draw() -> Self {
+        use rand_core::RngCore;
+        let mut bytes = [0u8; SECRET_BYTES];
+        rand_core::OsRng.fill_bytes(&mut bytes);
+        Self {
+            secret: hex::encode(bytes),
+        }
     }
 }
 
-/// Draw a key id and a secret.
-fn generate_key() -> GeneratedKey {
+/// Draw a new public id.
+fn generate_key_id() -> String {
     use rand_core::RngCore;
-
     let mut rng = rand_core::OsRng;
-    let key_id: String = (0..KEY_ID_LEN)
+    (0..KEY_ID_LEN)
         .map(|_| ID_ALPHABET[(rng.next_u32() % ID_ALPHABET.len() as u32) as usize] as char)
-        .collect();
-    let mut bytes = [0u8; SECRET_BYTES];
-    rng.fill_bytes(&mut bytes);
-    GeneratedKey {
-        key_id,
-        secret: hex::encode(bytes),
-    }
+        .collect()
+}
+
+/// The credential a caller presents: `mon_<key_id>_<secret>`.
+fn credential(key_id: &str, secret: &str) -> String {
+    format!("{CREDENTIAL_PREFIX}{key_id}_{secret}")
+}
+
+/// The resource id a caller addresses: `akey_<key_id>`.
+fn resource_id(key_id: &str) -> String {
+    format!("{ID_PREFIX}{key_id}")
 }
 
 /// Split a presented credential into its id and secret halves.
@@ -97,18 +106,25 @@ fn generate_key() -> GeneratedKey {
 /// Returns `None` for anything that is not exactly the documented shape, so a JWT or a stray
 /// string is never mistaken for a key and never reaches a database read.
 pub fn parse_credential(raw: &str) -> Option<(&str, &str)> {
-    let rest = raw.strip_prefix(KEY_PREFIX)?;
+    let rest = raw.strip_prefix(CREDENTIAL_PREFIX)?;
     let (key_id, secret) = rest.split_once('_')?;
-    if key_id.len() != KEY_ID_LEN || secret.len() != SECRET_BYTES * 2 {
-        return None;
-    }
-    if !key_id.bytes().all(|byte| ID_ALPHABET.contains(&byte)) {
+    if !valid_key_id(key_id) || secret.len() != SECRET_BYTES * 2 {
         return None;
     }
     if !secret.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         return None;
     }
     Some((key_id, secret))
+}
+
+/// Split a path id into the key's public half, refusing anything that is not `akey_<16>`.
+pub fn parse_resource_id(raw: &str) -> Option<&str> {
+    let key_id = raw.strip_prefix(ID_PREFIX)?;
+    valid_key_id(key_id).then_some(key_id)
+}
+
+fn valid_key_id(key_id: &str) -> bool {
+    key_id.len() == KEY_ID_LEN && key_id.bytes().all(|byte| ID_ALPHABET.contains(&byte))
 }
 
 /// The tier a stored `access` value names.
@@ -136,8 +152,7 @@ fn access_name(access: ManagementAccess) -> &'static str {
 /// Resolve an API key into the same principal a JWT produces.
 ///
 /// This is the whole authentication path: one primary-key read, one constant-time comparison, and
-/// then the *same* `authorize_management` the JWT path uses — so the key can never exceed the
-/// owner's live roles, and every handler keeps exactly one authorization implementation.
+/// then the same tier check the JWT path uses — so a key can never take a path a token could not.
 pub async fn principal_from_key(
     state: &Arc<AppState>,
     headers: &HeaderMap,
@@ -153,10 +168,6 @@ pub async fn principal_from_key(
     let (key_id, secret) = parse_credential(raw.trim())
         .ok_or_else(|| ApiError::problem(kinds::UNAUTHORIZED, "the token is malformed"))?;
 
-    // A key is tenant-scoped by its row, but the tenant is not in the credential. The path does not
-    // carry it either on `/v1`, so the key must be resolved by trying the tenants the caller could
-    // mean — which is exactly one, because `/v1` is the caller's own tenant. The tenant comes from
-    // the `X-Monaca-Tenant` header, or from the single active tenant on a single-tenant host.
     let tenant = tenant_for_key(state, headers).await?;
 
     let Some(found) = state.store.api_key_by_id(&tenant, key_id).await? else {
@@ -180,52 +191,73 @@ pub async fn principal_from_key(
         ));
     }
 
-    let key_access = access_of(&row.access).ok_or_else(|| {
-        ApiError::internal("the API key row carries an unknown access tier")
-    })?;
-
-    // The key's own tier is a ceiling; the owner's live roles are the other. Taking the weaker of
-    // the two is what makes "revoke the role, keep the key" safe.
-    let account_id = AccountId::from_uuid(row.account_id);
-    let (owner, owner_access) = live_owner(state, &tenant, account_id).await?;
-    let effective = if (key_access as i32) < (owner_access as i32) {
-        key_access
-    } else {
-        owner_access
-    };
-    if (effective as i32) < (required as i32) {
-        return Err(ApiError::problem(
-            kinds::INSUFFICIENT_SCOPE,
-            "this API key does not grant the required management access",
-        ));
-    }
-
-    // The key's scope list narrows what the principal may ask for. It is a ceiling on the scopes
-    // the account's roles already grant, so a key can never widen access — only refuse some of it.
-    let owner_scopes = state
-        .store
-        .account_roles(&tenant, account_id)
-        .await?
-        .into_iter()
-        .flat_map(|role| role.permissions)
-        .collect::<std::collections::HashSet<_>>();
-    if let Some(outside) = row
-        .scopes
-        .iter()
-        .find(|scope| !owner_scopes.contains(*scope) && !is_universal_scope(scope))
-    {
-        // The key was minted when the role granted this scope; the role has since narrowed. The
-        // key must not keep a permission the account no longer holds.
-        return Err(ApiError::problem(
-            kinds::INSUFFICIENT_SCOPE,
-            format!("this API key's `{outside}` scope is no longer granted to its owner"),
-        ));
-    }
+    let key_access = access_of(&row.access)
+        .ok_or_else(|| ApiError::internal("the API key row carries an unknown access tier"))?;
 
     if !tenant.is_active() && !(allow_archived && tenant.state == "archived") {
         return Err(ApiError::problem(
             kinds::TENANT_SUSPENDED,
             "this tenant is suspended; contact its administrator",
+        ));
+    }
+
+    // An account-owned key is bounded by that account's live roles; a tenant-owned key (created by
+    // an automation client, which has no account) stands on its own tier. In both cases the key's
+    // own `access` is a ceiling.
+    let (effective, owner_uuid, account_id) = match state
+        .store
+        .account_by_id(&tenant, AccountId::from_uuid(row.account_id.unwrap_or_else(uuid::Uuid::nil)))
+        .await?
+    {
+        Some(owner) if row.account_id.is_some() => {
+            if owner.state != "active" {
+                return Err(ApiError::problem(
+                    kinds::UNAUTHORIZED,
+                    "the API key's owner is not active",
+                ));
+            }
+            let owner_access = state
+                .store
+                .account_liveness(&tenant, owner.account_id(), None, None)
+                .await?
+                .map(|live| live.management_level)
+                .map(ManagementAccess::from_level)
+                .unwrap_or(ManagementAccess::None);
+
+            // The key's scope list is a ceiling on what the owner's roles already grant, so a key
+            // can never widen access — only refuse some of it.
+            let owner_scopes = state
+                .store
+                .account_roles(&tenant, owner.account_id())
+                .await?
+                .into_iter()
+                .flat_map(|role| role.permissions)
+                .collect::<std::collections::HashSet<_>>();
+            if let Some(outside) = row
+                .scopes
+                .iter()
+                .find(|scope| !owner_scopes.contains(*scope) && !is_universal_scope(scope))
+            {
+                return Err(ApiError::problem(
+                    kinds::INSUFFICIENT_SCOPE,
+                    format!("this API key's `{outside}` scope is no longer granted to its owner"),
+                ));
+            }
+
+            let weaker = if (key_access as i32) < (owner_access as i32) {
+                key_access
+            } else {
+                owner_access
+            };
+            (weaker, owner.id, Some(owner.account_id()))
+        }
+        _ => (key_access, row.created_by, None),
+    };
+
+    if (effective as i32) < (required as i32) {
+        return Err(ApiError::problem(
+            kinds::INSUFFICIENT_SCOPE,
+            "this API key does not grant the required management access",
         ));
     }
 
@@ -235,13 +267,45 @@ pub async fn principal_from_key(
     Ok((
         tenant,
         AdminPrincipal {
-            subject: format!("key_{}", row.key_id),
-            account_id: Some(account_id),
-            actor_uuid: owner.id,
+            subject: resource_id(&row.key_id),
+            account_id,
+            actor_uuid: owner_uuid,
             access: effective,
             scope_ceiling: Some(row.scopes.clone()),
         },
     ))
+}
+
+/// Which tenant a key belongs to.
+///
+/// A credential carries no tenant, and `/v1` has no tenant in its path. The `X-Monaca-Tenant`
+/// header makes a multi-tenant deployment explicit; when it is absent and the deployment has
+/// exactly one active tenant, that tenant is the only possible answer. A deployment with several
+/// tenants answers `401` rather than guessing.
+async fn tenant_for_key(state: &Arc<AppState>, headers: &HeaderMap) -> Result<TenantRow, ApiError> {
+    if let Some(slug) = headers
+        .get("x-monaca-tenant")
+        .and_then(|value| value.to_str().ok())
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        return state.tenant(slug).await;
+    }
+    let active = state
+        .store
+        .tenants()
+        .await?
+        .into_iter()
+        .filter(|tenant| tenant.is_active())
+        .collect::<Vec<_>>();
+    match active.len() {
+        1 => Ok(active.into_iter().next().expect("one tenant")),
+        0 => Err(ApiError::problem(kinds::UNAUTHORIZED, "no tenant is active")),
+        _ => Err(ApiError::problem(
+            kinds::UNAUTHORIZED,
+            "an API key requires the X-Monaca-Tenant header on a multi-tenant deployment",
+        )),
+    }
 }
 
 /// Scopes every account holds by virtue of being signed in, so a key naming one is never stale.
@@ -250,58 +314,6 @@ fn is_universal_scope(scope: &str) -> bool {
         scope,
         "openid" | "profile" | "email" | "phone" | "offline_access" | "monaca:admin"
     )
-}
-
-/// The live access tier of the key's owner.
-async fn live_owner(
-    state: &Arc<AppState>,
-    tenant: &TenantRow,
-    account_id: AccountId,
-) -> Result<(monaca_store::AccountRow, ManagementAccess), ApiError> {
-    let Some(account) = state.store.account_by_id(tenant, account_id).await? else {
-        return Err(ApiError::problem(
-            kinds::UNAUTHORIZED,
-            "the API key's owner no longer exists",
-        ));
-    };
-    if account.state != "active" {
-        return Err(ApiError::problem(
-            kinds::UNAUTHORIZED,
-            "the API key's owner is not active",
-        ));
-    }
-    // The same computation `authorize_management` performs for a JWT, reused so a key and a token
-    // for the same account always agree.
-    let level = state
-        .store
-        .account_liveness(tenant, account_id, None, None)
-        .await?
-        .map(|live| live.management_level)
-        .unwrap_or(0);
-    Ok((account, ManagementAccess::from_level(level)))
-}
-
-/// Which tenant a key belongs to.
-///
-/// `/v1` is single-tenant per host in the ordinary deployment, and the public origin names it. The
-/// `X-Monaca-Tenant` header makes a multi-tenant deployment explicit rather than ambiguous, and is
-/// refused when it names a tenant that is not active.
-async fn tenant_for_key(
-    state: &Arc<AppState>,
-    headers: &HeaderMap,
-) -> Result<TenantRow, ApiError> {
-    let slug = headers
-        .get("x-monaca-tenant")
-        .and_then(|value| value.to_str().ok())
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .ok_or_else(|| {
-            ApiError::problem(
-                kinds::UNAUTHORIZED,
-                "an API key requires the X-Monaca-Tenant header",
-            )
-        })?;
-    state.tenant(slug).await
 }
 
 /// Compare two byte strings without an early exit.
@@ -336,7 +348,7 @@ pub async fn create_api_key(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Json(body): Json<CreateApiKeyBody>,
-) -> Result<(axum::http::StatusCode, Json<Value>), ApiError> {
+) -> Result<(StatusCode, Json<Value>), ApiError> {
     let (tenant, principal) =
         authorize_management(&state, &headers, ManagementAccess::Full, false).await?;
 
@@ -369,11 +381,9 @@ pub async fn create_api_key(
         }
     }
 
-    let access = match body.access.as_deref().unwrap_or("read") {
-        raw => access_of(raw).ok_or_else(|| {
-            ApiError::problem(kinds::INVALID_REQUEST, "access must be read, write or full")
-        })?,
-    };
+    let access = access_of(body.access.as_deref().unwrap_or("read")).ok_or_else(|| {
+        ApiError::problem(kinds::INVALID_REQUEST, "access must be read, write or full")
+    })?;
 
     let now = state.now();
     let expires_at = match body.expires_in_days {
@@ -387,25 +397,16 @@ pub async fn create_api_key(
         }
     };
 
-    let generated = generate_key();
-    let secret_hash = monaca_crypto::hash_secret(&generated.secret);
-    // The owner is the calling account: a key acts as the account that made it, so it can never
-    // outlive or outrank the person who created it.
-    let owner = principal.account_id.ok_or_else(|| {
-        ApiError::problem(
-            kinds::INVALID_REQUEST,
-            "an API key must be created by an account, not by another key or a client",
-        )
-    })?;
-
+    let key_id = generate_key_id();
+    let secret = GeneratedSecret::draw();
     let row = state
         .store
         .insert_api_key(
             &tenant,
-            &generated.key_id,
-            &secret_hash,
+            &key_id,
+            &monaca_crypto::hash_secret(&secret.secret),
             name,
-            owner,
+            principal.account_id,
             &body.scopes,
             access_name(access),
             expires_at,
@@ -415,7 +416,7 @@ pub async fn create_api_key(
 
     let event = AuditEvent {
         id: EventId::new(),
-        at: state.now(),
+        at: now,
         action: "api_key.created".into(),
         actor_chain: vec![principal.actor()],
         subject: AuditSubject {
@@ -438,29 +439,98 @@ pub async fn create_api_key(
     }
 
     Ok((
-        axum::http::StatusCode::CREATED,
+        StatusCode::CREATED,
         Json(json!({
-            "key": key_json(&row),
+            "id": resource_id(&row.key_id),
+            "key_id": row.key_id,
+            "name": row.name,
+            "account_id": row.account_id.map(|id| AccountId::from_uuid(id).to_typed_string()),
+            "scopes": row.scopes,
+            "access": row.access,
+            "expires_at": row.expires_at.map(|value| value.unix_timestamp()),
+            "last_used_at": Value::Null,
+            "revoked_at": Value::Null,
+            "created_at": row.created_at.unix_timestamp(),
+            "active": true,
             // Shown exactly once: it is not recoverable, only rotatable.
-            "credential": generated.plaintext(),
+            "key": credential(&row.key_id, &secret.secret),
         })),
     ))
+}
+
+/// `POST /v1/api-keys/{key}/rotate`.
+///
+/// Rotation issues a new secret for the same row, so the id, the name, the scopes and the audit
+/// history all survive while the old credential stops working on the next request.
+pub async fn rotate_api_key(
+    State(state): State<Arc<AppState>>,
+    Path(raw_id): Path<String>,
+    headers: HeaderMap,
+) -> Result<Json<Value>, ApiError> {
+    let (tenant, principal) =
+        authorize_management(&state, &headers, ManagementAccess::Full, false).await?;
+    let key_id = parse_resource_id(&raw_id)
+        .ok_or_else(|| ApiError::problem(kinds::NOT_FOUND, "no such API key"))?;
+
+    let secret = GeneratedSecret::draw();
+    let Some(row) = state
+        .store
+        .rotate_api_key(&tenant, key_id, &monaca_crypto::hash_secret(&secret.secret))
+        .await?
+    else {
+        return Err(ApiError::problem(
+            kinds::NOT_FOUND,
+            "no such API key, or it was revoked",
+        ));
+    };
+
+    let event = AuditEvent {
+        id: EventId::new(),
+        at: state.now(),
+        action: "api_key.rotated".into(),
+        actor_chain: vec![principal.actor()],
+        subject: AuditSubject {
+            subject_type: AuditActorType::Tenant,
+            id: None,
+        },
+        decision: AuditDecision::Allow,
+        grant_id: None,
+        jti: None,
+        payload: json!({ "key_id": row.key_id }),
+    };
+    if let Err(err) = state.audit_tenant(&tenant, &event).await {
+        tracing::warn!(%err, "api key rotated but the audit append failed");
+    }
+
+    Ok(Json(json!({
+        "id": resource_id(&row.key_id),
+        "key_id": row.key_id,
+        "name": row.name,
+        "scopes": row.scopes,
+        "access": row.access,
+        "created_at": row.created_at.unix_timestamp(),
+        "key": credential(&row.key_id, &secret.secret),
+    })))
 }
 
 /// `DELETE /v1/api-keys/{key}`.
 pub async fn revoke_api_key(
     State(state): State<Arc<AppState>>,
-    Path(key_id): Path<String>,
+    Path(raw_id): Path<String>,
     headers: HeaderMap,
-) -> Result<axum::http::StatusCode, ApiError> {
+) -> Result<StatusCode, ApiError> {
     let (tenant, principal) =
         authorize_management(&state, &headers, ManagementAccess::Full, false).await?;
-    if !state.store.revoke_api_key(&tenant, &key_id).await? {
+    let key_id = parse_resource_id(&raw_id)
+        .ok_or_else(|| ApiError::problem(kinds::NOT_FOUND, "no such API key"))?;
+
+    if !state.store.revoke_api_key(&tenant, key_id).await? {
         return Err(ApiError::problem(
             kinds::NOT_FOUND,
             "no such API key, or it was already revoked",
         ));
     }
+
     let event = AuditEvent {
         id: EventId::new(),
         at: state.now(),
@@ -478,17 +548,17 @@ pub async fn revoke_api_key(
     if let Err(err) = state.audit_tenant(&tenant, &event).await {
         tracing::warn!(%err, "api key revoked but the audit append failed");
     }
-    Ok(axum::http::StatusCode::NO_CONTENT)
+    Ok(StatusCode::NO_CONTENT)
 }
 
 /// The public shape of a key: everything except the secret, which is not in the row.
-fn key_json(row: &monaca_store::ApiKeyRow) -> Value {
+fn key_json(row: &ApiKeyRow) -> Value {
     let now = OffsetDateTime::now_utc();
     json!({
-        "id": format!("key_{}", row.key_id),
+        "id": resource_id(&row.key_id),
         "key_id": row.key_id,
         "name": row.name,
-        "account_id": AccountId::from_uuid(row.account_id).to_typed_string(),
+        "account_id": row.account_id.map(|id| AccountId::from_uuid(id).to_typed_string()),
         "scopes": row.scopes,
         "access": row.access,
         "expires_at": row.expires_at.map(|value| value.unix_timestamp()),
@@ -507,33 +577,27 @@ mod tests {
 
     #[test]
     fn a_generated_credential_parses_back() {
-        let generated = generate_key();
-        let plaintext = generated.plaintext();
-        let (key_id, secret) = parse_credential(&plaintext).expect("round trip");
-        assert_eq!(key_id, generated.key_id);
-        assert_eq!(secret, generated.secret);
-        assert!(plaintext.starts_with("mk_"));
+        let key_id = generate_key_id();
+        let secret = GeneratedSecret::draw();
+        let plaintext = credential(&key_id, &secret.secret);
+        let (parsed_id, parsed_secret) = parse_credential(&plaintext).expect("round trip");
+        assert_eq!(parsed_id, key_id);
+        assert_eq!(parsed_secret, secret.secret);
+        assert!(plaintext.starts_with("mon_"));
     }
 
     #[test]
     fn the_key_id_is_the_documented_shape() {
-        let generated = generate_key();
-        assert_eq!(generated.key_id.len(), KEY_ID_LEN);
-        assert!(
-            generated
-                .key_id
-                .bytes()
-                .all(|byte| ID_ALPHABET.contains(&byte))
-        );
-        assert_eq!(generated.secret.len(), SECRET_BYTES * 2);
+        let key_id = generate_key_id();
+        assert_eq!(key_id.len(), KEY_ID_LEN);
+        assert!(key_id.bytes().all(|byte| ID_ALPHABET.contains(&byte)));
+        assert_eq!(GeneratedSecret::draw().secret.len(), SECRET_BYTES * 2);
     }
 
     #[test]
     fn two_keys_never_collide() {
-        let first = generate_key();
-        let second = generate_key();
-        assert_ne!(first.key_id, second.key_id);
-        assert_ne!(first.secret, second.secret);
+        assert_ne!(generate_key_id(), generate_key_id());
+        assert_ne!(GeneratedSecret::draw().secret, GeneratedSecret::draw().secret);
     }
 
     #[test]
@@ -541,14 +605,25 @@ mod tests {
         // A JWT must never be mistaken for a key and reach a database read.
         assert!(parse_credential("eyJhbGciOiJFUzI1NiJ9.e30.sig").is_none());
         assert!(parse_credential("").is_none());
-        assert!(parse_credential("mk_").is_none());
-        assert!(parse_credential("mk_short_abc").is_none());
-        // A valid shape but a non-hex secret.
-        let bad = format!("mk_{}_{}", "a".repeat(KEY_ID_LEN), "z".repeat(SECRET_BYTES * 2));
+        assert!(parse_credential("mon_").is_none());
+        assert!(parse_credential("mon_short_abc").is_none());
+        let bad = format!("mon_{}_{}", "a".repeat(KEY_ID_LEN), "z".repeat(SECRET_BYTES * 2));
         assert!(parse_credential(&bad).is_none());
-        // A valid secret but an id with punctuation.
-        let bad_id = format!("mk_{}_{}", "A".repeat(KEY_ID_LEN), "a".repeat(SECRET_BYTES * 2));
+        let bad_id = format!("mon_{}_{}", "A".repeat(KEY_ID_LEN), "a".repeat(SECRET_BYTES * 2));
         assert!(parse_credential(&bad_id).is_none());
+    }
+
+    #[test]
+    fn the_resource_id_round_trips_and_is_not_a_credential() {
+        let key_id = generate_key_id();
+        let id = resource_id(&key_id);
+        assert!(id.starts_with("akey_"));
+        assert_eq!(parse_resource_id(&id), Some(key_id.as_str()));
+        // An id is never accepted as a credential, and a credential is never accepted as an id.
+        assert!(parse_credential(&id).is_none());
+        assert!(parse_resource_id(&credential(&key_id, &GeneratedSecret::draw().secret)).is_none());
+        assert!(parse_resource_id("akey_").is_none());
+        assert!(parse_resource_id("nope").is_none());
     }
 
     #[test]

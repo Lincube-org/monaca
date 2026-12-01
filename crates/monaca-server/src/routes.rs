@@ -496,6 +496,11 @@ const SURFACE: &[(&str, &[&str], &str)] = &[
     ("/v1/accounts", &["get", "post"], "List and create accounts"),
     ("/v1/api-keys", &["get", "post"], "API keys for automation"),
     (
+        "/v1/api-keys/{key}/rotate",
+        &["post"],
+        "Rotate an API key's secret",
+    ),
+    (
         "/v1/api-keys/{key}",
         &["delete"],
         "Revoke an API key",
@@ -1230,6 +1235,10 @@ pub fn management_routes() -> Router<Arc<AppState>> {
         .route(
             "/v1/api-keys",
             get(crate::api_keys::list_api_keys).post(crate::api_keys::create_api_key),
+        )
+        .route(
+            "/v1/api-keys/{key}/rotate",
+            post(crate::api_keys::rotate_api_key),
         )
         .route(
             "/v1/api-keys/{key}",
