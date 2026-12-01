@@ -11,6 +11,9 @@ use serde_json::{Value, json};
 pub struct DiscoveryDocument {
     /// `{base}/t/{tenant}`.
     pub issuer: String,
+    /// Whether the tenant offers phone sign-in (ADR-0005 §6). A client must not negotiate for a
+    /// claim this tenant cannot produce, so the phone claims are advertised only when it is on.
+    pub phone_enabled: bool,
 }
 
 impl DiscoveryDocument {
@@ -18,7 +21,14 @@ impl DiscoveryDocument {
     pub fn new(issuer: impl Into<String>) -> Self {
         Self {
             issuer: issuer.into(),
+            phone_enabled: false,
         }
+    }
+
+    /// Advertise the phone claims and the `phone` scope (ADR-0005 §6).
+    pub fn with_phone(mut self, phone_enabled: bool) -> Self {
+        self.phone_enabled = phone_enabled;
+        self
     }
 
     /// The authorization endpoint.
@@ -73,6 +83,21 @@ impl DiscoveryDocument {
 
     /// Render the document.
     pub fn to_json(&self) -> Value {
+        // The phone claims and scope are advertised only when the tenant can produce them
+        // (ADR-0005 §6), so a client never negotiates for a claim that would never arrive.
+        let mut claims = vec![
+            "iss", "sub", "aud", "exp", "iat", "auth_time", "nonce", "tid", "org", "email",
+            "email_verified", "name",
+        ];
+        let mut scopes = vec![
+            "openid", "profile", "email", "offline_access", "tools:read", "tools:write",
+            "monaca:admin",
+        ];
+        if self.phone_enabled {
+            claims.push("phone_number");
+            claims.push("phone_number_verified");
+            scopes.push("phone");
+        }
         let auth_methods = json!([
             "none",
             "client_secret_basic",
@@ -102,14 +127,8 @@ impl DiscoveryDocument {
             "authorization_details_types_supported": ["monaca_grant"],
             "dpop_signing_alg_values_supported": ["ES256"],
             "prompt_values_supported": ["none", "login", "consent"],
-            "claims_supported": [
-                "iss", "sub", "aud", "exp", "iat", "auth_time", "nonce", "tid", "org",
-                "email", "email_verified", "name", "phone_number", "phone_number_verified"
-            ],
-            "scopes_supported": [
-                "openid", "profile", "email", "phone", "offline_access", "tools:read", "tools:write",
-                "monaca:admin"
-            ],
+            "claims_supported": claims,
+            "scopes_supported": scopes,
             "subject_types_supported": ["public"],
             "id_token_signing_alg_values_supported": ["ES256"]
         })
@@ -200,5 +219,25 @@ mod tests {
             document.to_json().to_string(),
             document.to_json().to_string()
         );
+    }
+
+    /// A client must not negotiate for a claim the tenant cannot produce (ADR-0005 §6).
+    #[test]
+    fn the_phone_claims_appear_only_when_the_tenant_offers_phone_sign_in() {
+        let off = DiscoveryDocument::new("http://localhost:8080/t/demo").to_json();
+        let claims = off["claims_supported"].as_array().expect("array");
+        assert!(!claims.iter().any(|claim| claim == "phone_number"));
+        assert!(!claims.iter().any(|claim| claim == "phone_number_verified"));
+        let scopes = off["scopes_supported"].as_array().expect("array");
+        assert!(!scopes.iter().any(|scope| scope == "phone"));
+
+        let on = DiscoveryDocument::new("http://localhost:8080/t/demo")
+            .with_phone(true)
+            .to_json();
+        let claims = on["claims_supported"].as_array().expect("array");
+        assert!(claims.iter().any(|claim| claim == "phone_number"));
+        assert!(claims.iter().any(|claim| claim == "phone_number_verified"));
+        let scopes = on["scopes_supported"].as_array().expect("array");
+        assert!(scopes.iter().any(|scope| scope == "phone"));
     }
 }

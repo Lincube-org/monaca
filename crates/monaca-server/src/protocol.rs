@@ -41,7 +41,16 @@ pub async fn discovery(
     if !tenant.is_active() {
         return Err(ApiError::problem(kinds::NOT_FOUND, "tenant is not active"));
     }
-    Ok(Json(DiscoveryDocument::new(tenant.issuer).to_json()))
+    let phone_enabled = state
+        .store
+        .sign_in_experience(&tenant)
+        .await?
+        .phone_sign_in_enabled;
+    Ok(Json(
+        DiscoveryDocument::new(tenant.issuer)
+            .with_phone(phone_enabled)
+            .to_json(),
+    ))
 }
 
 /// The optional application whose CSS should override the tenant's.
