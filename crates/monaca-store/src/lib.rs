@@ -39,7 +39,8 @@ pub use domains::{DomainRouteRow, TenantDomainRow};
 pub use migrate::{MigrationReport, apply_control, apply_tenant};
 pub use provision::{OrgRow, TenantRow};
 pub use repo::{
-    AccountLivenessRow, AccountRow, AgentKeyRow, AgentRow, ApiResourceRow, AuditFilter, AuditRow,
+    AccountLivenessRow, AccountRow, AgentKeyRow, AgentRow, ApiKeyRow, ApiKeySecretRow,
+    ApiResourceRow, AuditFilter, AuditRow,
     AuthCodeRow, AuthorizedAppRow, BrandingRow, ClientRow, ConsentRow, DcrPolicyRow,
     DeliveryConnectorRow, DeviceAuthorizationRow, DevicePoll, GrantRow, LoginFailureRow,
     MessageTemplateRow, OrgInvitationRow, OrgRoleRow, OutboxMailRow, ParRow, PasskeyRow,

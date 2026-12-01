@@ -24,7 +24,7 @@ use axum::extract::{Path, State};
 use axum::http::HeaderMap;
 use monaca_audit::{AuditActorType, AuditDecision, AuditEvent, AuditSubject};
 use monaca_store::TenantRow;
-use monaca_types::AccountId;
+use monaca_types::{AccountId, EventId, TypedId};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use time::OffsetDateTime;
@@ -414,7 +414,7 @@ pub async fn create_api_key(
         .await?;
 
     let event = AuditEvent {
-        id: monaca_audit::EventId::new(),
+        id: EventId::new(),
         at: state.now(),
         action: "api_key.created".into(),
         actor_chain: vec![principal.actor()],
@@ -462,7 +462,7 @@ pub async fn revoke_api_key(
         ));
     }
     let event = AuditEvent {
-        id: monaca_audit::EventId::new(),
+        id: EventId::new(),
         at: state.now(),
         action: "api_key.revoked".into(),
         actor_chain: vec![principal.actor()],
