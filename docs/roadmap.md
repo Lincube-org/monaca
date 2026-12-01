@@ -1306,7 +1306,7 @@ the administrator pasted it, so metadata signing is not verified.
   index, `phone_sign_in_enabled`, the widened `sign_up_identifiers` check and the `phone_sign_in`
   verification purpose.
 - Verification: `rust.yml` green on Linux/Windows builds, nextest, codegen and e2e; the
-  `e2e-suite` F36 tiers 1–2 run against a `MONACA_ENV=ci` instance on the HK host.
+  `e2e-suite` F36 tiers 1–2 run **10/10** against a `MONACA_ENV=ci` instance on the HK host.
 
 - **China delivery providers (R9-01)**: `aliyun_sms`, `aliyun_dm`, `tencent_sms` and `tencent_ses`
   join `http`/`smtp`/`twilio`. Aliyun requests carry an `ACS3-HMAC-SHA256` `Authorization` over a

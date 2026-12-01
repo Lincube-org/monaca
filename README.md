@@ -6,7 +6,7 @@ authorization layer (delegation chains, scope attenuation, approvals, audit fore
 Rust for the hot paths and the protocol engine; a Bun/Hono gateway hosts modules, the console BFF and
 the dev proxy; PostgreSQL stores one database per tenant and one schema per organization.
 
-**Status: M0 + hardening batches A–N & Batch O complete; Batch P underway (China social providers).** The repository skeleton, binding contract,
+**Status: M0 + hardening batches A–N & Batch O complete; Batch P underway (China delivery providers, China social providers, phone sign-in).** The repository skeleton, binding contract,
 module system, MCP guard, UI package, hosted auth UI, 21-route admin console, and core Rust
 services are in place: three migration sets with tenant/org provisioning, ES256 keys and JWKS,
 OIDC/OAuth 2.1 (authorization code + PKCE, PAR, DPoP, introspection, revocation, RP-initiated
