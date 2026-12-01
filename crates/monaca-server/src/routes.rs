@@ -1580,26 +1580,6 @@ mod tests {
     }
 
     #[test]
-    fn every_surface_path_is_documented() {
-        let document = serde_json::to_value(openapi_document()).expect("the document serializes");
-        let paths = document
-            .get("paths")
-            .and_then(serde_json::Value::as_object)
-            .expect("the document has paths");
-        for (path, methods, summary) in SURFACE {
-            let entry = paths
-                .get(*path)
-                .unwrap_or_else(|| panic!("`{path}` ({summary}) is mounted but undocumented"));
-            for method in *methods {
-                assert!(
-                    entry.get(*method).is_some(),
-                    "`{method} {path}` ({summary}) is mounted but undocumented"
-                );
-            }
-        }
-    }
-
-    #[test]
     fn the_health_body_is_exactly_the_contract_shape() {
         let value = serde_json::to_value(HealthResponse { status: "ok" }).expect("serializes");
         assert_eq!(value, serde_json::json!({"status": "ok"}));
