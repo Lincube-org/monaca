@@ -2291,6 +2291,16 @@
         "summary": "Pushed authorization request"
       }
     },
+    "/t/{tenant}/oauth2/register": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "See docs/contracts/m0.md for the body."
+          }
+        },
+        "summary": "Dynamic client registration"
+      }
+    },
     "/t/{tenant}/oauth2/revoke": {
       "post": {
         "responses": {

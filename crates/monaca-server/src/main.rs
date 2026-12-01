@@ -16,6 +16,7 @@ mod clients;
 mod config;
 mod copy;
 mod cors;
+mod dcr;
 mod delivery;
 mod domains;
 mod email_connector;

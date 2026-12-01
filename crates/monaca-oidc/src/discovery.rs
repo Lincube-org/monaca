@@ -56,6 +56,11 @@ impl DiscoveryDocument {
         format!("{}/oauth2/par", self.issuer)
     }
 
+    /// The dynamic client registration endpoint (RFC 7591).
+    pub fn registration_endpoint(&self) -> String {
+        format!("{}/oauth2/register", self.issuer)
+    }
+
     /// The RP-initiated logout endpoint (OpenID Connect RP-Initiated Logout 1.0 §2).
     pub fn end_session_endpoint(&self) -> String {
         format!("{}/oauth2/end-session", self.issuer)
@@ -77,6 +82,7 @@ impl DiscoveryDocument {
             "introspection_endpoint": self.introspection_endpoint(),
             "revocation_endpoint": self.revocation_endpoint(),
             "pushed_authorization_request_endpoint": self.pushed_authorization_request_endpoint(),
+            "registration_endpoint": self.registration_endpoint(),
             "end_session_endpoint": self.end_session_endpoint(),
             "frontchannel_logout_supported": false,
             "frontchannel_logout_session_supported": false,
@@ -139,6 +145,10 @@ mod tests {
         assert_eq!(
             value["pushed_authorization_request_endpoint"],
             "http://localhost:8080/t/demo/oauth2/par"
+        );
+        assert_eq!(
+            value["registration_endpoint"],
+            "http://localhost:8080/t/demo/oauth2/register"
         );
         assert_eq!(
             value["end_session_endpoint"],

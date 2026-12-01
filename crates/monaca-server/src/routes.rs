@@ -169,6 +169,11 @@ const SURFACE: &[(&str, &[&str], &str)] = &[
         "Tenant discovery",
     ),
     (
+        "/t/{tenant}/oauth2/register",
+        &["post"],
+        "Dynamic client registration",
+    ),
+    (
         "/.well-known/oauth-authorization-server/t/{tenant}",
         &["get"],
         "Tenant discovery (RFC 8414 path)",
@@ -779,6 +784,10 @@ pub fn protocol_routes() -> Router<Arc<AppState>> {
         .route(
             "/t/{tenant}/oauth2/authorize",
             get(crate::protocol::authorize),
+        )
+        .route(
+            "/t/{tenant}/oauth2/register",
+            post(crate::dcr::register),
         )
         .route("/t/{tenant}/oauth2/token", post(crate::protocol::token))
         .route(
