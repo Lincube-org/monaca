@@ -92,7 +92,7 @@
 
 | 编号 | 需求 | 现状与证据 | 优先级 | 验收要点 |
 |---|---|---|---|---|
-| R1-01 | 动态客户端注册 DCR（RFC 7591）+ 初始访问令牌策略 | 基础已实现：`POST /t/{tenant}/oauth2/register`（RFC 7591 元数据校验、公开/机密客户端、审计事件；IAT 策略与配额待后续切片）。M2 计划 | P0 | 匿名/受控自助注册→立即完成 code 流程；负向：无效 redirect_uri、超配额注册被拒 |
+| R1-01 | 动态客户端注册 DCR（RFC 7591）+ 初始访问令牌策略 | 已实现：`POST /t/{tenant}/oauth2/register`（RFC 7591 元数据校验、公开/机密客户端、审计事件）；租户级 `dcr_require_initial_access_token` 开关、生产环境强制管理令牌、`usage.max_clients` 客户端配额均已落地。M2 计划 | P0 | 匿名/受控自助注册→立即完成 code 流程；负向：无效 redirect_uri、超配额注册被拒 |
 | R1-02 | Device Authorization Grant（RFC 8628） | 不存在（全库无 `device_code`）。计划外，建议并入 M1 | P0 | 无浏览器设备发起→用户侧批准→设备拿到 token；负向：过期/拒绝/慢速轮询 `slow_down` |
 | R1-03 | front-channel logout：实现或撤销虚标 | **discovery 宣称 `frontchannel_logout_supported:true`（`crates/monaca-oidc/src/discovery.rs:81-82`），但全库无 `frontchannel_logout_uri` 注册、无 iframe 渲染** | P0(缺陷) | 若实现：RP 注册 uri→登出时 iframe 触发；若撤销：discovery 改 false 且契约同步。负向：未注册 uri 的 RP 不产生悬挂 iframe |
 | R1-04 | back-channel logout（OIDC Back-Channel Logout 1.0） | 不存在（全库无 `backchannel_logout_uri`） | P1 | 登出→向已注册 RP 推送 logout token；负向：重放/错 aud 的 logout token 被拒 |
