@@ -332,13 +332,14 @@ fn validate(body: &RegisterRequest) -> Result<ValidatedRegistration, DcrError> {
         ));
     }
 
-    let token_auth_method = body
+    let requested_method = body
         .token_endpoint_auth_method
         .as_deref()
         .unwrap_or("client_secret_basic");
-    let kind = match token_auth_method {
-        "none" => "public",
-        "client_secret_basic" | "client_secret_post" => "confidential",
+    let (kind, token_auth_method): (&'static str, &'static str) = match requested_method {
+        "none" => ("public", "none"),
+        "client_secret_basic" => ("confidential", "client_secret_basic"),
+        "client_secret_post" => ("confidential", "client_secret_post"),
         "private_key_jwt" => {
             return Err(DcrError::invalid_client_metadata(
                 "private_key_jwt registration is not available through DCR yet",
