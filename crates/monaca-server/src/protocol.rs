@@ -3827,6 +3827,10 @@ async fn authorization_code_grant(
                 .store
                 .org_role_names(&tenant, org.org_id(), account.account_id())
                 .await?,
+            phone_number: state
+                .store
+                .account_phone(&tenant, account.account_id())
+                .await?,
         };
         Some(
             key.sign("JWT", &id_claims.to_json())
@@ -4007,6 +4011,10 @@ async fn device_code_grant(
             org_roles: state
                 .store
                 .org_role_names(&tenant, org.org_id(), account.account_id())
+                .await?,
+            phone_number: state
+                .store
+                .account_phone(&tenant, account.account_id())
                 .await?,
         };
         Some(
@@ -4228,6 +4236,10 @@ async fn refresh_grant(
             org_roles: state
                 .store
                 .org_role_names(&tenant, org.org_id(), account.account_id())
+                .await?,
+            phone_number: state
+                .store
+                .account_phone(&tenant, account.account_id())
                 .await?,
         };
         Some(

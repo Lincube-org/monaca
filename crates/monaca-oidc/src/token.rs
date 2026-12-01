@@ -427,6 +427,9 @@ pub struct IdTokenClaims {
     /// `org_roles`, the organization role names this account holds in the token's org; omitted when
     /// it holds none (§7.3).
     pub org_roles: Vec<String>,
+    /// `phone_number` in E.164, present only when the account has a verified phone identifier
+    /// (ADR-0005 §6).
+    pub phone_number: Option<String>,
 }
 
 impl IdTokenClaims {
@@ -459,6 +462,12 @@ impl IdTokenClaims {
         if let Some(at_hash) = &self.at_hash {
             value["at_hash"] = Value::String(at_hash.clone());
         }
+        // A phone identifier only exists after an SMS code was redeemed for that exact number, so
+        // the claim is always `verified: true` when it is present at all (ADR-0005 §6).
+        if let Some(phone) = &self.phone_number {
+            value["phone_number"] = Value::String(phone.clone());
+            value["phone_number_verified"] = Value::Bool(true);
+        }
         if !self.roles.is_empty() {
             value["roles"] = json!(self.roles);
         }
@@ -482,6 +491,8 @@ pub struct UserInfoClaims {
     pub email: Option<String>,
     /// `email_verified`, alongside `email`.
     pub email_verified: Option<bool>,
+    /// `phone_number` in E.164, only when the account has a verified phone identifier.
+    pub phone_number: Option<String>,
 }
 
 impl UserInfoClaims {
@@ -499,6 +510,10 @@ impl UserInfoClaims {
         }
         if let Some(verified) = self.email_verified {
             value["email_verified"] = Value::from(verified);
+        }
+        if let Some(phone) = &self.phone_number {
+            value["phone_number"] = Value::String(phone.clone());
+            value["phone_number_verified"] = Value::Bool(true);
         }
         value
     }
@@ -714,12 +729,16 @@ mod tests {
             at_hash: Some(at_hash("access-token")),
             roles: vec!["admin".into()],
             org_roles: vec!["support".into()],
+            phone_number: Some("+8613800138000".into()),
         };
         let value = claims.to_json();
         assert_eq!(value["auth_time"], json!(90));
         assert_eq!(value["at_hash"], json!(at_hash("access-token")));
         assert_eq!(value["roles"], json!(["admin"]));
         assert_eq!(value["org_roles"], json!(["support"]));
+        // A phone identifier only exists after verification, so the claim is always verified.
+        assert_eq!(value["phone_number"], json!("+8613800138000"));
+        assert_eq!(value["phone_number_verified"], json!(true));
     }
 
     #[test]
@@ -740,6 +759,7 @@ mod tests {
             at_hash: None,
             roles: Vec::new(),
             org_roles: Vec::new(),
+            phone_number: None,
         };
         assert!(claims.to_json().get("roles").is_none());
         assert!(claims.to_json().get("org_roles").is_none());
@@ -760,12 +780,15 @@ mod tests {
             picture: Some("https://cdn.example/ada.png".into()),
             email: Some("ada@example.test".into()),
             email_verified: Some(true),
+            phone_number: Some("+8613800138000".into()),
         };
         let value = claims.to_json();
         assert_eq!(value["sub"], "acc_x");
         assert_eq!(value["name"], "Ada");
         assert_eq!(value["picture"], "https://cdn.example/ada.png");
         assert_eq!(value["email_verified"], json!(true));
+        assert_eq!(value["phone_number"], json!("+8613800138000"));
+        assert_eq!(value["phone_number_verified"], json!(true));
 
         let bare = UserInfoClaims {
             sub: "acc_x".into(),
@@ -773,6 +796,7 @@ mod tests {
             picture: None,
             email: None,
             email_verified: None,
+            phone_number: None,
         };
         assert_eq!(bare.to_json(), json!({ "sub": "acc_x" }));
     }

@@ -2539,7 +2539,7 @@ impl Store {
     pub async fn account_phone(
         &self,
         tenant: &TenantRow,
-        account_id: crate::AccountId,
+        account_id: AccountId,
     ) -> Result<Option<String>, StoreError> {
         let pool = self.tenant_pool(&tenant.db_name).await?;
         Ok(sqlx::query_as::<_, (String,)>(
@@ -2561,7 +2561,7 @@ impl Store {
     pub async fn bind_phone_identifier(
         &self,
         tenant: &TenantRow,
-        account_id: crate::AccountId,
+        account_id: AccountId,
         phone: &str,
     ) -> Result<(), StoreError> {
         let pool = self.tenant_pool(&tenant.db_name).await?;

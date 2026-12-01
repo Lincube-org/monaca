@@ -104,10 +104,10 @@ impl DiscoveryDocument {
             "prompt_values_supported": ["none", "login", "consent"],
             "claims_supported": [
                 "iss", "sub", "aud", "exp", "iat", "auth_time", "nonce", "tid", "org",
-                "email", "email_verified", "name"
+                "email", "email_verified", "name", "phone_number", "phone_number_verified"
             ],
             "scopes_supported": [
-                "openid", "profile", "email", "offline_access", "tools:read", "tools:write",
+                "openid", "profile", "email", "phone", "offline_access", "tools:read", "tools:write",
                 "monaca:admin"
             ],
             "subject_types_supported": ["public"],

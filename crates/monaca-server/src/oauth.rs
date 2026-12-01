@@ -137,6 +137,13 @@ pub async fn userinfo(
             .any(|scope| scope == "email")
             .then(|| live.primary_email.clone()),
         email_verified: scopes.iter().any(|scope| scope == "email").then_some(true),
+        // A verified phone identifier is published only when the client asked for the `phone`
+        // scope, mirroring how `email` is gated (ADR-0005 §6).
+        phone_number: if scopes.iter().any(|scope| scope == "phone") {
+            state.store.account_phone(&tenant, account_id).await?
+        } else {
+            None
+        },
     };
     Ok(Json(body.to_json()).into_response())
 }
