@@ -18,6 +18,7 @@ mod copy;
 mod cors;
 mod dcr;
 mod delivery;
+mod device;
 mod domains;
 mod email_connector;
 mod error;

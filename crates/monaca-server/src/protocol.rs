@@ -17,7 +17,7 @@ use monaca_oidc::{
     AccessTokenClaims, AuthorizeParams, DiscoveryDocument, DpopProof, GrantType, IdTokenClaims,
     Interaction, TokenErrorCode, TokenForm, TokenRequest, at_hash, scope_subset, verify_pkce_s256,
 };
-use monaca_store::{AccountRow, OrgRow, PasskeyRow, SignInExperienceRow, TenantRow, topics};
+use monaca_store::{AccountRow, DevicePoll, OrgRow, PasskeyRow, SignInExperienceRow, TenantRow, topics};
 use monaca_types::{
     AccountId, AgentId, ClientId, EventId, GrantId, InteractionId, OrgId, OrgInvitationId, TypedId,
 };
@@ -3687,6 +3687,9 @@ pub async fn token(
         GrantType::ClientCredentials => {
             client_credentials_grant(state, tenant, request, client, &endpoint, dpop).await
         }
+        GrantType::DeviceCode => {
+            device_code_grant(state, tenant, request, client, &endpoint, dpop).await
+        }
     }
 }
 
@@ -3858,6 +3861,187 @@ async fn authorization_code_grant(
     let mut body = json!({
         "access_token": access_token,
         "token_type": token_type(&jkt),
+        "expires_in": state.config.access_token_ttl.as_secs(),
+        "scope": granted_scope,
+    });
+    if let Some(id_token) = id_token {
+        body["id_token"] = Value::String(id_token);
+    }
+    if let Some(refresh_token) = refresh_token {
+        body["refresh_token"] = Value::String(refresh_token);
+    }
+    Ok(Json(body).into_response())
+}
+
+/// The `urn:ietf:params:oauth:grant-type:device_code` grant — RFC 8628 §3.4/3.5.
+async fn device_code_grant(
+    state: Arc<AppState>,
+    tenant: TenantRow,
+    request: TokenRequest,
+    client: monaca_store::ClientRow,
+    _endpoint: &str,
+    _dpop: Option<DpopProof>,
+) -> Result<Response, ApiError> {
+    let device_code = request.device_code.as_deref().unwrap_or_default();
+    let row = match state
+        .store
+        .poll_device_authorization(&tenant, &sha256_hex(device_code), client.id, state.now())
+        .await?
+    {
+        DevicePoll::NotFound | DevicePoll::Consumed => {
+            return Err(ApiError::token(
+                TokenErrorCode::InvalidGrant,
+                "device_code is invalid or already used",
+            ));
+        }
+        DevicePoll::Pending => {
+            return Err(ApiError::token(
+                TokenErrorCode::AuthorizationPending,
+                "authorization pending",
+            ));
+        }
+        DevicePoll::SlowDown => {
+            return Err(ApiError::token(
+                TokenErrorCode::SlowDown,
+                "polling faster than the advertised interval",
+            ));
+        }
+        DevicePoll::Denied => {
+            return Err(ApiError::token(
+                TokenErrorCode::AccessDenied,
+                "the user denied the authorization",
+            ));
+        }
+        DevicePoll::Expired => {
+            return Err(ApiError::token(
+                TokenErrorCode::ExpiredToken,
+                "device_code has expired",
+            ));
+        }
+        DevicePoll::Approved(row) => row,
+    };
+
+    let account_id = row.account_id.ok_or_else(|| {
+        ApiError::token(
+            TokenErrorCode::InvalidGrant,
+            "device authorization has no account",
+        )
+    })?;
+    let org_id = row.org_id.ok_or_else(|| {
+        ApiError::token(
+            TokenErrorCode::InvalidGrant,
+            "device authorization has no organization",
+        )
+    })?;
+    let account = state
+        .store
+        .account_by_id(&tenant, AccountId::from_uuid(account_id))
+        .await?
+        .ok_or_else(|| ApiError::token(TokenErrorCode::InvalidGrant, "account is gone"))?;
+    let org = state
+        .store
+        .org_by_id(&tenant, OrgId::from_uuid(org_id))
+        .await?;
+    let roles = state
+        .store
+        .account_roles(&tenant, account.account_id())
+        .await?;
+    let granted_scope = issued_scope(
+        &row.scope,
+        role_grants_management(account.is_tenant_admin, &roles),
+    );
+
+    let key = state.signing_key(&tenant).await?;
+    let now = state.now().unix_timestamp();
+    let access_exp = now + state.config.access_token_ttl.as_secs() as i64;
+    let auth_time = row.auth_time.unwrap_or_else(|| state.now());
+
+    let claims = AccessTokenClaims {
+        iss: tenant.issuer.clone(),
+        sub: account.account_id().to_typed_string(),
+        aud: tenant.issuer.clone(),
+        tid: tenant.tenant_id().to_typed_string(),
+        org: org.org_id().to_typed_string(),
+        scope: granted_scope.clone(),
+        jti: Uuid::now_v7().to_string(),
+        iat: now,
+        exp: access_exp,
+        act: None,
+        grant_id: None,
+        cnf: None,
+        sid: row.session_id.map(|id| id.to_string()),
+    };
+    let access_token = key
+        .sign("at+jwt", &claims.to_json())
+        .map_err(ApiError::internal)?;
+
+    let id_token = if row.scope.iter().any(|scope| scope == "openid") {
+        let id_claims = IdTokenClaims {
+            iss: tenant.issuer.clone(),
+            sub: account.account_id().to_typed_string(),
+            aud: client.client_id.clone(),
+            tid: tenant.tenant_id().to_typed_string(),
+            org: org.org_id().to_typed_string(),
+            iat: now,
+            exp: now + state.config.id_token_ttl.as_secs() as i64,
+            nonce: None,
+            email: row
+                .scope
+                .iter()
+                .any(|scope| scope == "email")
+                .then(|| account.primary_email.clone()),
+            name: row
+                .scope
+                .iter()
+                .any(|scope| scope == "profile")
+                .then(|| account.display_name.clone()),
+            picture: row
+                .scope
+                .iter()
+                .any(|scope| scope == "profile")
+                .then(|| account.avatar_url.clone())
+                .flatten(),
+            auth_time: Some(auth_time.unix_timestamp()),
+            at_hash: Some(at_hash(&access_token)),
+            roles: roles.iter().map(|role| role.name.clone()).collect(),
+            org_roles: state
+                .store
+                .org_role_names(&tenant, org.org_id(), account.account_id())
+                .await?,
+        };
+        Some(
+            key.sign("JWT", &id_claims.to_json())
+                .map_err(ApiError::internal)?,
+        )
+    } else {
+        None
+    };
+
+    let refresh_token = if row.scope.iter().any(|scope| scope == "offline_access") {
+        Some(
+            issue_refresh(
+                Arc::clone(&state),
+                tenant,
+                client.id,
+                account.id,
+                org.id,
+                granted_scope.clone(),
+                None,
+                None,
+                Uuid::now_v7(),
+                None,
+                row.session_id,
+                auth_time,
+            )
+            .await?,
+        )
+    } else {
+        None
+    };
+
+    let mut body = json!({
+        "access_token": access_token,
+        "token_type": "Bearer",
         "expires_in": state.config.access_token_ttl.as_secs(),
         "scope": granted_scope,
     });

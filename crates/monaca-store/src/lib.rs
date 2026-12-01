@@ -40,13 +40,14 @@ pub use migrate::{MigrationReport, apply_control, apply_tenant};
 pub use provision::{OrgRow, TenantRow};
 pub use repo::{
     AccountLivenessRow, AccountRow, AgentKeyRow, AgentRow, ApiResourceRow, AuditFilter, AuditRow,
-    AuthCodeRow, AuthorizedAppRow, BrandingRow, ClientRow, ConsentRow, DeliveryConnectorRow,
-    GrantRow, LoginFailureRow, MessageTemplateRow, OrgInvitationRow, OrgRoleRow, OutboxMailRow,
-    ParRow, PasskeyRow, RateLimitRow, RefreshRow, RoleRow, SamlBindingRow, SamlConnectorRow,
-    SamlStateRow, SessionRow, SignInExperienceRow, SignInGuardrailsPatch, SignInPhraseRow,
-    SigningKeyDetailRow, SigningKeyMetaRow, SigningKeyRow, SocialConnectorRow, SocialIdentityRow,
-    SocialStateRow, SsoConnectorRow, SsoStateRow, TrustedDeviceRow, UsageSummaryRow,
-    VerificationRow, WebhookDeliveryRow, WebhookRow,
+    AuthCodeRow, AuthorizedAppRow, BrandingRow, ClientRow, ConsentRow, DcrPolicyRow,
+    DeliveryConnectorRow, DeviceAuthorizationRow, DevicePoll, GrantRow, LoginFailureRow,
+    MessageTemplateRow, OrgInvitationRow, OrgRoleRow, OutboxMailRow, ParRow, PasskeyRow,
+    RateLimitRow, RefreshRow, RoleRow, SamlBindingRow, SamlConnectorRow, SamlStateRow, SessionRow,
+    SignInExperienceRow, SignInGuardrailsPatch, SignInPhraseRow, SigningKeyDetailRow,
+    SigningKeyMetaRow, SigningKeyRow, SocialConnectorRow, SocialIdentityRow, SocialStateRow,
+    SsoConnectorRow, SsoStateRow, TrustedDeviceRow, UsageSummaryRow, VerificationRow,
+    WebhookDeliveryRow, WebhookRow,
 };
 pub use runtime_state::InteractionRow;
 

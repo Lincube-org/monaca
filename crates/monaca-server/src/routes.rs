@@ -174,6 +174,21 @@ const SURFACE: &[(&str, &[&str], &str)] = &[
         "Dynamic client registration",
     ),
     (
+        "/t/{tenant}/oauth2/device_authorization",
+        &["post"],
+        "Device authorization",
+    ),
+    (
+        "/t/{tenant}/device/verify",
+        &["post"],
+        "Device authorization approval",
+    ),
+    (
+        "/t/{tenant}/oauth2/device/verify",
+        &["post"],
+        "Device authorization approval (protocol alias)",
+    ),
+    (
         "/.well-known/oauth-authorization-server/t/{tenant}",
         &["get"],
         "Tenant discovery (RFC 8414 path)",
@@ -786,6 +801,18 @@ pub fn protocol_routes() -> Router<Arc<AppState>> {
             get(crate::protocol::authorize),
         )
         .route("/t/{tenant}/oauth2/register", post(crate::dcr::register))
+        .route(
+            "/t/{tenant}/oauth2/device_authorization",
+            post(crate::device::device_authorization),
+        )
+        .route(
+            "/t/{tenant}/device/verify",
+            post(crate::device::device_verify),
+        )
+        .route(
+            "/t/{tenant}/oauth2/device/verify",
+            post(crate::device::device_verify),
+        )
         .route("/t/{tenant}/oauth2/token", post(crate::protocol::token))
         .route(
             "/t/{tenant}/oauth2/userinfo",

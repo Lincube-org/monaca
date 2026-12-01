@@ -61,6 +61,11 @@ impl DiscoveryDocument {
         format!("{}/oauth2/register", self.issuer)
     }
 
+    /// The device authorization endpoint (RFC 8628).
+    pub fn device_authorization_endpoint(&self) -> String {
+        format!("{}/oauth2/device_authorization", self.issuer)
+    }
+
     /// The RP-initiated logout endpoint (OpenID Connect RP-Initiated Logout 1.0 §2).
     pub fn end_session_endpoint(&self) -> String {
         format!("{}/oauth2/end-session", self.issuer)
@@ -83,12 +88,13 @@ impl DiscoveryDocument {
             "revocation_endpoint": self.revocation_endpoint(),
             "pushed_authorization_request_endpoint": self.pushed_authorization_request_endpoint(),
             "registration_endpoint": self.registration_endpoint(),
+            "device_authorization_endpoint": self.device_authorization_endpoint(),
             "end_session_endpoint": self.end_session_endpoint(),
             "frontchannel_logout_supported": false,
             "frontchannel_logout_session_supported": false,
             "jwks_uri": self.jwks_uri(),
             "response_types_supported": ["code"],
-            "grant_types_supported": ["authorization_code", "refresh_token", "client_credentials"],
+            "grant_types_supported": ["authorization_code", "refresh_token", "client_credentials", "urn:ietf:params:oauth:grant-type:device_code"],
             "code_challenge_methods_supported": ["S256"],
             "token_endpoint_auth_methods_supported": auth_methods,
             "introspection_endpoint_auth_methods_supported": auth_methods,
@@ -151,6 +157,10 @@ mod tests {
             "http://localhost:8080/t/demo/oauth2/register"
         );
         assert_eq!(
+            value["device_authorization_endpoint"],
+            "http://localhost:8080/t/demo/oauth2/device_authorization"
+        );
+        assert_eq!(
             value["end_session_endpoint"],
             "http://localhost:8080/t/demo/oauth2/end-session"
         );
@@ -164,7 +174,12 @@ mod tests {
         assert_eq!(value["response_types_supported"], json!(["code"]));
         assert_eq!(
             value["grant_types_supported"],
-            json!(["authorization_code", "refresh_token", "client_credentials"])
+            json!([
+                "authorization_code",
+                "refresh_token",
+                "client_credentials",
+                "urn:ietf:params:oauth:grant-type:device_code"
+            ])
         );
         assert_eq!(value["code_challenge_methods_supported"], json!(["S256"]));
         assert_eq!(

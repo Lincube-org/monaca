@@ -24,6 +24,14 @@ pub enum TokenErrorCode {
     UnsupportedGrantType,
     /// The requested scope exceeds what the grant allows.
     InvalidScope,
+    /// The device code is valid but the user has not approved it yet (RFC 8628 §3.5).
+    AuthorizationPending,
+    /// The device is polling faster than the advertised interval (RFC 8628 §3.5).
+    SlowDown,
+    /// The user refused the device authorization.
+    AccessDenied,
+    /// The device code has expired.
+    ExpiredToken,
     /// The request carried no DPoP proof, or the proof did not verify (RFC 9449 §7.1).
     InvalidDpopProof,
 }
@@ -38,6 +46,10 @@ impl TokenErrorCode {
             TokenErrorCode::UnauthorizedClient => "unauthorized_client",
             TokenErrorCode::UnsupportedGrantType => "unsupported_grant_type",
             TokenErrorCode::InvalidScope => "invalid_scope",
+            TokenErrorCode::AuthorizationPending => "authorization_pending",
+            TokenErrorCode::SlowDown => "slow_down",
+            TokenErrorCode::AccessDenied => "access_denied",
+            TokenErrorCode::ExpiredToken => "expired_token",
             TokenErrorCode::InvalidDpopProof => "invalid_dpop_proof",
         }
     }
@@ -60,6 +72,8 @@ pub enum GrantType {
     RefreshToken,
     /// `client_credentials`, with RFC 8707 `resource` and RFC 9396 `authorization_details`.
     ClientCredentials,
+    /// `urn:ietf:params:oauth:grant-type:device_code` (RFC 8628).
+    DeviceCode,
 }
 
 impl GrantType {
@@ -69,6 +83,7 @@ impl GrantType {
             GrantType::AuthorizationCode => "authorization_code",
             GrantType::RefreshToken => "refresh_token",
             GrantType::ClientCredentials => "client_credentials",
+            GrantType::DeviceCode => "urn:ietf:params:oauth:grant-type:device_code",
         }
     }
 
@@ -78,6 +93,7 @@ impl GrantType {
             "authorization_code" => Some(GrantType::AuthorizationCode),
             "refresh_token" => Some(GrantType::RefreshToken),
             "client_credentials" => Some(GrantType::ClientCredentials),
+            "urn:ietf:params:oauth:grant-type:device_code" => Some(GrantType::DeviceCode),
             _ => None,
         }
     }
@@ -100,6 +116,8 @@ pub struct TokenForm {
     pub code_verifier: Option<String>,
     /// Refresh token.
     pub refresh_token: Option<String>,
+    /// RFC 8628 device code.
+    pub device_code: Option<String>,
     /// Requested scope.
     pub scope: Option<String>,
     /// RFC 8707 resource.
@@ -129,6 +147,8 @@ pub struct TokenRequest {
     pub code_verifier: Option<String>,
     /// Refresh token.
     pub refresh_token: Option<String>,
+    /// RFC 8628 device code.
+    pub device_code: Option<String>,
     /// Requested scopes, when the request narrowed them.
     pub scope: Option<Vec<String>>,
     /// RFC 8707 resource.
@@ -182,6 +202,7 @@ impl TokenRequest {
             client_secret: non_empty(&form.client_secret),
             code_verifier: non_empty(&form.code_verifier),
             refresh_token: non_empty(&form.refresh_token),
+            device_code: non_empty(&form.device_code),
             scope: form.scope.as_deref().map(parse_scope),
             resource: non_empty(&form.resource),
             authorization_details,
@@ -203,6 +224,11 @@ impl TokenRequest {
                 }
             }
             GrantType::ClientCredentials => {}
+            GrantType::DeviceCode => {
+                if request.device_code.is_none() {
+                    return Err(TokenErrorCode::InvalidRequest);
+                }
+            }
         }
 
         Ok(request)

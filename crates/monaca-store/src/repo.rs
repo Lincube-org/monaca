@@ -12,7 +12,7 @@ use monaca_audit::{
 use monaca_types::{AccountId, AgentId, GrantId, KeyId, OrgId, RoleId, TypedId, WebhookId};
 use serde_json::Value;
 use sqlx::{FromRow, PgConnection};
-use time::OffsetDateTime;
+use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 
 use crate::provision::{OrgRow, TenantRow};
@@ -98,6 +98,58 @@ pub struct UsageSummaryRow {
 pub struct DcrPolicyRow {
     /// Whether `POST /t/{tenant}/oauth2/register` requires an Initial Access Token.
     pub require_initial_access_token: bool,
+}
+
+/// One RFC 8628 device authorization.
+#[derive(Debug, Clone, FromRow)]
+pub struct DeviceAuthorizationRow {
+    /// Row id.
+    pub id: Uuid,
+    /// SHA-256 of the device code; the plaintext is never stored.
+    pub device_code_hash: String,
+    /// The short code the user enters.
+    pub user_code: String,
+    /// The `tenant.clients.id` that started the flow.
+    pub client_id: Uuid,
+    /// Scopes requested by the device.
+    pub scope: Vec<String>,
+    /// `pending` | `approved` | `denied` | `consumed`.
+    pub status: String,
+    /// The approving account, once approved.
+    pub account_id: Option<Uuid>,
+    /// The organization carried by the eventual token.
+    pub org_id: Option<Uuid>,
+    /// The browser session that approved it, when one exists.
+    pub session_id: Option<Uuid>,
+    /// When the user approved it.
+    pub auth_time: Option<OffsetDateTime>,
+    /// Minimum seconds between polls.
+    pub interval_secs: i32,
+    /// Last poll, for RFC 8628 `slow_down`.
+    pub last_polled_at: Option<OffsetDateTime>,
+    /// Absolute expiry.
+    pub expires_at: OffsetDateTime,
+    /// Creation time.
+    pub created_at: OffsetDateTime,
+}
+
+/// The outcome of polling one device code.
+#[derive(Debug)]
+pub enum DevicePoll {
+    /// No such code, or a different client tried to redeem it.
+    NotFound,
+    /// The user has not acted yet.
+    Pending,
+    /// The device is polling faster than the advertised interval.
+    SlowDown,
+    /// The user refused.
+    Denied,
+    /// The code expired.
+    Expired,
+    /// The code was already redeemed.
+    Consumed,
+    /// Approved; the row is now consumed and can mint tokens.
+    Approved(DeviceAuthorizationRow),
 }
 
 /// The tenant's hosted sign-in switches (§6.1 sign-in experience).
@@ -5065,6 +5117,183 @@ impl Store {
 
         tx.commit().await?;
         Ok(row)
+    }
+
+    /// Insert one RFC 8628 device authorization.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn insert_device_authorization(
+        &self,
+        tenant: &TenantRow,
+        device_code_hash: &str,
+        user_code: &str,
+        client_id: Uuid,
+        scope: &[String],
+        interval_secs: i32,
+        expires_at: OffsetDateTime,
+    ) -> Result<DeviceAuthorizationRow, StoreError> {
+        let pool = self.tenant_pool(&tenant.db_name).await?;
+        Ok(sqlx::query_as::<_, DeviceAuthorizationRow>(
+            "INSERT INTO tenant.device_authorizations
+               (id, device_code_hash, user_code, client_id, scope, interval_secs, expires_at)
+             VALUES ($1,$2,$3,$4,$5,$6,$7)
+             RETURNING id, device_code_hash, user_code, client_id, scope, status, account_id,
+                       org_id, session_id, auth_time, interval_secs, last_polled_at, expires_at,
+                       created_at",
+        )
+        .bind(Uuid::now_v7())
+        .bind(device_code_hash)
+        .bind(user_code)
+        .bind(client_id)
+        .bind(scope)
+        .bind(interval_secs)
+        .bind(expires_at)
+        .fetch_one(&pool)
+        .await?)
+    }
+
+    /// The pending authorization for a user-entered code.
+    pub async fn device_authorization_by_user_code(
+        &self,
+        tenant: &TenantRow,
+        user_code: &str,
+    ) -> Result<Option<DeviceAuthorizationRow>, StoreError> {
+        let pool = self.tenant_pool(&tenant.db_name).await?;
+        Ok(sqlx::query_as::<_, DeviceAuthorizationRow>(
+            "SELECT id, device_code_hash, user_code, client_id, scope, status, account_id,
+                    org_id, session_id, auth_time, interval_secs, last_polled_at, expires_at,
+                    created_at
+             FROM tenant.device_authorizations WHERE user_code = $1",
+        )
+        .bind(user_code)
+        .fetch_optional(&pool)
+        .await?)
+    }
+
+    /// Approve a pending user code for `account_id`/`org_id`.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn approve_device_authorization(
+        &self,
+        tenant: &TenantRow,
+        user_code: &str,
+        account_id: Uuid,
+        org_id: Uuid,
+        session_id: Option<Uuid>,
+        now: OffsetDateTime,
+    ) -> Result<Option<DeviceAuthorizationRow>, StoreError> {
+        let pool = self.tenant_pool(&tenant.db_name).await?;
+        Ok(sqlx::query_as::<_, DeviceAuthorizationRow>(
+            "UPDATE tenant.device_authorizations
+             SET status = 'approved', account_id = $2, org_id = $3, session_id = $4,
+                 auth_time = $5
+             WHERE user_code = $1 AND status = 'pending' AND expires_at > $5
+             RETURNING id, device_code_hash, user_code, client_id, scope, status, account_id,
+                       org_id, session_id, auth_time, interval_secs, last_polled_at, expires_at,
+                       created_at",
+        )
+        .bind(user_code)
+        .bind(account_id)
+        .bind(org_id)
+        .bind(session_id)
+        .bind(now)
+        .fetch_optional(&pool)
+        .await?)
+    }
+
+    /// Refuse a pending user code.
+    pub async fn deny_device_authorization(
+        &self,
+        tenant: &TenantRow,
+        user_code: &str,
+        now: OffsetDateTime,
+    ) -> Result<Option<DeviceAuthorizationRow>, StoreError> {
+        let pool = self.tenant_pool(&tenant.db_name).await?;
+        Ok(sqlx::query_as::<_, DeviceAuthorizationRow>(
+            "UPDATE tenant.device_authorizations
+             SET status = 'denied'
+             WHERE user_code = $1 AND status = 'pending' AND expires_at > $2
+             RETURNING id, device_code_hash, user_code, client_id, scope, status, account_id,
+                       org_id, session_id, auth_time, interval_secs, last_polled_at, expires_at,
+                       created_at",
+        )
+        .bind(user_code)
+        .bind(now)
+        .fetch_optional(&pool)
+        .await?)
+    }
+
+    /// Poll a device code, enforcing RFC 8628's interval and single-use rules in one transaction.
+    pub async fn poll_device_authorization(
+        &self,
+        tenant: &TenantRow,
+        device_code_hash: &str,
+        client_id: Uuid,
+        now: OffsetDateTime,
+    ) -> Result<DevicePoll, StoreError> {
+        let pool = self.tenant_pool(&tenant.db_name).await?;
+        let mut tx = pool.begin().await?;
+        let row = sqlx::query_as::<_, DeviceAuthorizationRow>(
+            "SELECT id, device_code_hash, user_code, client_id, scope, status, account_id,
+                    org_id, session_id, auth_time, interval_secs, last_polled_at, expires_at,
+                    created_at
+             FROM tenant.device_authorizations WHERE device_code_hash = $1 FOR UPDATE",
+        )
+        .bind(device_code_hash)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let Some(row) = row else {
+            tx.rollback().await?;
+            return Ok(DevicePoll::NotFound);
+        };
+        if row.client_id != client_id {
+            tx.rollback().await?;
+            return Ok(DevicePoll::NotFound);
+        }
+        if row.expires_at <= now {
+            tx.rollback().await?;
+            return Ok(DevicePoll::Expired);
+        }
+        match row.status.as_str() {
+            "approved" => {
+                sqlx::query(
+                    "UPDATE tenant.device_authorizations SET status = 'consumed' WHERE id = $1",
+                )
+                .bind(row.id)
+                .execute(&mut *tx)
+                .await?;
+                tx.commit().await?;
+                Ok(DevicePoll::Approved(row))
+            }
+            "denied" => {
+                tx.rollback().await?;
+                Ok(DevicePoll::Denied)
+            }
+            "consumed" => {
+                tx.rollback().await?;
+                Ok(DevicePoll::Consumed)
+            }
+            "pending" => {
+                let too_soon = row.last_polled_at.is_some_and(|last| {
+                    last + Duration::seconds(row.interval_secs as i64) > now
+                });
+                if too_soon {
+                    tx.rollback().await?;
+                    return Ok(DevicePoll::SlowDown);
+                }
+                sqlx::query(
+                    "UPDATE tenant.device_authorizations SET last_polled_at = $2 WHERE id = $1",
+                )
+                .bind(row.id)
+                .bind(now)
+                .execute(&mut *tx)
+                .await?;
+                tx.commit().await?;
+                Ok(DevicePoll::Pending)
+            }
+            _ => {
+                tx.rollback().await?;
+                Ok(DevicePoll::NotFound)
+            }
+        }
     }
 
     /// Replace the editable fields of a client; false when the row does not exist.
