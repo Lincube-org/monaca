@@ -1286,8 +1286,20 @@ the administrator pasted it, so metadata signing is not verified.
   `expired_token`, and redemption is single-use and client-bound.
 - Discovery advertises `registration_endpoint`, `device_authorization_endpoint` and the
   device-code grant; migrations `tenant_60` and `tenant_61` add the policy/quota and device tables.
+- **API keys (R5-04)**: `POST /v1/api-keys` mints a `mon_<id>_<secret>` credential against an
+  `akey_<id>` resource, `POST /v1/api-keys/{key}/rotate` replaces the secret while keeping the id,
+  name, scopes and audit history, and `DELETE` revokes immediately — the lookup is a primary-key
+  read per request, so there is no token cache to outlive a revoke. The secret is stored only as a
+  SHA-256 digest, so a lost key is rotated rather than recovered. A key is a **ceiling, not a
+  grant**: its `access` (`read` < `write` < `full`) and `scopes` are compared against the owning
+  account's live roles on every request and the weaker wins, so narrowing a role narrows every key
+  that account holds without touching the keys. A tenant-owned key (`account_id: null`, minted by
+  an automation client) stands on its own tier, which cannot exceed the client credential that
+  created it. The credential carries no tenant, so `X-Monaca-Tenant` names one when the deployment
+  has several; without it the key id itself locates the row.
 - Verification: `rust.yml` green on Linux/Windows builds, nextest, codegen and e2e; the
-  `e2e-suite` F16/F17 tiers 1–2 pass against the HK deployment (20/20).
+  `e2e-suite` F16/F17 tiers 1–2 pass against the HK deployment (20/20), and F22 (API keys) passes
+  11/11.
 
 ## Batch P — domestic enterprise access
 

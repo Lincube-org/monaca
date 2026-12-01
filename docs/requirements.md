@@ -143,7 +143,7 @@
 | R5-01 | Cedar 策略引擎（组织级版本化策略集，进 napi 与 server） | **刻意留空**（`crates/monaca-policy/src/lib.rs:34-38`）；`policies` 表已建无人读（`crates/monaca-store/migrations/org.sql:101`）。M1 计划 | P1 | 策略变更→下一请求生效；负向：默认拒绝、策略绕过路径不存在；proptest 覆盖 |
 | R5-02 | 资源实例级 RBAC/ABAC（超出 scope+resource indicator） | 业务授权仅到 OAuth scope/resource（`crates/monaca-server/src/resources.rs`） | P1 | 实例级允许/拒绝可演示；与 R5-01 协同 |
 | R5-03 | 管理 API 细粒度权限（超越 read/write/admin 三层） | roadmap 自认 known limit | P2 | 按资源族授权；负向：越权族 403 |
-| R5-04 | API key（面向自动化/开发者，区别于 client secret） | 无 api_key 表（migrations 零匹配）。M2 计划 | P1 | 创建/轮换/吊销/范围限定；负向：吊销后立即 401 |
+| R5-04 | API key（面向自动化/开发者，区别于 client secret） | **已实现**（`tenant_65` 新增 `tenant.api_keys`；`POST/GET /v1/api-keys`、`POST /v1/api-keys/{key}/rotate`、`GET/DELETE /v1/api-keys/{key}`）。凭据形如 `mon_<id>_<secret>`，资源 id 形如 `akey_<id>`，只存 secret 的 SHA-256，明文仅创建/轮换时返回一次。**key 是上限不是授权**：`access`（read<write<full）与 `scopes` 每次请求都与所属账户的**实时**角色取较弱者，因此收回角色即刻收窄该账户所有 key；由自动化 client 创建的租户级 key（`account_id: null`）自成一级，但不会超过创建它的 client 凭据。吊销是每次请求的主键读，立即生效。凭据不含租户，多租户部署用 `X-Monaca-Tenant` 指定，缺省时以 key id 定位 | P1 | 创建/轮换/吊销/范围限定；负向：吊销后立即 401。**已验收**：HK `e2e-suite` F22 tier 1–2 共 11/11 通过 |
 
 ### R6 Agent 授权层（差异化兑现）
 
