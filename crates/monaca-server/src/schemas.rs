@@ -427,3 +427,27 @@ pub struct RotatedApiKeyView {
     /// The new one-time plaintext.
     pub key: String,
 }
+
+/// `GET /v1/resources` row, and the `GET`/`PATCH` shape.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct ResourceView {
+    /// The resource id.
+    pub id: String,
+    /// A human label.
+    pub name: String,
+    /// The audience identifier a token names in `resource`.
+    pub identifier: String,
+    /// The scopes this resource defines.
+    pub scopes: Vec<String>,
+    /// Unix-seconds creation time.
+    pub created_at: i64,
+}
+
+/// `GET /v1/resources`.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct ResourceList {
+    /// The registered resources.
+    pub items: Vec<ResourceView>,
+    /// Cursor for the next page; always `null`.
+    pub next: Option<String>,
+}

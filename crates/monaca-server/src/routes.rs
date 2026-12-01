@@ -38,6 +38,9 @@ use crate::state::AppState;
         crate::api_keys::get_api_key,
         crate::api_keys::rotate_api_key,
         crate::api_keys::revoke_api_key,
+        crate::resources::list_resources,
+        crate::resources::get_resource,
+        crate::resources::update_resource,
         crate::management::update_rate_limits,
         crate::management::get_me,
         crate::management::get_tenant,
@@ -128,6 +131,10 @@ use crate::state::AppState;
         crate::schemas::CreatedApiKeyView,
         crate::schemas::RotatedApiKeyView,
         crate::api_keys::CreateApiKeyBody,
+        crate::schemas::ResourceView,
+        crate::schemas::ResourceList,
+        crate::resources::CreateResourceBody,
+        crate::resources::UpdateResourceBody,
         ReadyResponse
     ))
 )]

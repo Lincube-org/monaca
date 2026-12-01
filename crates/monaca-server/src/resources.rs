@@ -23,7 +23,7 @@ use crate::management::{authorize_admin, authorize_admin_read, ts};
 use crate::state::AppState;
 
 /// The body of `POST /v1/resources`.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
 pub struct CreateResourceBody {
     /// Human-readable name.
     pub name: String,
@@ -35,7 +35,7 @@ pub struct CreateResourceBody {
 }
 
 /// The body of `PATCH /v1/resources/{resource}`; absent fields keep their value.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
 pub struct UpdateResourceBody {
     /// New display name.
     pub name: Option<String>,
@@ -93,6 +93,15 @@ pub async fn create_resource(
 }
 
 /// `GET /v1/resources` — every registered resource.
+#[utoipa::path(
+    get,
+    path = "/v1/resources",
+    tag = "management",
+    summary = "List API resources",
+    responses(
+        (status = 200, description = "The registered resources.", body = crate::schemas::ResourceList)
+    )
+)]
 pub async fn list_resources(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -104,6 +113,17 @@ pub async fn list_resources(
 }
 
 /// `GET /v1/resources/{resource}`.
+#[utoipa::path(
+    get,
+    path = "/v1/resources/{resource}",
+    tag = "management",
+    summary = "Read one API resource",
+    params(("resource" = String, Path, description = "The resource id")),
+    responses(
+        (status = 200, description = "The resource.", body = crate::schemas::ResourceView),
+        (status = 404, description = "No such resource.")
+    )
+)]
 pub async fn get_resource(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -115,6 +135,19 @@ pub async fn get_resource(
 }
 
 /// `PATCH /v1/resources/{resource}` — rename it or replace its scope set.
+#[utoipa::path(
+    patch,
+    path = "/v1/resources/{resource}",
+    tag = "management",
+    summary = "Update an API resource",
+    params(("resource" = String, Path, description = "The resource id")),
+    request_body = UpdateResourceBody,
+    responses(
+        (status = 200, description = "The updated resource.", body = crate::schemas::ResourceView),
+        (status = 400, description = "No field present, or a malformed name or scope."),
+        (status = 404, description = "No such resource.")
+    )
+)]
 pub async fn update_resource(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
