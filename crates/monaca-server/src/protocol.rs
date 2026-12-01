@@ -738,6 +738,10 @@ const UNGOVERNED_SCOPES: &[&str] = &[
     "openid",
     "profile",
     "email",
+    // `phone` is a standard OIDC scope (OIDC Core §5.4), so it names a claim the account itself
+    // owns rather than an API permission. Governing it by role would mean a user cannot read their
+    // own number; the account must have proved the number for the claim to exist at all.
+    "phone",
     "offline_access",
     "monaca:admin",
 ];
