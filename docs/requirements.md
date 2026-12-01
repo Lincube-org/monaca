@@ -108,7 +108,7 @@
 | 编号 | 需求 | 现状与证据 | 优先级 | 验收要点 |
 |---|---|---|---|---|
 | R2-01 | 会话空闲超时（sliding expiration） | 已实现（`tenant_59` `session_idle_timeout_secs` + `sessions.idle_expires_at`、活跃请求滑动续期受绝对 `expires_at` 封顶、到期冻结防复活） | P0 | 空闲超阈值后会话失效、refresh 被拒；活跃会话滑动续期；负向：篡改 last_seen 不延长绝对上限 |
-| R2-02 | 手机号作为账户标识符 + 短信验证码登录 | 刻意删除（§2.3）；SMS 仅验证通道 | P0(国内)/P3 | 需 ADR 推翻 `tenant_49` 决策；手机号注册/登录/换绑全流程；负向：未验证手机号不能登录、撞库限流 |
+| R2-02 | 手机号作为账户标识符 + 短信验证码登录 | **已实现**（ADR-0005 推翻 `tenant_49`）：`account_identifiers` 恢复 `phone` kind，值统一 E.164，只在短信码兑换成功后写入（`verified_at` 恒有值）；`phone_sign_in_enabled` 与 `sign_up_identifiers` 里的 `phone` 是两个独立开关；手机号首次账户用 RFC 2606 保留的 `{e164}@phone.invalid` 占位地址；换绑只走登录态下的 `/account/phone/verify`，撞号 409 | P0(国内) | 手机号注册/登录/换绑全流程；负向：未验证手机号不能登录、裸号码被拒、撞号 409 |
 | R2-03 | 中国生态社交 provider：微信（扫码/公众号）、钉钉、飞书、企业微信 | 已实现：`wechat_qr` / `wechat_mp` / `feishu` / `wecom` / `dingtalk` 五个 preset（各自授权参数、token 形态、userinfo 字段映射）；微信无邮箱断言，用 RFC 2606 保留的 `{subject}@{provider}.invalid` 占位地址作为账户键。批次 P | P0(国内) | 各 provider 走通绑定三策略；负向：伪造 code/错 state 被拒（对齐批次 E 标准） |
 | R2-04 | 自适应/风险驱动认证（异常 IP/设备触发 MFA） | 不存在 | P2 | 风险信号触发 step-up（依赖 R1-05）；负向：低风险不打扰 |
 | R2-05 | 泄露密码库校验（HIBP k-anonymity 或本地库） | 密码策略已有，泄露库校验无 | P2 | 命中泄露库的密码被拒且不明文外泄查询 |
@@ -254,7 +254,7 @@ P2/P3 项不预排批次，随相邻批次顺带或单独立项。
 
 1. **目标市场**：国内（手机号+微信/钉钉/飞书为准入）还是海外企业（SCIM/LDAP/SAML IdP 为准入）？决定批次 P 走哪条轨，以及 R2-02 是否推翻 `tenant_49` 决策。
 2. **存量协议定位**：SAML IdP、LDAP/AD、CAS 均不在 M0–M4 计划内。"通用统一认证基座"是否必须覆盖存量系统？若是，需要修订 architecture.md（走 ADR），而非仅排批次。
-3. **手机号标识符**：批次 I 刚以迁移报错的方式删除 phone kind。重新引入是定位反转，需要 ADR 说明理由与迁移路径。
+3. **手机号标识符**：批次 I 刚以迁移报错的方式删除 phone kind。重新引入是定位反转，需要 ADR 说明理由与迁移路径。**已解决**：ADR-0005 接受该反转，`tenant_64` 恢复 kind 并明确了身份模型（标识符而非属性、E.164、验证后才写入、注册与登录分离、不按邮箱合并）。
 4. **IdP-initiated SSO**：现状刻意拒绝且有安全论证。若企业客户要求，需要设计受控开关而非简单放开。
 5. **一致性认证投入**：OpenID conformance suite 需要公网可达的部署与持续维护，是否纳入 M1 验收。
 6. **多集群/数据驻留**：clusters 表已建但无工具。是否有真实客户诉求，还是维持单集群+备份方案。

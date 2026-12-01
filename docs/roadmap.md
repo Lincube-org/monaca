@@ -1289,7 +1289,24 @@ the administrator pasted it, so metadata signing is not verified.
 - Verification: `rust.yml` green on Linux/Windows builds, nextest, codegen and e2e; the
   `e2e-suite` F16/F17 tiers 1–2 pass against the HK deployment (20/20).
 
-## Batch P — domestic enterprise access (partial)
+## Batch P — domestic enterprise access
+
+- **Phone as a sign-in identifier (R2-02)**: ADR-0005 overturns ADR-0003 §1. A phone number is a
+  first-class identifier in `account_identifiers` (`kind='phone'`, E.164), written only after an
+  SMS code was redeemed for that exact number, so there is no unverified state. `phone_sign_in_enabled`
+  and `phone` in `sign_up_identifiers` are separate switches: the first signs in an existing
+  account, the second creates one. A phone-first account is addressed by the reserved placeholder
+  `{e164}@phone.invalid`, which keeps the "one unique addressing key" invariant without a nullable
+  primary email. A phone sign-in never merges accounts by a matching email — binding is
+  `POST …/account/phone/verify` under a session, and it answers `409` when the number already
+  reaches another account. `id_token` and `userinfo` carry `phone_number` and
+  `phone_number_verified`; discovery advertises both (and the `phone` scope) only when the tenant
+  enables phone sign-in.
+- Migration `tenant_64` re-adds the kind, the verified-not-null check, the one-phone-per-account
+  index, `phone_sign_in_enabled`, the widened `sign_up_identifiers` check and the `phone_sign_in`
+  verification purpose.
+- Verification: `rust.yml` green on Linux/Windows builds, nextest, codegen and e2e; the
+  `e2e-suite` F36 tiers 1–2 run against a `MONACA_ENV=ci` instance on the HK host.
 
 - **China delivery providers (R9-01)**: `aliyun_sms`, `aliyun_dm`, `tencent_sms` and `tencent_ses`
   join `http`/`smtp`/`twilio`. Aliyun requests carry an `ACS3-HMAC-SHA256` `Authorization` over a
