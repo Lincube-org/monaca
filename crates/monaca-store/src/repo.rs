@@ -782,6 +782,54 @@ impl ApiKeyRow {
     }
 }
 
+/// An API key together with its stored secret digest.
+///
+/// Separate from [`ApiKeyRow`] so the digest never rides along on a listing: only the
+/// authentication path reads this shape.
+#[derive(Debug, Clone, FromRow)]
+pub struct ApiKeySecretRow {
+    /// Row id.
+    pub id: Uuid,
+    /// The public half of the credential.
+    pub key_id: String,
+    /// A human label.
+    pub name: String,
+    /// The owning account.
+    pub account_id: Uuid,
+    /// The scope ceiling.
+    pub scopes: Vec<String>,
+    /// The management tier ceiling.
+    pub access: String,
+    /// When the key stops working, if it ever does.
+    pub expires_at: Option<OffsetDateTime>,
+    /// When the key was last presented.
+    pub last_used_at: Option<OffsetDateTime>,
+    /// When the key was revoked, if it was.
+    pub revoked_at: Option<OffsetDateTime>,
+    /// When the key was created.
+    pub created_at: OffsetDateTime,
+    /// The lowercase hex SHA-256 of the secret half.
+    pub secret_hash: String,
+}
+
+impl ApiKeySecretRow {
+    /// The public view, without the digest.
+    pub fn key(&self) -> ApiKeyRow {
+        ApiKeyRow {
+            id: self.id,
+            key_id: self.key_id.clone(),
+            name: self.name.clone(),
+            account_id: self.account_id,
+            scopes: self.scopes.clone(),
+            access: self.access.clone(),
+            expires_at: self.expires_at,
+            last_used_at: self.last_used_at,
+            revoked_at: self.revoked_at,
+            created_at: self.created_at,
+        }
+    }
+}
+
 /// One claimable outbox mail row (§6.3).
 #[derive(Debug, Clone, FromRow)]
 pub struct OutboxMailRow {    /// `outbox.id`, also sent to the provider so a retry can be de-duplicated.
@@ -7378,9 +7426,9 @@ impl Store {
         &self,
         tenant: &TenantRow,
         key_id: &str,
-    ) -> Result<Option<(ApiKeyRow, String)>, StoreError> {
+    ) -> Result<Option<ApiKeySecretRow>, StoreError> {
         let pool = self.tenant_pool(&tenant.db_name).await?;
-        let row = sqlx::query_as::<_, (ApiKeyRow, String)>(
+        let row = sqlx::query_as::<_, ApiKeySecretRow>(
             "SELECT id, key_id, name, account_id, scopes, access, expires_at, last_used_at,
                     revoked_at, created_at, secret_hash
              FROM tenant.api_keys

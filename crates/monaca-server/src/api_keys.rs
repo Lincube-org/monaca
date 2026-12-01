@@ -159,12 +159,16 @@ pub async fn principal_from_key(
     // the `X-Monaca-Tenant` header, or from the single active tenant on a single-tenant host.
     let tenant = tenant_for_key(state, headers).await?;
 
-    let Some((row, stored_hash)) = state.store.api_key_by_id(&tenant, key_id).await? else {
+    let Some(found) = state.store.api_key_by_id(&tenant, key_id).await? else {
         return Err(ApiError::problem(kinds::UNAUTHORIZED, "the token is malformed"));
     };
+    let row = found.key();
 
     // Constant-time: a mismatch must not reveal how much of the secret was right.
-    if !constant_time_eq(monaca_crypto::hash_secret(secret).as_bytes(), stored_hash.as_bytes()) {
+    if !constant_time_eq(
+        monaca_crypto::hash_secret(secret).as_bytes(),
+        found.secret_hash.as_bytes(),
+    ) {
         return Err(ApiError::problem(kinds::UNAUTHORIZED, "the token is malformed"));
     }
 
