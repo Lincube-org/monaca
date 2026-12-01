@@ -371,6 +371,11 @@ const TENANT: &[(i64, &str, &str)] = &[
         "China social providers (Batch P)",
         include_str!("../migrations/tenant_62.sql"),
     ),
+    (
+        63,
+        "China delivery providers (Batch P)",
+        include_str!("../migrations/tenant_63.sql"),
+    ),
 ];
 
 /// The org template (§5.7). Applied to a fresh `org_<oshort>` schema and replayed on every
@@ -601,11 +606,11 @@ mod tests {
     }
 
     #[test]
-    fn tenant_migrations_are_sequential_through_62() {
+    fn tenant_migrations_are_sequential_through_63() {
         for (idx, (version, _, _)) in TENANT.iter().enumerate() {
             assert_eq!(*version, (idx + 1) as i64);
         }
-        assert_eq!(TENANT.last().map(|t| t.0), Some(62));
+        assert_eq!(TENANT.last().map(|t| t.0), Some(63));
         assert!(TENANT[57].2.contains("client_assertion_replays"));
         assert!(TENANT[57].2.contains("is_active"));
         assert!(TENANT[58].2.contains("session_idle_timeout_secs"));

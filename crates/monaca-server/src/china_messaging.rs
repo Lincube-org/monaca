@@ -487,7 +487,7 @@ async fn send_aliyun(
     if !status.is_success() {
         return Err(format!(
             "{action} answered {status} for connector {}: {text}",
-            connector.connector_id
+            connector.channel
         ));
     }
     // Aliyun answers 200 with a `Code` that is not `OK` for some rejections.
@@ -608,7 +608,7 @@ async fn send_tencent(
     if !status.is_success() {
         return Err(format!(
             "{action} answered {status} for connector {}: {text}",
-            connector.connector_id
+            connector.channel
         ));
     }
     if let Ok(document) = serde_json::from_str::<Value>(&text)
