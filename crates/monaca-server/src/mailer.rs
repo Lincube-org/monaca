@@ -20,9 +20,6 @@ use tokio::time::MissedTickBehavior;
 use crate::delivery;
 use crate::state::AppState;
 
-/// How often a worker looks for new messages.
-const POLL_INTERVAL: Duration = Duration::from_secs(5);
-
 /// How long one tick may keep *starting* tenant visits. Visits already running finish within one
 /// [`delivery::DELIVERY_TIMEOUT`], so a tick is bounded by this plus that timeout, instead of by
 /// the tenant count.
@@ -41,7 +38,7 @@ const MAX_ATTEMPTS: i32 = 5;
 /// graceful shutdown does not leave a detached sender behind.
 pub fn spawn(state: Arc<AppState>) {
     tokio::spawn(async move {
-        let mut ticker = tokio::time::interval(POLL_INTERVAL);
+        let mut ticker = tokio::time::interval(state.config.mailer_poll_interval);
         ticker.set_missed_tick_behavior(MissedTickBehavior::Delay);
         let mut cursor = 0usize;
         loop {

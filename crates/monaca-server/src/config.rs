@@ -119,6 +119,10 @@ pub struct Config {
     /// Tenant visits the mailer runs at once (`MONACA_MAILER_TENANT_CONCURRENCY`, 8). Bounded to
     /// 1–32; the poller's connection reservation is this value × `MONACA_MAILER_POOL_SIZE`.
     pub mailer_tenant_concurrency: usize,
+    /// How often the mailer looks for new messages (`MONACA_MAILER_POLL_SECS`, 5). Dev/CI may
+    /// shorten it so an acceptance run does not have to wait a full production interval;
+    /// production always uses 5 s.
+    pub mailer_poll_interval: Duration,
     /// A dev/CI-only DNS TXT resolver endpoint (`MONACA_DOMAIN_TXT_ENDPOINT`). When set, custom
     /// domain verification asks `{endpoint}?name=<record>` for `{"records":[…]}` instead of the
     /// system resolver. Ignored in production, where only real DNS can prove ownership.
@@ -336,6 +340,16 @@ impl Config {
                 .and_then(|value| value.parse::<usize>().ok())
                 .unwrap_or(8)
                 .clamp(1, 32),
+            mailer_poll_interval: if matches!(environment.as_str(), "dev" | "ci") {
+                Duration::from_secs(
+                    env("MONACA_MAILER_POLL_SECS")
+                        .and_then(|value| value.parse::<u64>().ok())
+                        .unwrap_or(5)
+                        .clamp(1, 300),
+                )
+            } else {
+                Duration::from_secs(5)
+            },
             domain_txt_endpoint: matches!(environment.as_str(), "dev" | "ci")
                 .then(|| env("MONACA_DOMAIN_TXT_ENDPOINT"))
                 .flatten(),
@@ -577,6 +591,7 @@ mod tests {
             ],
             ip_rate_limit_per_minute: 600,
             mailer_tenant_concurrency: 8,
+            mailer_poll_interval: Duration::from_secs(5),
             domain_txt_endpoint: None,
             domain_cache_refresh: Duration::from_secs(5),
             domain_recheck_interval: Duration::from_secs(86_400),

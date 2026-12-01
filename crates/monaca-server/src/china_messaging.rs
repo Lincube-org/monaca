@@ -73,9 +73,7 @@ pub fn validate_endpoint(provider: &str, endpoint: &str, production: bool) -> Re
     };
     let url = reqwest::Url::parse(endpoint)
         .map_err(|_| "the endpoint must be an absolute URL".to_owned())?;
-    let host = url
-        .host_str()
-        .ok_or_else(|| "the endpoint must carry a host".to_owned())?;
+    let host = host_header(&url)?;
     if production {
         if url.scheme() != "https" {
             return Err(format!("the {provider} endpoint must be https in production"));
@@ -187,6 +185,21 @@ fn hmac_sha256(key: &[u8], message: &[u8]) -> Vec<u8> {
     let mut mac = HmacSha256::new_from_slice(key).expect("HMAC accepts any key length");
     mac.update(message);
     mac.finalize().into_bytes().to_vec()
+}
+
+/// The value the `Host` header carries for a URL: the host alone on the scheme's default port,
+/// `host:port` otherwise. Signing must use this exact string, because the vendor rebuilds the
+/// canonical request from the header it received.
+fn host_header(url: &reqwest::Url) -> Result<String, String> {
+    let host = host_header(&url)?;
+    match url.port() {
+        Some(port) if !is_default_port(url.scheme(), port) => Ok(format!("{host}:{port}")),
+        _ => Ok(host.to_owned()),
+    }
+}
+
+fn is_default_port(scheme: &str, port: u16) -> bool {
+    matches!((scheme, port), ("http", 80) | ("https", 443))
 }
 
 /// RFC 3986 percent-encoding: everything except `A-Z a-z 0-9 - _ . ~`.
@@ -364,9 +377,7 @@ async fn aliyun_sms(
     let body = form_body(&pairs);
     let url = reqwest::Url::parse(&connector.endpoint)
         .map_err(|_| "the Aliyun endpoint is malformed".to_owned())?;
-    let host = url
-        .host_str()
-        .ok_or_else(|| "the Aliyun endpoint has no host".to_owned())?;
+    let host = host_header(&url)?;
     let now = OffsetDateTime::now_utc();
     let date = now
         .format(&Rfc3339)
@@ -433,9 +444,7 @@ async fn aliyun_dm(
     let body = form_body(&pairs);
     let url = reqwest::Url::parse(&connector.endpoint)
         .map_err(|_| "the Aliyun endpoint is malformed".to_owned())?;
-    let host = url
-        .host_str()
-        .ok_or_else(|| "the Aliyun endpoint has no host".to_owned())?;
+    let host = host_header(&url)?;
     let date = OffsetDateTime::now_utc()
         .format(&Rfc3339)
         .map_err(|_| "could not format the request date".to_owned())?;
@@ -562,9 +571,7 @@ async fn send_tencent(
 ) -> Result<String, String> {
     let url = reqwest::Url::parse(&connector.endpoint)
         .map_err(|_| "the Tencent endpoint is malformed".to_owned())?;
-    let host = url
-        .host_str()
-        .ok_or_else(|| "the Tencent endpoint has no host".to_owned())?;
+    let host = host_header(&url)?;
     let body = serde_json::to_string(payload)
         .map_err(|err| format!("could not serialise the {action} payload: {err}"))?;
     let timestamp = OffsetDateTime::now_utc().unix_timestamp();
