@@ -28,7 +28,7 @@ const MAX_REDIRECT_URIS: usize = 32;
 const MAX_POST_LOGOUT_URIS: usize = 32;
 
 /// The body of `POST /t/{tenant}/oauth2/register`.
-#[derive(Debug, Default, Deserialize)]
+#[derive(Debug, Default, Deserialize, utoipa::ToSchema)]
 pub struct RegisterRequest {
     /// Where authorization codes may be sent.
     pub redirect_uris: Option<Vec<String>>,
@@ -47,6 +47,7 @@ pub struct RegisterRequest {
     /// `web` or `native`; accepted for RFC 7591 compatibility.
     pub application_type: Option<String>,
     /// Reserved for `private_key_jwt`; not supported through DCR yet.
+    #[schema(value_type = Option<Object>)]
     pub jwks: Option<Value>,
     /// Reserved for `private_key_jwt`; not supported through DCR yet.
     pub jwks_uri: Option<String>,
@@ -99,6 +100,7 @@ struct ValidatedRegistration {
 }
 
 /// An RFC 7591 error response; unlike the RFC 9457 problem document the management API uses.
+#[derive(Debug)]
 pub struct DcrError {
     status: StatusCode,
     error: &'static str,
@@ -192,7 +194,10 @@ pub async fn register(
         .enforce_ip_rate_limit(client_ip.0, "register")
         .await
         .map_err(|_| DcrError::rate_limited(60))?;
-    let tenant = state.tenant(&tenant_slug).await.map_err(|_| DcrError::not_found())?;
+    let tenant = state
+        .tenant(&tenant_slug)
+        .await
+        .map_err(|_| DcrError::not_found())?;
 
     let validated = validate(&body)?;
     let (secret, secret_phc) = match validated.token_auth_method {
@@ -317,7 +322,9 @@ fn validate(body: &RegisterRequest) -> Result<ValidatedRegistration, DcrError> {
             )));
         }
     }
-    if grant_types.iter().any(|grant| grant == "authorization_code")
+    if grant_types
+        .iter()
+        .any(|grant| grant == "authorization_code")
         && !response_types.iter().any(|response| response == "code")
     {
         return Err(DcrError::invalid_client_metadata(
@@ -358,13 +365,19 @@ fn validate(body: &RegisterRequest) -> Result<ValidatedRegistration, DcrError> {
         "redirect_uris",
         MAX_REDIRECT_URIS,
     )?;
-    if grant_types.iter().any(|grant| grant == "authorization_code") && redirect_uris.is_empty() {
+    if grant_types
+        .iter()
+        .any(|grant| grant == "authorization_code")
+        && redirect_uris.is_empty()
+    {
         return Err(DcrError::invalid_client_metadata(
             "redirect_uris is required for authorization_code",
         ));
     }
     let post_logout_redirect_uris = normalise_redirect_uris(
-        body.post_logout_redirect_uris.as_deref().unwrap_or_default(),
+        body.post_logout_redirect_uris
+            .as_deref()
+            .unwrap_or_default(),
         "post_logout_redirect_uris",
         MAX_POST_LOGOUT_URIS,
     )?;
@@ -473,7 +486,10 @@ mod tests {
         let validated = validate(&valid_body()).expect("valid");
         assert_eq!(validated.kind, "confidential");
         assert_eq!(validated.token_auth_method, "client_secret_basic");
-        assert_eq!(validated.grant_types, ["authorization_code", "refresh_token"]);
+        assert_eq!(
+            validated.grant_types,
+            ["authorization_code", "refresh_token"]
+        );
         assert_eq!(validated.response_types, ["code"]);
         assert_eq!(validated.redirect_uris, ["https://app.example.test/cb"]);
         assert_eq!(validated.scopes.len(), 4);

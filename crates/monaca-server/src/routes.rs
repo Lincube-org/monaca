@@ -785,10 +785,7 @@ pub fn protocol_routes() -> Router<Arc<AppState>> {
             "/t/{tenant}/oauth2/authorize",
             get(crate::protocol::authorize),
         )
-        .route(
-            "/t/{tenant}/oauth2/register",
-            post(crate::dcr::register),
-        )
+        .route("/t/{tenant}/oauth2/register", post(crate::dcr::register))
         .route("/t/{tenant}/oauth2/token", post(crate::protocol::token))
         .route(
             "/t/{tenant}/oauth2/userinfo",
