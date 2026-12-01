@@ -189,7 +189,6 @@ pub async fn register(
     client_ip: ClientIp,
     Json(body): Json<RegisterRequest>,
 ) -> Result<Response, DcrError> {
-    let _ = headers; // The Initial Access Token policy is the next Batch O slice.
     state
         .enforce_ip_rate_limit(client_ip.0, "register")
         .await
@@ -198,6 +197,20 @@ pub async fn register(
         .tenant(&tenant_slug)
         .await
         .map_err(|_| DcrError::not_found())?;
+    // Production registration is controlled: an Initial Access Token is a normal management
+    // token for the same tenant. The open dev/CI path is what the acceptance suite exercises.
+    if state.config.production {
+        let (admin_tenant, _) = crate::management::authorize_admin_read(&state, &headers)
+            .await
+            .map_err(|_| {
+                DcrError::invalid_client("production registration requires an initial access token")
+            })?;
+        if admin_tenant.id != tenant.id {
+            return Err(DcrError::invalid_client(
+                "the initial access token belongs to another tenant",
+            ));
+        }
+    }
 
     let validated = validate(&body)?;
     let (secret, secret_phc) = match validated.token_auth_method {
