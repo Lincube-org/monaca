@@ -148,6 +148,14 @@ impl DcrError {
         }
     }
 
+    fn quota_exceeded() -> Self {
+        Self {
+            status: StatusCode::FORBIDDEN,
+            error: "quota_exceeded",
+            description: "the tenant's client quota is exhausted".into(),
+        }
+    }
+
     fn server_error() -> Self {
         Self {
             status: StatusCode::INTERNAL_SERVER_ERROR,
@@ -198,8 +206,14 @@ pub async fn register(
         .await
         .map_err(|_| DcrError::not_found())?;
     // Production registration is controlled: an Initial Access Token is a normal management
-    // token for the same tenant. The open dev/CI path is what the acceptance suite exercises.
-    if state.config.production {
+    // token for the same tenant. Tenants can also require it in dev through the sign-in
+    // experience page; the open path is what the acceptance suite exercises by default.
+    let policy = state
+        .store
+        .dcr_policy(&tenant)
+        .await
+        .map_err(|_| DcrError::server_error())?;
+    if state.config.production || policy.require_initial_access_token {
         let (admin_tenant, _) = crate::management::authorize_admin_read(&state, &headers)
             .await
             .map_err(|_| {
@@ -240,9 +254,12 @@ pub async fn register(
             false,
         )
         .await
-        .map_err(|err| {
-            tracing::warn!(%err, "DCR could not insert the client");
-            DcrError::server_error()
+        .map_err(|err| match err {
+            monaca_store::StoreError::QuotaExceeded => DcrError::quota_exceeded(),
+            other => {
+                tracing::warn!(%other, "DCR could not insert the client");
+                DcrError::server_error()
+            }
         })?;
 
     let event = AuditEvent {

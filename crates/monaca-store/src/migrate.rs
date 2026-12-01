@@ -356,6 +356,11 @@ const TENANT: &[(i64, &str, &str)] = &[
         "session idle timeout and sliding expiration (M2)",
         include_str!("../migrations/tenant_59.sql"),
     ),
+    (
+        60,
+        "dynamic client registration policy and client quota (M2)",
+        include_str!("../migrations/tenant_60.sql"),
+    ),
 ];
 
 /// The org template (§5.7). Applied to a fresh `org_<oshort>` schema and replayed on every
@@ -586,11 +591,11 @@ mod tests {
     }
 
     #[test]
-    fn tenant_migrations_are_sequential_through_59() {
+    fn tenant_migrations_are_sequential_through_60() {
         for (idx, (version, _, _)) in TENANT.iter().enumerate() {
             assert_eq!(*version, (idx + 1) as i64);
         }
-        assert_eq!(TENANT.last().map(|t| t.0), Some(59));
+        assert_eq!(TENANT.last().map(|t| t.0), Some(60));
         assert!(TENANT[57].2.contains("client_assertion_replays"));
         assert!(TENANT[57].2.contains("is_active"));
         assert!(TENANT[58].2.contains("session_idle_timeout_secs"));

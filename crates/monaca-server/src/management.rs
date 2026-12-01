@@ -135,6 +135,8 @@ pub struct UsageView {
     pub users: UsageUsersView,
     /// Today's activity.
     pub daily: UsageDailyView,
+    /// The client cap; `null` is unlimited.
+    pub max_clients: Option<i64>,
     /// When the quota last changed.
     pub updated_at: String,
 }
@@ -145,6 +147,9 @@ pub struct UpdateUsageBody {
     /// Absent means "nothing to update"; `null` clears, a number sets the cap.
     #[serde(default, deserialize_with = "deserialize_optional_cap")]
     pub max_accounts: Option<Option<i64>>,
+    /// The client cap; absent leaves it alone, `null` clears it.
+    #[serde(default, deserialize_with = "deserialize_optional_cap")]
+    pub max_clients: Option<Option<i64>>,
 }
 
 /// Distinguish an absent `max_accounts` (`None`) from an explicit `null` (`Some(None)`) — plain
@@ -1317,6 +1322,8 @@ pub struct UpdateSignInExperienceBody {
     pub username_reserved_words: Option<Vec<String>>,
     /// The profile fields the sign-up form collects (`name`, `avatar`).
     pub sign_up_profile_fields: Option<Vec<String>>,
+    /// Whether dynamic client registration requires an Initial Access Token.
+    pub dcr_require_initial_access_token: Option<bool>,
     /// The CAPTCHA provider and the entrances it gates.
     pub captcha: Option<CaptchaPatch>,
     /// Consecutive wrong passwords before the identifier is refused; zero disables lockout.
@@ -1335,7 +1342,12 @@ pub async fn get_sign_in_experience(
     let (tenant, _) = authorize_admin_read(&state, &headers).await?;
     let experience = state.store.sign_in_experience(&tenant).await?;
     let branding = state.store.branding(&tenant).await?;
-    Ok(Json(sign_in_experience_json(&experience, &branding)))
+    let dcr_policy = state.store.dcr_policy(&tenant).await?;
+    Ok(Json(sign_in_experience_json(
+        &experience,
+        &branding,
+        dcr_policy.require_initial_access_token,
+    )))
 }
 
 /// `PATCH /v1/sign-in-experience` — switch hosted sign-in methods on or off (§6.2).
@@ -1376,6 +1388,7 @@ pub async fn update_sign_in_experience(
         && body.username_preserve_case.is_none()
         && body.username_reserved_words.is_none()
         && body.sign_up_profile_fields.is_none()
+        && body.dcr_require_initial_access_token.is_none()
         && body.captcha.as_ref().is_none_or(CaptchaPatch::is_empty)
         && body.login_lockout_threshold.is_none()
         && body.login_lockout_duration_secs.is_none()
@@ -1739,6 +1752,13 @@ pub async fn update_sign_in_experience(
         }
         None => state.store.branding(&tenant).await?,
     };
+    if let Some(require_initial_access_token) = body.dcr_require_initial_access_token {
+        state
+            .store
+            .update_dcr_policy(&tenant, Some(require_initial_access_token))
+            .await?;
+    }
+    let dcr_policy = state.store.dcr_policy(&tenant).await?;
 
     let event = AuditEvent {
         id: EventId::new(),
@@ -1774,6 +1794,7 @@ pub async fn update_sign_in_experience(
             "captcha": captcha_json(&experience, true),
             "login_lockout_threshold": experience.login_lockout_threshold,
             "login_lockout_duration_secs": experience.login_lockout_duration_secs,
+            "dcr_require_initial_access_token": dcr_policy.require_initial_access_token,
             "branding": branding_json(&branding),
         }),
     };
@@ -1781,10 +1802,18 @@ pub async fn update_sign_in_experience(
         tracing::warn!(%err, "could not append sign_in_experience.updated audit event");
     }
 
-    Ok(Json(sign_in_experience_json(&experience, &branding)))
+    Ok(Json(sign_in_experience_json(
+        &experience,
+        &branding,
+        dcr_policy.require_initial_access_token,
+    )))
 }
 
-fn sign_in_experience_json(experience: &SignInExperienceRow, branding: &BrandingRow) -> Value {
+fn sign_in_experience_json(
+    experience: &SignInExperienceRow,
+    branding: &BrandingRow,
+    dcr_require_initial_access_token: bool,
+) -> Value {
     json!({
         "sign_up_enabled": experience.sign_up_enabled,
         "password_sign_in_enabled": experience.password_sign_in_enabled,
@@ -1814,6 +1843,7 @@ fn sign_in_experience_json(experience: &SignInExperienceRow, branding: &Branding
         "username_preserve_case": experience.username_preserve_case,
         "username_reserved_words": experience.username_reserved_words,
         "sign_up_profile_fields": experience.sign_up_profile_fields,
+        "dcr_require_initial_access_token": dcr_require_initial_access_token,
         "captcha": captcha_json(experience, true),
         "login_lockout_threshold": experience.login_lockout_threshold,
         "login_lockout_duration_secs": experience.login_lockout_duration_secs,
@@ -3386,25 +3416,21 @@ pub async fn update_usage(
     Json(body): Json<UpdateUsageBody>,
 ) -> Result<Json<UsageView>, ApiError> {
     let (tenant, admin) = authorize_admin(&state, &headers).await?;
-    let Some(value) = body.max_accounts else {
+    let max_accounts = normalise_cap(body.max_accounts, "max_accounts")?;
+    let max_clients = normalise_cap(body.max_clients, "max_clients")?;
+    if max_accounts.is_none() && max_clients.is_none() {
         return Err(ApiError::problem(
             kinds::INVALID_REQUEST,
-            "nothing to update; send `max_accounts` (a number or null)",
+            "nothing to update; send `max_accounts` or `max_clients` (a number or null)",
         ));
-    };
-    let max_accounts = match value {
-        None => None,
-        Some(raw) => {
-            if !(0..=10_000_000).contains(&raw) {
-                return Err(ApiError::problem(
-                    kinds::INVALID_REQUEST,
-                    "`max_accounts` must be between 0 and 10,000,000",
-                ));
-            }
-            Some(raw)
-        }
-    };
-    let summary = state.store.set_account_quota(&tenant, max_accounts).await?;
+    }
+    let mut summary = state.store.usage_summary(&tenant).await?;
+    if let Some(max_accounts) = max_accounts {
+        summary = state.store.set_account_quota(&tenant, max_accounts).await?;
+    }
+    if let Some(max_clients) = max_clients {
+        summary = state.store.set_client_quota(&tenant, max_clients).await?;
+    }
 
     let event = AuditEvent {
         id: EventId::new(),
@@ -3418,12 +3444,31 @@ pub async fn update_usage(
         decision: AuditDecision::Allow,
         grant_id: None,
         jti: None,
-        payload: json!({ "max_accounts": max_accounts }),
+        payload: json!({ "max_accounts": max_accounts, "max_clients": max_clients }),
     };
     if let Err(err) = state.audit_tenant(&tenant, &event).await {
         tracing::warn!(%err, "could not append usage.quota_changed audit event");
     }
     Ok(Json(usage_view(summary)))
+}
+
+fn normalise_cap(
+    value: Option<Option<i64>>,
+    field: &str,
+) -> Result<Option<Option<i64>>, ApiError> {
+    match value {
+        None => Ok(None),
+        Some(None) => Ok(Some(None)),
+        Some(Some(raw)) => {
+            if !(0..=10_000_000).contains(&raw) {
+                return Err(ApiError::problem(
+                    kinds::INVALID_REQUEST,
+                    format!("`{field}` must be between 0 and 10,000,000"),
+                ));
+            }
+            Ok(Some(Some(raw)))
+        }
+    }
 }
 
 fn usage_view(summary: UsageSummaryRow) -> UsageView {
@@ -3443,6 +3488,7 @@ fn usage_view(summary: UsageSummaryRow) -> UsageView {
             logins: summary.logins_today,
             timezone: "UTC",
         },
+        max_clients: summary.max_clients,
         updated_at: ts(summary.updated_at),
     }
 }

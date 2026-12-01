@@ -81,6 +81,8 @@ pub struct UsageSummaryRow {
     pub accounts_used: i64,
     /// The account cap; `None` is unlimited.
     pub max_accounts: Option<i64>,
+    /// The client cap; `None` is unlimited.
+    pub max_clients: Option<i64>,
     /// Distinct accounts that signed in on the UTC day.
     pub active_today: i64,
     /// Sign-ins recorded on the UTC day.
@@ -89,6 +91,13 @@ pub struct UsageSummaryRow {
     pub today: String,
     /// When the quota last changed.
     pub updated_at: OffsetDateTime,
+}
+
+/// The tenant's dynamic-client-registration policy (§6.2).
+#[derive(Debug, Clone, FromRow)]
+pub struct DcrPolicyRow {
+    /// Whether `POST /t/{tenant}/oauth2/register` requires an Initial Access Token.
+    pub require_initial_access_token: bool,
 }
 
 /// The tenant's hosted sign-in switches (§6.1 sign-in experience).
@@ -1115,7 +1124,7 @@ pub(crate) fn unique_conflict(err: sqlx::Error, entity: &'static str) -> StoreEr
 /// and the timestamp are one snapshot.
 async fn usage_snapshot(conn: &mut PgConnection) -> Result<UsageSummaryRow, StoreError> {
     Ok(sqlx::query_as::<_, UsageSummaryRow>(
-        "SELECT u.accounts_used, u.max_accounts, u.updated_at,
+        "SELECT u.accounts_used, u.max_accounts, u.max_clients, u.updated_at,
                 to_char((now() AT TIME ZONE 'UTC')::date, 'YYYY-MM-DD') AS today,
                 (SELECT count(*) FROM tenant.usage_daily d
                  WHERE d.day = (now() AT TIME ZONE 'UTC')::date) AS active_today,
@@ -1272,6 +1281,58 @@ impl Store {
         let row = usage_snapshot(&mut *tx).await?;
         tx.commit().await?;
         Ok(row)
+    }
+
+    /// Replace the client quota (`None` clears it) and return the new snapshot.
+    pub async fn set_client_quota(
+        &self,
+        tenant: &TenantRow,
+        max_clients: Option<i64>,
+    ) -> Result<UsageSummaryRow, StoreError> {
+        let pool = self.tenant_pool(&tenant.db_name).await?;
+        let mut tx = pool.begin().await?;
+        sqlx::query(
+            "UPDATE tenant.usage_counters
+             SET max_clients = $1, updated_at = now()
+             WHERE singleton",
+        )
+        .bind(max_clients)
+        .execute(&mut *tx)
+        .await?;
+        let row = usage_snapshot(&mut *tx).await?;
+        tx.commit().await?;
+        Ok(row)
+    }
+
+    /// The tenant's dynamic-client-registration policy.
+    pub async fn dcr_policy(&self, tenant: &TenantRow) -> Result<DcrPolicyRow, StoreError> {
+        let pool = self.tenant_pool(&tenant.db_name).await?;
+        Ok(sqlx::query_as::<_, DcrPolicyRow>(
+            "SELECT require_initial_access_token
+             FROM tenant.dcr_policy WHERE singleton",
+        )
+        .fetch_one(&pool)
+        .await?)
+    }
+
+    /// Change the DCR Initial Access Token requirement; `None` leaves it alone.
+    pub async fn update_dcr_policy(
+        &self,
+        tenant: &TenantRow,
+        require_initial_access_token: Option<bool>,
+    ) -> Result<DcrPolicyRow, StoreError> {
+        let pool = self.tenant_pool(&tenant.db_name).await?;
+        Ok(sqlx::query_as::<_, DcrPolicyRow>(
+            "UPDATE tenant.dcr_policy
+             SET require_initial_access_token =
+                   COALESCE($1, require_initial_access_token),
+                 updated_at = now()
+             WHERE singleton
+             RETURNING require_initial_access_token",
+        )
+        .bind(require_initial_access_token)
+        .fetch_one(&pool)
+        .await?)
     }
 
     /// An account by id.
@@ -4954,6 +5015,21 @@ impl Store {
     ) -> Result<ClientRow, StoreError> {
         let pool = self.tenant_pool(&tenant.db_name).await?;
         let mut tx = pool.begin().await?;
+        let quota: (Option<i64>,) = sqlx::query_as(
+            "SELECT max_clients FROM tenant.usage_counters WHERE singleton FOR UPDATE",
+        )
+        .fetch_one(&mut *tx)
+        .await?;
+        if let Some(max_clients) = quota.0 {
+            let (used,): (i64,) =
+                sqlx::query_as("SELECT count(*) FROM tenant.clients")
+                    .fetch_one(&mut *tx)
+                    .await?;
+            if used >= max_clients {
+                tx.rollback().await?;
+                return Err(StoreError::QuotaExceeded);
+            }
+        }
         let row = sqlx::query_as::<_, ClientRow>(
             "INSERT INTO tenant.clients
                (id, client_id, name, kind, secret_hash, token_auth_method, jwks, scopes,
