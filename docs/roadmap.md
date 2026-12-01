@@ -1291,6 +1291,21 @@ the administrator pasted it, so metadata signing is not verified.
 
 ## Batch P — domestic enterprise access (partial)
 
+- **China delivery providers (R9-01)**: `aliyun_sms`, `aliyun_dm`, `tencent_sms` and `tencent_ses`
+  join `http`/`smtp`/`twilio`. Aliyun requests carry an `ACS3-HMAC-SHA256` `Authorization` over a
+  canonical request of method, path, sorted query, canonical headers, signed-header list and body
+  hash. Tencent requests carry a `TC3-HMAC-SHA256` signature over a date- and service-scoped
+  derived key, so a captured signature cannot be replayed on another day or against another
+  service. Both are computed in-process; the workspace keeps one HTTP client and one retry path.
+- Each provider is bound to the channel it can deliver on, and each pins its documented host in
+  production exactly like `twilio`. The credential shape is checked before the secret is sealed,
+  so a malformed credential is a `400` at configuration time rather than a delivery failure later.
+- Migration `tenant_63` widens the `provider` CHECK constraint per channel.
+- The outbox sender's poll interval is now `MONACA_MAILER_POLL_SECS` in dev/CI (production stays
+  at 5 s), so acceptance does not have to wait a full production interval for each delivery.
+- Verification: `rust.yml` green on Linux/Windows builds, nextest, codegen and e2e; the
+  `e2e-suite` F35 tiers 1–2 pass 10/10 against a `MONACA_ENV=ci` instance on the HK host.
+
 - **China social providers (R2-03)**: `wechat_qr`, `wechat_mp`, `feishu`, `wecom` and `dingtalk`
   join `github`/`google`/`generic` as built-in mappings. Each carries its own authorize
   parameter (`appid` vs `client_id`), token shape (query string, JSON body, or a two-step corp

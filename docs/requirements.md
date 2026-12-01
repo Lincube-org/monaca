@@ -185,7 +185,7 @@
 
 | 编号 | 需求 | 现状与证据 | 优先级 | 验收要点 |
 |---|---|---|---|---|
-| R9-01 | 国内短信/邮件 provider preset（阿里云/腾讯云 SMS 等） | 通用 http 网关可接，但无 preset 与签名适配 | P1(国内) | preset 走通真实签名；负向：错签名被拒 |
+| R9-01 | 国内短信/邮件 provider preset（阿里云/腾讯云 SMS 等） | ~~通用 http 网关可接，但无 preset 与签名适配~~ **已实现**：`aliyun_sms`/`aliyun_dm` 走 ACS3-HMAC-SHA256，`tencent_sms`/`tencent_ses` 走 TC3-HMAC-SHA256；生产锁定官方域名，凭证形状按 provider 校验 | P1(国内) | preset 走通真实签名；负向：错签名被拒 |
 | R9-02 | 更多 locale（ja/ko/de…）与 RTL | 模板仅 en/zh-cn | P2 | 回落链完整；负向：缺模板 500 而非静默英文 |
 
 ### R10 审计与合规
