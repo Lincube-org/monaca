@@ -251,7 +251,9 @@ pub async fn principal_from_key(
             };
             (weaker, owner.id, Some(owner.account_id()))
         }
-        _ => (key_access, row.created_by, None),
+        // A tenant-owned key has no account, so its actor is the tenant itself. The credential
+        // that minted it already held full management, which is why this cannot exceed it.
+        _ => (key_access, tenant.tenant_id().uuid(), None),
     };
 
     if (effective as i32) < (required as i32) {
