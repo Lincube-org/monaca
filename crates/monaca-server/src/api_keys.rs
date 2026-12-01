@@ -52,7 +52,7 @@ const SECRET_BYTES: usize = 32;
 const ID_ALPHABET: &[u8] = b"0123456789abcdefghijklmnopqrstuvwxyz";
 
 /// `POST /v1/api-keys`.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
 pub struct CreateApiKeyBody {
     /// A human label. Required: an unlabelled machine credential is unmanageable.
     pub name: String,
@@ -349,6 +349,15 @@ fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
 }
 
 /// `GET /v1/api-keys`.
+#[utoipa::path(
+    get,
+    path = "/v1/api-keys",
+    tag = "management",
+    summary = "List API keys",
+    responses(
+        (status = 200, description = "Every key the tenant holds, newest first and including revoked ones.", body = crate::schemas::ApiKeyList)
+    )
+)]
 pub async fn list_api_keys(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -362,6 +371,17 @@ pub async fn list_api_keys(
 }
 
 /// `GET /v1/api-keys/{key}`.
+#[utoipa::path(
+    get,
+    path = "/v1/api-keys/{key}",
+    tag = "management",
+    summary = "Read one API key",
+    params(("key" = String, Path, description = "The akey_ id")),
+    responses(
+        (status = 200, description = "The key metadata; the secret is never included.", body = crate::schemas::ApiKeyView),
+        (status = 404, description = "No such key.")
+    )
+)]
 pub async fn get_api_key(
     State(state): State<Arc<AppState>>,
     Path(raw_id): Path<String>,
@@ -382,6 +402,17 @@ pub async fn get_api_key(
 /// `POST /v1/api-keys`.
 ///
 /// The plaintext appears in this response and nowhere else, ever.
+#[utoipa::path(
+    post,
+    path = "/v1/api-keys",
+    tag = "management",
+    summary = "Create an API key",
+    request_body = CreateApiKeyBody,
+    responses(
+        (status = 201, description = "The key and its one-time mon_ credential.", body = crate::schemas::CreatedApiKeyView),
+        (status = 400, description = "A blank or over-long name, an empty or duplicated scope list, an invalid scope, an unknown access tier, or an out-of-range expiry.")
+    )
+)]
 pub async fn create_api_key(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -514,6 +545,17 @@ pub async fn create_api_key(
 ///
 /// Rotation issues a new secret for the same row, so the id, the name, the scopes and the audit
 /// history all survive while the old credential stops working on the next request.
+#[utoipa::path(
+    post,
+    path = "/v1/api-keys/{key}/rotate",
+    tag = "management",
+    summary = "Rotate an API key secret",
+    params(("key" = String, Path, description = "The akey_ id")),
+    responses(
+        (status = 200, description = "The same key with a new one-time credential.", body = crate::schemas::RotatedApiKeyView),
+        (status = 404, description = "No such key, or it was revoked.")
+    )
+)]
 pub async fn rotate_api_key(
     State(state): State<Arc<AppState>>,
     Path(raw_id): Path<String>,
@@ -566,6 +608,17 @@ pub async fn rotate_api_key(
 }
 
 /// `DELETE /v1/api-keys/{key}`.
+#[utoipa::path(
+    delete,
+    path = "/v1/api-keys/{key}",
+    tag = "management",
+    summary = "Revoke an API key",
+    params(("key" = String, Path, description = "The akey_ id")),
+    responses(
+        (status = 204, description = "Revoked; the credential is refused on the next request."),
+        (status = 404, description = "No such key, or it was already revoked.")
+    )
+)]
 pub async fn revoke_api_key(
     State(state): State<Arc<AppState>>,
     Path(raw_id): Path<String>,

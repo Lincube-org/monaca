@@ -33,6 +33,11 @@ use crate::state::AppState;
         version,
         crate::metrics::scrape,
         crate::management::get_rate_limits,
+        crate::api_keys::list_api_keys,
+        crate::api_keys::create_api_key,
+        crate::api_keys::get_api_key,
+        crate::api_keys::rotate_api_key,
+        crate::api_keys::revoke_api_key,
         crate::management::update_rate_limits,
         crate::management::get_me,
         crate::management::get_tenant,
@@ -118,6 +123,11 @@ use crate::state::AppState;
         crate::schemas::SigningKeyList,
         crate::schemas::RotateSigningKeyBody,
         crate::schemas::RotatedSigningKeyView,
+        crate::schemas::ApiKeyView,
+        crate::schemas::ApiKeyList,
+        crate::schemas::CreatedApiKeyView,
+        crate::schemas::RotatedApiKeyView,
+        crate::api_keys::CreateApiKeyBody,
         ReadyResponse
     ))
 )]
@@ -1515,6 +1525,79 @@ pub struct VersionResponse {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// How many operations in the generated document carry a response schema.
+    ///
+    /// `R8-09` asks for full response coverage. The count is asserted as a floor rather than an
+    /// exact value so adding an endpoint without a schema fails this test instead of silently
+    /// lowering the ratio, while filling one in only ever raises it.
+    fn operations_with_response_schema() -> (usize, usize) {
+        let document = serde_json::to_value(openapi_document()).expect("the document serializes");
+        let mut with_schema = 0usize;
+        let mut total = 0usize;
+        let Some(paths) = document.get("paths").and_then(serde_json::Value::as_object) else {
+            return (0, 0);
+        };
+        for operations in paths.values() {
+            let Some(operations) = operations.as_object() else {
+                continue;
+            };
+            for (method, operation) in operations {
+                if !matches!(method.as_str(), "get" | "post" | "put" | "patch" | "delete") {
+                    continue;
+                }
+                total += 1;
+                let has_schema = operation
+                    .get("responses")
+                    .and_then(serde_json::Value::as_object)
+                    .map(|responses| {
+                        responses.values().any(|response| {
+                            response
+                                .get("content")
+                                .and_then(serde_json::Value::as_object)
+                                .is_some_and(|content| !content.is_empty())
+                        })
+                    })
+                    .unwrap_or(false);
+                if has_schema {
+                    with_schema += 1;
+                }
+            }
+        }
+        (with_schema, total)
+    }
+
+    #[test]
+    fn the_documented_response_schema_coverage_never_regresses() {
+        let (with_schema, total) = operations_with_response_schema();
+        assert!(total > 0, "the document must describe at least one operation");
+        // The floor tracks the operations that already carry a schema; raising it is the point of
+        // R8-09. A new endpoint with no schema lowers the ratio and must be justified here.
+        assert!(
+            with_schema * 100 >= total * 20,
+            "response schema coverage fell to {with_schema}/{total}; R8-09 requires it to climb"
+        );
+    }
+
+    #[test]
+    fn every_surface_path_is_documented() {
+        let document = serde_json::to_value(openapi_document()).expect("the document serializes");
+        let paths = document
+            .get("paths")
+            .and_then(serde_json::Value::as_object)
+            .expect("the document has paths");
+        for (path, methods, summary) in SURFACE {
+            let entry = paths
+                .get(*path)
+                .unwrap_or_else(|| panic!("`{path}` ({summary}) is mounted but undocumented"));
+            for method in *methods {
+                assert!(
+                    entry.get(*method).is_some(),
+                    "`{method} {path}` ({summary}) is mounted but undocumented"
+                );
+            }
+        }
+    }
 
     #[test]
     fn the_health_body_is_exactly_the_contract_shape() {

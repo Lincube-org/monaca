@@ -345,3 +345,85 @@ pub struct RotatedSigningKeyView {
     /// RFC 3339 end of the previous key's JWKS overlap window, if any.
     pub overlap_until: Option<String>,
 }
+
+/// `GET /v1/api-keys` row, and the shape a create or rotate returns minus the secret.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct ApiKeyView {
+    /// The `akey_…` resource id.
+    pub id: String,
+    /// The public half of the credential, `[a-z0-9]{16}`.
+    pub key_id: String,
+    /// The human label.
+    pub name: String,
+    /// The owning `acc_…` id, or `null` for a tenant-owned key.
+    pub account_id: Option<String>,
+    /// The scope ceiling.
+    pub scopes: Vec<String>,
+    /// `read`, `write` or `full`.
+    pub access: String,
+    /// RFC 3339 expiry, or `null` for "until revoked".
+    pub expires_at: Option<i64>,
+    /// RFC 3339 time the key was last presented, or `null`.
+    pub last_used_at: Option<i64>,
+    /// RFC 3339 revocation time, or `null`.
+    pub revoked_at: Option<i64>,
+    /// RFC 3339 creation time.
+    pub created_at: i64,
+    /// Whether the key may authenticate a request right now.
+    pub active: bool,
+}
+
+/// `GET /v1/api-keys`.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct ApiKeyList {
+    /// Every key the tenant holds, newest first and including revoked ones.
+    pub items: Vec<ApiKeyView>,
+}
+
+/// `POST /v1/api-keys` response: the metadata plus the one-time credential.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct CreatedApiKeyView {
+    /// The `akey_…` resource id.
+    pub id: String,
+    /// The public half of the credential.
+    pub key_id: String,
+    /// The human label.
+    pub name: String,
+    /// The owning `acc_…` id, or `null`.
+    pub account_id: Option<String>,
+    /// The scope ceiling.
+    pub scopes: Vec<String>,
+    /// `read`, `write` or `full`.
+    pub access: String,
+    /// Unix-seconds expiry, or `null`.
+    pub expires_at: Option<i64>,
+    /// Always `null` at creation.
+    pub last_used_at: Option<i64>,
+    /// Always `null` at creation.
+    pub revoked_at: Option<i64>,
+    /// Unix-seconds creation time.
+    pub created_at: i64,
+    /// Always `true` at creation.
+    pub active: bool,
+    /// The one-time plaintext, `mon_<key_id>_<secret>`. Never returned again.
+    pub key: String,
+}
+
+/// `POST /v1/api-keys/{key}/rotate` response.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct RotatedApiKeyView {
+    /// The `akey_…` resource id, unchanged by rotation.
+    pub id: String,
+    /// The public half of the credential, unchanged by rotation.
+    pub key_id: String,
+    /// The human label.
+    pub name: String,
+    /// The scope ceiling.
+    pub scopes: Vec<String>,
+    /// `read`, `write` or `full`.
+    pub access: String,
+    /// Unix-seconds creation time of the key, not of the rotation.
+    pub created_at: i64,
+    /// The new one-time plaintext.
+    pub key: String,
+}
