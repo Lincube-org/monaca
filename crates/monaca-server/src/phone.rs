@@ -238,7 +238,7 @@ pub async fn bind_verified_phone(
     let (_tenant, account) = crate::account::signed_in_account(&state, &tenant_slug, &headers)
         .await
         .map_err(|_| {
-            ApiError::problem(kinds::UNAUTHENTICATED, "sign in before binding a phone number")
+            ApiError::problem(kinds::UNAUTHORIZED, "sign in before binding a phone number")
         })?;
     require_phone_channel(&state, &tenant).await?;
     let phone = normalise(&body.phone)?;
@@ -258,7 +258,7 @@ pub async fn bind_verified_phone(
 
     state
         .store
-        .bind_phone_identifier(&tenant, account.id, &phone)
+        .bind_phone_identifier(&tenant, account.account_id(), &phone)
         .await?;
     Ok(Json(json!({ "phone": phone, "verified": true })))
 }
@@ -330,7 +330,7 @@ async fn create_phone_account(
         })?;
     state
         .store
-        .bind_phone_identifier(tenant, account.id, phone)
+        .bind_phone_identifier(tenant, account.account_id(), phone)
         .await
         .map_err(|err| match err {
             monaca_store::StoreError::AlreadyExists { .. } => ApiError::problem(
