@@ -1300,6 +1300,14 @@ the administrator pasted it, so metadata signing is not verified.
 - Verification: `rust.yml` green on Linux/Windows builds, nextest, codegen and e2e; the
   `e2e-suite` F16/F17 tiers 1–2 pass against the HK deployment (20/20), and F22 (API keys) passes
   11/11.
+- **Response schemas (R8-09, in progress)**: the API key and resource families now carry response
+  schemas, and `routes::tests::the_documented_response_schema_coverage_never_regresses` pins the
+  ratio as a floor — a new operation without a schema lowers it and fails the test, while filling
+  one in only raises it. Coverage is 45/202 operations; the remaining gap is the `/v1` CRUD surface
+  that still answers `Json<Value>`.
+- **Developer docs (O5)**: `docs/README.md` indexes the set, and `docs/quickstart-node.md` /
+  `docs/quickstart-vue.md` walk from client registration to a verified ID token, including the API
+  key path and the reason a browser token stays out of `localStorage`.
 
 ## Batch P — domestic enterprise access
 

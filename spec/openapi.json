@@ -644,6 +644,31 @@
         ],
         "type": "object"
       },
+      "CreateResourceBody": {
+        "description": "The body of `POST /v1/resources`.",
+        "properties": {
+          "identifier": {
+            "description": "The resource indicator; the value `resource` carries on authorize.",
+            "type": "string"
+          },
+          "name": {
+            "description": "Human-readable name.",
+            "type": "string"
+          },
+          "scopes": {
+            "description": "The scopes this resource defines.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "name",
+          "identifier"
+        ],
+        "type": "object"
+      },
       "CreateRoleBody": {
         "description": "The body of `POST /v1/roles`.",
         "properties": {
@@ -1231,6 +1256,66 @@
         "required": [
           "status",
           "db"
+        ],
+        "type": "object"
+      },
+      "ResourceList": {
+        "description": "`GET /v1/resources`.",
+        "properties": {
+          "items": {
+            "description": "The registered resources.",
+            "items": {
+              "$ref": "#/components/schemas/ResourceView"
+            },
+            "type": "array"
+          },
+          "next": {
+            "description": "Cursor for the next page; always `null`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "ResourceView": {
+        "description": "`GET /v1/resources` row, and the `GET`/`PATCH` shape.",
+        "properties": {
+          "created_at": {
+            "description": "Unix-seconds creation time.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "id": {
+            "description": "The resource id.",
+            "type": "string"
+          },
+          "identifier": {
+            "description": "The audience identifier a token names in `resource`.",
+            "type": "string"
+          },
+          "name": {
+            "description": "A human label.",
+            "type": "string"
+          },
+          "scopes": {
+            "description": "The scopes this resource defines.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "identifier",
+          "scopes",
+          "created_at"
         ],
         "type": "object"
       },
@@ -1849,6 +1934,29 @@
             "description": "`active` | `archived`.",
             "type": [
               "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "UpdateResourceBody": {
+        "description": "The body of `PATCH /v1/resources/{resource}`; absent fields keep their value.",
+        "properties": {
+          "name": {
+            "description": "New display name.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "scopes": {
+            "description": "Replacement scope set (an empty array clears it).",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
               "null"
             ]
           }
@@ -4135,12 +4243,23 @@
     },
     "/v1/resources": {
       "get": {
+        "operationId": "list_resources",
         "responses": {
           "200": {
-            "description": "See docs/contracts/m0.md for the body."
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResourceList"
+                }
+              }
+            },
+            "description": "The registered resources."
           }
         },
-        "summary": "API resources"
+        "summary": "List API resources",
+        "tags": [
+          "management"
+        ]
       },
       "post": {
         "responses": {
@@ -4161,20 +4280,83 @@
         "summary": "One API resource"
       },
       "get": {
+        "operationId": "get_resource",
+        "parameters": [
+          {
+            "description": "The resource id",
+            "in": "path",
+            "name": "resource",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
-            "description": "See docs/contracts/m0.md for the body."
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResourceView"
+                }
+              }
+            },
+            "description": "The resource."
+          },
+          "404": {
+            "description": "No such resource."
           }
         },
-        "summary": "One API resource"
+        "summary": "Read one API resource",
+        "tags": [
+          "management"
+        ]
       },
       "patch": {
+        "operationId": "update_resource",
+        "parameters": [
+          {
+            "description": "The resource id",
+            "in": "path",
+            "name": "resource",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateResourceBody"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
-            "description": "See docs/contracts/m0.md for the body."
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResourceView"
+                }
+              }
+            },
+            "description": "The updated resource."
+          },
+          "400": {
+            "description": "No field present, or a malformed name or scope."
+          },
+          "404": {
+            "description": "No such resource."
           }
         },
-        "summary": "One API resource"
+        "summary": "Update an API resource",
+        "tags": [
+          "management"
+        ]
       }
     },
     "/v1/roles": {

@@ -4259,25 +4259,8 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** API resources */
-        get: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
-                cookie?: never;
-            };
-            requestBody?: never;
-            responses: {
-                /** @description See docs/contracts/m0.md for the body. */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content?: never;
-                };
-            };
-        };
+        /** List API resources */
+        get: operations["list_resources"];
         put?: never;
         /** API resources */
         post: {
@@ -4311,25 +4294,8 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** One API resource */
-        get: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
-                cookie?: never;
-            };
-            requestBody?: never;
-            responses: {
-                /** @description See docs/contracts/m0.md for the body. */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content?: never;
-                };
-            };
-        };
+        /** Read one API resource */
+        get: operations["get_resource"];
         put?: never;
         post?: never;
         /** One API resource */
@@ -4353,25 +4319,8 @@ export interface paths {
         };
         options?: never;
         head?: never;
-        /** One API resource */
-        patch: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
-                cookie?: never;
-            };
-            requestBody?: never;
-            responses: {
-                /** @description See docs/contracts/m0.md for the body. */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content?: never;
-                };
-            };
-        };
+        /** Update an API resource */
+        patch: operations["update_resource"];
         trace?: never;
     };
     "/v1/roles": {
@@ -5461,6 +5410,15 @@ export interface components {
             /** @description The org slug: lowercase, digits and `-`, 2–31 characters. */
             slug: string;
         };
+        /** @description The body of `POST /v1/resources`. */
+        CreateResourceBody: {
+            /** @description The resource indicator; the value `resource` carries on authorize. */
+            identifier: string;
+            /** @description Human-readable name. */
+            name: string;
+            /** @description The scopes this resource defines. */
+            scopes?: string[];
+        };
         /** @description The body of `POST /v1/roles`. */
         CreateRoleBody: {
             /** @description Free-form description. */
@@ -5716,6 +5674,29 @@ export interface components {
             /** @description `"ready"` when dependencies respond; `"unavailable"` otherwise. */
             status: string;
         };
+        /** @description `GET /v1/resources`. */
+        ResourceList: {
+            /** @description The registered resources. */
+            items: components["schemas"]["ResourceView"][];
+            /** @description Cursor for the next page; always `null`. */
+            next?: string | null;
+        };
+        /** @description `GET /v1/resources` row, and the `GET`/`PATCH` shape. */
+        ResourceView: {
+            /**
+             * Format: int64
+             * @description Unix-seconds creation time.
+             */
+            created_at: number;
+            /** @description The resource id. */
+            id: string;
+            /** @description The audience identifier a token names in `resource`. */
+            identifier: string;
+            /** @description A human label. */
+            name: string;
+            /** @description The scopes this resource defines. */
+            scopes: string[];
+        };
         /** @description `DELETE /v1/accounts/{id}/sessions`. */
         RevokedSessionsView: {
             /**
@@ -5944,6 +5925,13 @@ export interface components {
         UpdateOrgBody: {
             /** @description `active` | `archived`. */
             state?: string | null;
+        };
+        /** @description The body of `PATCH /v1/resources/{resource}`; absent fields keep their value. */
+        UpdateResourceBody: {
+            /** @description New display name. */
+            name?: string | null;
+            /** @description Replacement scope set (an empty array clears it). */
+            scopes?: string[] | null;
         };
         /** @description The body of `PATCH /v1/roles/{role}`; an absent field is left alone. */
         UpdateRoleBody: {
@@ -6865,6 +6853,97 @@ export interface operations {
             };
             /** @description An endpoint, limit, window or client id is invalid. */
             400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    list_resources: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The registered resources. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResourceList"];
+                };
+            };
+        };
+    };
+    get_resource: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The resource id */
+                resource: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The resource. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResourceView"];
+                };
+            };
+            /** @description No such resource. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    update_resource: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The resource id */
+                resource: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateResourceBody"];
+            };
+        };
+        responses: {
+            /** @description The updated resource. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResourceView"];
+                };
+            };
+            /** @description No field present, or a malformed name or scope. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No such resource. */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
