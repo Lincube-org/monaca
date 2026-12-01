@@ -12489,8 +12489,10 @@ async function registrationPolicyFlow(
       (await patch({ sign_up_identifiers: ["username"] })).status === 400,
     ]);
     checks.push([
+      // `phone` became a legitimate identifier in ADR-0005, so the unknown one must be something
+      // the server has never heard of.
       "an unknown identifier is 400",
-      (await patch({ sign_up_identifiers: ["email", "phone"] })).status === 400,
+      (await patch({ sign_up_identifiers: ["email", "phone_number"] })).status === 400,
     ]);
     checks.push([
       "an unknown profile field is 400",
@@ -12507,6 +12509,21 @@ async function registrationPolicyFlow(
     checks.push([
       "a minimum above the maximum is 400",
       (await patch({ username_min_length: 10, username_max_length: 9 })).status === 400,
+    ]);
+    // ADR-0005 makes `phone` a legitimate sign-up identifier, and `phone_sign_in_enabled` is a
+    // separate switch: the two must not be conflated.
+    const phoneAccepted = await patch({ sign_up_identifiers: ["email", "phone"] });
+    checks.push([
+      "phone is accepted as a sign-up identifier",
+      phoneAccepted.status === 200 &&
+        sameList(
+          (phoneAccepted.body as { sign_up_identifiers?: unknown })?.sign_up_identifiers,
+          ["email", "phone"],
+        ),
+    ]);
+    checks.push([
+      "phone_sign_in_enabled is independent of sign-up identifiers",
+      (phoneAccepted.body as { phone_sign_in_enabled?: unknown })?.phone_sign_in_enabled === false,
     ]);
 
     const written = await patch(policy);
