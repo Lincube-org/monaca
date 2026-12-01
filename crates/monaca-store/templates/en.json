@@ -53,5 +53,10 @@
     "channel": "sms",
     "subject": "{{tenant}} verification code",
     "body": "Your {{tenant}} code is {{code}}. It expires in {{expires_in}} minutes."
+  },
+  "phone_sign_in": {
+    "channel": "sms",
+    "subject": "{{tenant}} sign-in code",
+    "body": "Your {{tenant}} sign-in code is {{code}}. It expires in {{expires_in}} minutes. If you did not try to sign in, ignore this message."
   }
 }

@@ -36,6 +36,11 @@ use crate::state::AppState;
 /// `sms_verification`, which proves a number for a tenant without addressing an account.
 pub const PURPOSE_PHONE_SIGN_IN: &str = "phone_sign_in";
 
+/// The purpose `POST /t/{tenant}/verification/sms` mints under. Binding a number to a signed-in
+/// account redeems a code from this purpose, because that endpoint already proves possession of a
+/// number without addressing any account.
+pub const PURPOSE_SMS_VERIFICATION: &str = "sms_verification";
+
 /// The reserved domain a phone-first account's placeholder address lives in. RFC 2606 reserves
 /// `.invalid`, so this can never be registered or delivered to (ADR-0005 §1).
 const PLACEHOLDER_DOMAIN: &str = "phone.invalid";
@@ -242,7 +247,11 @@ pub async fn bind_verified_phone(
         })?;
     require_phone_channel(&state, &tenant).await?;
     let phone = normalise(&body.phone)?;
-    take_verification_code(&state, &tenant, PURPOSE_PHONE_SIGN_IN, &phone, &body.code).await?;
+    // Binding redeems a code from the channel-verification endpoint, not the sign-in purpose:
+    // `POST /verification/sms` proves possession of a number without addressing any account, which
+    // is exactly what "attach this number to me" needs. A `phone_sign_in` code would be a code
+    // minted for a different intent.
+    take_verification_code(&state, &tenant, PURPOSE_SMS_VERIFICATION, &phone, &body.code).await?;
 
     // The number may already reach another account. Refuse rather than steal it: a number's
     // controller is not the email's controller, and silently moving it would hand one account's

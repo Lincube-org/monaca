@@ -53,5 +53,10 @@
     "channel": "sms",
     "subject": "{{tenant}} 验证码",
     "body": "你的 {{tenant}} 验证码是 {{code}}，{{expires_in}} 分钟内有效。"
+  },
+  "phone_sign_in": {
+    "channel": "sms",
+    "subject": "{{tenant}} 登录验证码",
+    "body": "你的 {{tenant}} 登录验证码是 {{code}}，{{expires_in}} 分钟内有效。如非本人操作，请忽略本条短信。"
   }
 }

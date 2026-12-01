@@ -98,6 +98,13 @@ pub(crate) const PURPOSES: &[MessagePurpose] = &[
         channel: "sms",
         variables: CODE_VARIABLES,
     },
+    // ADR-0005: the phone sign-in code is a separate purpose from `sms_verification`, so a code
+    // minted to prove a number for a tenant cannot be redeemed to sign in to an account.
+    MessagePurpose {
+        name: "phone_sign_in",
+        channel: "sms",
+        variables: CODE_VARIABLES,
+    },
 ];
 
 /// The purposes the legacy `/v1/email-templates` surface has always listed.

@@ -90,6 +90,7 @@ pub async fn sign_in_experience(
         "sign_up_enabled": experience.sign_up_enabled,
         "password_sign_in_enabled": experience.password_sign_in_enabled,
         "email_code_sign_in_enabled": experience.email_code_sign_in_enabled,
+        "phone_sign_in_enabled": experience.phone_sign_in_enabled,
         "passkey_sign_in_enabled": experience.passkey_sign_in_enabled,
         "single_sign_on_enabled": experience.single_sign_on_enabled,
         "mfa_enabled": experience.mfa_enabled,
