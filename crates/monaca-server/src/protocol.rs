@@ -1473,6 +1473,22 @@ pub(crate) async fn request_verification(
     email: &str,
     user_locale: Option<&str>,
 ) -> Result<Json<Value>, ApiError> {
+    request_verification_on(state, tenant, purpose, email, user_locale, delivery::EMAIL).await
+}
+
+/// [`request_verification`] on a named channel.
+///
+/// The channel decides the outbox topic, and the topic is what the mailer routes on: a code for a
+/// phone identifier queued on the email topic would never reach the SMS connector, so the caller
+/// that knows the identifier is a number must say so.
+pub(crate) async fn request_verification_on(
+    state: &Arc<AppState>,
+    tenant: &TenantRow,
+    purpose: &str,
+    email: &str,
+    user_locale: Option<&str>,
+    channel: &str,
+) -> Result<Json<Value>, ApiError> {
     let now = state.now();
     if let Some(row) = state
         .store
@@ -1508,7 +1524,7 @@ pub(crate) async fn request_verification(
         .store
         .rate_limit_hit(
             tenant,
-            &format!("verification|email|{purpose}|{email}"),
+            &format!("verification|{channel}|{purpose}|{email}"),
             VERIFICATION_RESEND_SECS as u32,
             now,
         )
@@ -1531,7 +1547,7 @@ pub(crate) async fn request_verification(
         .store
         .outbox_append(
             &mut *tx,
-            topics::MAIL,
+            delivery::topic_for(channel),
             &json!({
                 "to": email,
                 "purpose": purpose,

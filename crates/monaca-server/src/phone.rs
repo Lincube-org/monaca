@@ -28,7 +28,7 @@ use crate::client_ip::ClientIp;
 use crate::delivery::SMS;
 use crate::error::{ApiError, kinds};
 use crate::protocol::{
-    finish_sign_in, request_verification, take_verification_code,
+    finish_sign_in, request_verification_on, take_verification_code,
 };
 use crate::state::AppState;
 
@@ -164,12 +164,14 @@ pub async fn request_sign_in_code(
         crate::protocol::interaction_and_tenant(&state, &tenant_slug, &iid).await?;
     require_phone_channel(&state, &tenant).await?;
     let phone = normalise(&body.phone)?;
-    request_verification(
+    request_verification_on(
         &state,
         &tenant,
         PURPOSE_PHONE_SIGN_IN,
         &phone,
         body.locale.as_deref(),
+        // The number is the identifier, so the code must be queued for the SMS connector.
+        crate::delivery::SMS,
     )
     .await
 }
