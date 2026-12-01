@@ -50,3 +50,28 @@ ALTER TABLE tenant.verification_codes
   ADD CONSTRAINT verification_codes_purpose_check
   CHECK (purpose IN ('sign_up','sign_in','password_reset','email_change','delete_account',
                      'sign_in_link','sms_verification','phone_sign_in'));
+
+-- The built-in copy for a purpose lives in `message_templates`, whose purpose list is a column
+-- check. A new purpose must be admitted here too, or provisioning cannot seed its row and every
+-- tenant creation fails on the constraint.
+ALTER TABLE tenant.message_templates
+  DROP CONSTRAINT IF EXISTS message_templates_purpose_check;
+
+ALTER TABLE tenant.message_templates
+  ADD CONSTRAINT message_templates_purpose_check
+  CHECK (purpose IN
+    ('sign_up','sign_in','password_reset','email_change','delete_account',
+     'sign_in_link','email_changed','password_changed','account_deleted',
+     'invitation','sms_verification','phone_sign_in'));
+
+-- Tenant overrides mirror the built-in list; a purpose admitted above but not here would make the
+-- built-in copy unoverridable.
+ALTER TABLE tenant.message_template_overrides
+  DROP CONSTRAINT IF EXISTS message_template_overrides_purpose_check;
+
+ALTER TABLE tenant.message_template_overrides
+  ADD CONSTRAINT message_template_overrides_purpose_check
+  CHECK (purpose IN
+    ('sign_up','sign_in','password_reset','email_change','delete_account',
+     'sign_in_link','email_changed','password_changed','account_deleted',
+     'invitation','sms_verification','phone_sign_in'));

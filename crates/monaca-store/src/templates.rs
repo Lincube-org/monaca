@@ -68,7 +68,7 @@ mod tests {
         let rows = builtins();
         let purposes: std::collections::BTreeSet<&str> =
             rows.iter().map(|row| row.purpose.as_str()).collect();
-        assert_eq!(purposes.len(), 11);
+        assert_eq!(purposes.len(), 12);
         for locale in ["en", "zh-cn"] {
             for purpose in &purposes {
                 assert!(
