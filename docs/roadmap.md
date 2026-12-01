@@ -1289,6 +1289,24 @@ the administrator pasted it, so metadata signing is not verified.
 - Verification: `rust.yml` green on Linux/Windows builds, nextest, codegen and e2e; the
   `e2e-suite` F16/F17 tiers 1–2 pass against the HK deployment (20/20).
 
+## Batch P — domestic enterprise access (partial)
+
+- **China social providers (R2-03)**: `wechat_qr`, `wechat_mp`, `feishu`, `wecom` and `dingtalk`
+  join `github`/`google`/`generic` as built-in mappings. Each carries its own authorize
+  parameter (`appid` vs `client_id`), token shape (query string, JSON body, or a two-step corp
+  token), and userinfo document. None supports PKCE, so none mints a verifier.
+- WeChat asserts no address at all. A WeChat account is keyed on the RFC 2606 reserved
+  placeholder `{subject}@{provider}.invalid`, which can never be registered or delivered to, so
+  a WeChat sign-in can never attach to an existing account by email. Feishu, WeCom and DingTalk
+  assert an address and it is treated as provider-verified.
+- A WeCom external contact carries no employee id and is refused rather than mapped onto an
+  unrelated account.
+- Migration `tenant_62` widens the `provider` CHECK constraint.
+- Verification: `rust.yml` green on Linux/Windows builds, nextest, codegen and e2e; the
+  `e2e-suite` F34 tiers 1–2 pass 10/10 against a `MONACA_ENV=ci` instance on the HK host
+  (the mock-driven provider tests require the dev/CI provider base override, which production
+  deliberately ignores).
+
 ## Not in these batches
 
 Consent/interaction storage beyond the three state tables, Redis-backed rate limiting (the
