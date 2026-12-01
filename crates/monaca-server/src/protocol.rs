@@ -1473,7 +1473,7 @@ pub(crate) async fn request_verification(
     email: &str,
     user_locale: Option<&str>,
 ) -> Result<Json<Value>, ApiError> {
-    request_verification_on(state, tenant, purpose, email, user_locale, delivery::EMAIL).await
+    request_verification_on(state, tenant, purpose, email, user_locale, crate::delivery::EMAIL).await
 }
 
 /// [`request_verification`] on a named channel.
@@ -1547,7 +1547,7 @@ pub(crate) async fn request_verification_on(
         .store
         .outbox_append(
             &mut *tx,
-            delivery::topic_for(channel),
+            crate::delivery::topic_for(channel),
             &json!({
                 "to": email,
                 "purpose": purpose,
