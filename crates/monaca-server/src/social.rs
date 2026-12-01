@@ -1,9 +1,10 @@
 //! Social (OAuth2/OIDC) connectors — `docs/contracts/m0.md` §6.1.
 //!
-//! A connector is tenant configuration. `provider` names a built-in mapping (`github`, `google`)
-//! whose endpoints, scopes and userinfo field names are fixed here; `generic` keeps the original
-//! tenant-supplied URLs and OIDC-shaped userinfo contract. The client secret is sealed with the
-//! tenant DEK and never persisted in plaintext.
+//! A connector is tenant configuration. `provider` names a built-in mapping (`github`,
+//! `google`, and the China providers in [`crate::china_social`]) whose endpoints, scopes and
+//! userinfo field names are fixed here; `generic` keeps the original tenant-supplied URLs and
+//! OIDC-shaped userinfo contract. The client secret is sealed with the tenant DEK and never
+//! persisted in plaintext.
 //!
 //! Two flows share the callback:
 //!
@@ -13,10 +14,10 @@
 //! - **link** starts from the account centre while already signed in; the callback attaches the
 //!   provider subject to that account and returns to the account page.
 //!
-//! The `state` parameter is stored, single-use and short-lived. Built-in providers also mint a
-//! PKCE verifier (S256); Google additionally mints and checks an OIDC nonce in the id_token that
-//! arrives with the token response. The provider access token is used for the userinfo call only
-//! and is never written to the database.
+//! The `state` parameter is stored, single-use and short-lived. The OIDC-shaped providers also
+//! mint a PKCE verifier (S256); Google additionally mints and checks an OIDC nonce in the
+//! id_token that arrives with the token response. The provider access token is used for the
+//! userinfo call only and is never written to the database.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -75,6 +76,10 @@ struct ProviderPreset {
     userinfo_url: &'static str,
     scopes: &'static [&'static str],
     nonce: bool,
+    /// Whether the provider accepts PKCE. The China providers do not.
+    pkce: bool,
+    /// The authorization parameter that carries the client id. WeChat and WeCom say `appid`.
+    client_id_param: &'static str,
 }
 
 /// The providers whose protocol this server implements itself.
@@ -86,6 +91,8 @@ fn provider_preset(provider: &str) -> Option<ProviderPreset> {
             userinfo_url: "https://api.github.com/user",
             scopes: &["read:user", "user:email"],
             nonce: false,
+            pkce: true,
+            client_id_param: "client_id",
         }),
         "google" => Some(ProviderPreset {
             authorize_url: "https://accounts.google.com/o/oauth2/v2/auth",
@@ -93,6 +100,56 @@ fn provider_preset(provider: &str) -> Option<ProviderPreset> {
             userinfo_url: "https://openidconnect.googleapis.com/v1/userinfo",
             scopes: &["openid", "email", "profile"],
             nonce: true,
+            pkce: true,
+            client_id_param: "client_id",
+        }),
+        // WeChat Open Platform: the desktop QR flow.
+        "wechat_qr" => Some(ProviderPreset {
+            authorize_url: "https://open.weixin.qq.com/connect/qrconnect",
+            token_url: "https://api.weixin.qq.com/sns/oauth2/access_token",
+            userinfo_url: "https://api.weixin.qq.com/sns/userinfo",
+            scopes: &["snsapi_login"],
+            nonce: false,
+            pkce: false,
+            client_id_param: "appid",
+        }),
+        // The official account, signed in from inside WeChat itself.
+        "wechat_mp" => Some(ProviderPreset {
+            authorize_url: "https://open.weixin.qq.com/connect/oauth2/authorize",
+            token_url: "https://api.weixin.qq.com/sns/oauth2/access_token",
+            userinfo_url: "https://api.weixin.qq.com/sns/userinfo",
+            scopes: &["snsapi_userinfo"],
+            nonce: false,
+            pkce: false,
+            client_id_param: "appid",
+        }),
+        "feishu" => Some(ProviderPreset {
+            authorize_url: "https://open.feishu.cn/open-apis/authen/v1/authorize",
+            token_url: "https://open.feishu.cn/open-apis/authen/v2/oauth/token",
+            userinfo_url: "https://open.feishu.cn/open-apis/authen/v1/user_info",
+            scopes: &[],
+            nonce: false,
+            pkce: false,
+            client_id_param: "client_id",
+        }),
+        // Enterprise WeChat: the corporate QR sign-in.
+        "wecom" => Some(ProviderPreset {
+            authorize_url: "https://open.work.weixin.qq.com/wwopen/sso/qrConnect",
+            token_url: "https://qyapi.weixin.qq.com/cgi-bin/gettoken",
+            userinfo_url: "https://qyapi.weixin.qq.com/cgi-bin/auth/getuserinfo",
+            scopes: &[],
+            nonce: false,
+            pkce: false,
+            client_id_param: "appid",
+        }),
+        "dingtalk" => Some(ProviderPreset {
+            authorize_url: "https://login.dingtalk.com/oauth2/auth",
+            token_url: "https://api.dingtalk.com/v1.0/oauth2/userAccessToken",
+            userinfo_url: "https://api.dingtalk.com/v1.0/contact/users/me",
+            scopes: &["openid"],
+            nonce: false,
+            pkce: false,
+            client_id_param: "client_id",
         }),
         _ => None,
     }
@@ -1029,6 +1086,7 @@ pub async fn confirm_social_link(
         email: Some(pending.email.clone()),
         email_verified: true,
         name: None,
+        synthetic_email: None,
     };
     audit_succeeded(&state, &tenant, &connector, &account, &user, false, true).await;
     crate::protocol::finish_sign_in(
@@ -1043,11 +1101,17 @@ pub async fn confirm_social_link(
 }
 
 /// A provider account's identity, normalised across the built-in mappings.
-struct SocialUser {
-    subject: String,
-    email: Option<String>,
-    email_verified: bool,
-    name: Option<String>,
+pub(crate) struct SocialUser {
+    pub(crate) subject: String,
+    pub(crate) email: Option<String>,
+    pub(crate) email_verified: bool,
+    pub(crate) name: Option<String>,
+    /// A reserved `.invalid` placeholder for an identity-only provider (WeChat, WeCom).
+    ///
+    /// It is the account's key, not a deliverable address: it can never be registered or
+    /// receive mail, and two different providers cannot collide because the domain carries
+    /// the provider name.
+    pub(crate) synthetic_email: Option<String>,
 }
 
 /// The result of resolving a provider identity to a Monaca account.
@@ -1084,9 +1148,13 @@ async fn resolve_sign_in_account(
     }
 
     let Some(email) = user
-        .email
+        .synthetic_email
         .as_deref()
-        .filter(|_| user.email_verified)
+        .or_else(|| {
+            user.email
+                .as_deref()
+                .filter(|_| user.email_verified)
+        })
         .map(crate::protocol::normalise_email)
         .transpose()?
     else {
@@ -1266,6 +1334,7 @@ impl PendingProvider {
         let preset = provider_preset(&connector.provider);
         let verifier = preset
             .as_ref()
+            .filter(|preset| preset.pkce)
             .map(|_| encode_base64url(&generate_challenge()));
         let verifier_enc = match verifier.as_deref() {
             Some(value) => Some(
@@ -1310,6 +1379,20 @@ async fn exchange_and_read(
         .timeout(Duration::from_secs(PROVIDER_TIMEOUT_SECS))
         .build()
         .map_err(ApiError::internal)?;
+
+    // The China providers each have their own token and userinfo shape; they are read by
+    // `china_social` instead of the generic form exchange below.
+    if crate::china_social::owns(&connector.provider) {
+        return crate::china_social::read_user(
+            &client,
+            connector,
+            &secret,
+            code,
+            redirect_uri,
+            state.config.social_provider_base_url.as_deref(),
+        )
+        .await;
+    }
 
     let mut form = vec![
         ("grant_type", "authorization_code"),
@@ -1410,6 +1493,7 @@ async fn exchange_and_read(
                 .get("name")
                 .and_then(Value::as_str)
                 .map(str::to_owned),
+            synthetic_email: None,
         }),
     }
 }
@@ -1477,6 +1561,7 @@ async fn github_user(
         email_verified: verified.is_some(),
         email: verified,
         name,
+        synthetic_email: None,
     })
 }
 
@@ -1576,6 +1661,7 @@ fn google_user(claims: &Value) -> Result<SocialUser, ApiError> {
             .get("name")
             .and_then(Value::as_str)
             .map(str::to_owned),
+        synthetic_email: None,
     })
 }
 
@@ -1588,7 +1674,7 @@ fn required_subject(document: &Value) -> Result<String, ApiError> {
         .ok_or_else(|| provider_error("the provider returned no subject"))
 }
 
-fn provider_error(detail: &str) -> ApiError {
+pub(crate) fn provider_error(detail: &str) -> ApiError {
     ApiError::problem(kinds::SOCIAL_PROVIDER_ERROR, detail)
 }
 
@@ -1703,9 +1789,14 @@ fn provider_redirect(
     let redirect_uri = callback_url(state, tenant_slug, &connector.connector_id);
     let scope = connector.scopes.join(" ");
     let state_value = state_id.to_string();
+    let preset = provider_preset(&connector.provider);
+    let client_id_param = preset
+        .as_ref()
+        .map(|preset| preset.client_id_param)
+        .unwrap_or("client_id");
     let mut params = vec![
         ("response_type", "code".to_owned()),
-        ("client_id", connector.client_id.clone()),
+        (client_id_param, connector.client_id.clone()),
         ("redirect_uri", redirect_uri),
         ("state", state_value.clone()),
     ];
@@ -1723,10 +1814,13 @@ fn provider_redirect(
         .iter()
         .map(|(key, value)| (*key, value.as_str()))
         .collect();
-    let mut response = found(&crate::protocol::append_query(
-        &connector.authorize_url,
-        &borrowed,
-    ));
+    let mut target = crate::protocol::append_query(&connector.authorize_url, &borrowed);
+    // WeChat's two authorize endpoints require the literal `#wechat_redirect` fragment; it is
+    // not a query parameter, so it is appended after the query string is complete.
+    if connector.provider.starts_with("wechat") {
+        target.push_str("#wechat_redirect");
+    }
+    let mut response = found(&target);
     let secure = if crate::session::secure_origin(&state.config) {
         "; Secure"
     } else {
@@ -1921,9 +2015,14 @@ fn check_provider(raw: Option<&str>) -> Result<&'static str, ApiError> {
         None | Some("") | Some("generic") => Ok("generic"),
         Some("github") => Ok("github"),
         Some("google") => Ok("google"),
+        Some("wechat_qr") => Ok("wechat_qr"),
+        Some("wechat_mp") => Ok("wechat_mp"),
+        Some("feishu") => Ok("feishu"),
+        Some("wecom") => Ok("wecom"),
+        Some("dingtalk") => Ok("dingtalk"),
         Some(_) => Err(ApiError::problem(
             kinds::INVALID_REQUEST,
-            "provider must be generic, github or google",
+            "provider must be generic, github, google, wechat_qr, wechat_mp, feishu, wecom or dingtalk",
         )),
     }
 }
