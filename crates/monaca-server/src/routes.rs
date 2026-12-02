@@ -422,6 +422,11 @@ const SURFACE: &[(&str, &[&str], &str)] = &[
         "Signed-in account",
     ),
     (
+        "/t/{tenant}/account/export",
+        &["get"],
+        "Export the signed-in account's own data",
+    ),
+    (
         "/t/{tenant}/account/email",
         &["post"],
         "Request an email change",
@@ -1059,6 +1064,10 @@ pub fn account_routes() -> Router<Arc<AppState>> {
         .route(
             "/t/{tenant}/account",
             get(crate::account::get_account).patch(crate::account::update_account),
+        )
+        .route(
+            "/t/{tenant}/account/export",
+            get(crate::account::export_account_data),
         )
         .route(
             "/t/{tenant}/account/email",

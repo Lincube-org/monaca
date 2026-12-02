@@ -178,6 +178,140 @@ async fn profile_json(
     }))
 }
 
+/// `GET /t/{tenant}/account/export` — the signed-in account's own data, as one JSON document.
+///
+/// R10-02: a data-subject export covering the profile, sessions, authorized applications, social
+/// identities and the *audit references* that mention this account.
+///
+/// **Self-only by construction, not by a check.** There is no account parameter: the account is
+/// whatever the session cookie resolves to, so there is nothing to point at somebody else. A
+/// comparison-based guard (`if path_id == session_id`) would be a check that can be forgotten or
+/// miswritten; the absence of a parameter cannot be. The negative test still runs, because
+/// "structurally impossible" is a claim worth falsifying rather than asserting.
+///
+/// Two things are deliberately **not** included, and the reason is not laziness:
+///
+/// - **Password hashes, TOTP seeds, backup-code digests, passkey public keys.** Those are
+///   credentials. Exporting them to a caller who already holds the session would hand an attacker
+///   who stole one session the material to keep breaking in, and they are not "the data subject's
+///   personal data" in any sense that needs repatriating — the account record says *whether* a
+///   factor is enrolled, which is the part a person can read and act on.
+/// - **The actor chain and payload of audit events.** An event about this account may have been
+///   performed *by* an administrator; the actor id is that person's data, and the payload may name
+///   third parties. The export therefore lists *references* — seq, id, time, action, decision and
+///   in what capacity the account appears — which is what a subject needs to ask the controller
+///   for detail, without the tenant leaking one user's identity to another.
+pub async fn export_account_data(
+    State(state): State<Arc<AppState>>,
+    Path(tenant): Path<String>,
+    headers: HeaderMap,
+) -> Result<Response, ApiError> {
+    let (tenant, account) = signed_in_account(&state, &tenant, &headers).await?;
+    let account_id = account.account_id();
+    let account_ref = account_id.to_typed_string();
+
+    let profile = profile_json(&state, &tenant, &account).await?;
+
+    let current = session::session_id(&headers);
+    let sessions = state.store.list_sessions(&tenant, account_id).await?;
+    let sessions: Vec<Value> = sessions
+        .iter()
+        .map(|session| {
+            // `current` is optional here: the cookie authenticated us a moment ago, so it exists,
+            // but marking none of them as current is a better failure than refusing the export.
+            account_session_json(session, current.unwrap_or_default())
+        })
+        .collect();
+
+    let apps = state.store.authorized_apps(&tenant, account_id).await?;
+    let apps: Vec<Value> = aggregate_authorized_apps(&apps)
+        .iter()
+        .map(authorized_app_json)
+        .collect();
+
+    // The chain lives in `tenant.*` for both of this account's capacities: the tenant chain records
+    // tenant-level events. An org-scoped event involving this account is reachable through the org's
+    // own chain, which this endpoint does not walk — a per-org walk would multiply the query count by
+    // a tenant-defined number and still be incomplete, so the manifest says which chain it read.
+    let mut tx = state.store.begin_tenant(&tenant).await?;
+    let (rows, total) = state
+        .store
+        .audit_for_account(&mut *tx, "tenant", &account_ref, ACCOUNT_EXPORT_AUDIT_LIMIT)
+        .await?;
+    tx.rollback().await?;
+
+    // Newest-first from the store so the bound keeps the most recent events; reversed here so the
+    // document reads chronologically, which is how a person reads their own history.
+    let mut references: Vec<Value> = rows
+        .iter()
+        .map(|row| audit_reference_json(row, &account_ref))
+        .collect();
+    references.reverse();
+
+    let document = json!({
+        "version": 1,
+        "generated_at": crate::management::ts(time::OffsetDateTime::now_utc()),
+        "account": account_ref,
+        "tenant": tenant.slug,
+        "profile": profile,
+        "sessions": sessions,
+        "authorized_apps": apps,
+        // References only — see the handler's note on the actor chain and payload.
+        "audit_references": {
+            "chain": "tenant",
+            "total": total,
+            "returned": references.len(),
+            "truncated": (total as usize) > references.len(),
+            "limit": ACCOUNT_EXPORT_AUDIT_LIMIT,
+            "note": "seq, id, time, action and decision only; the actor chain and payload are \
+                     withheld because they can name other people",
+            "items": references,
+        },
+    });
+
+    let mut response = (
+        StatusCode::OK,
+        Json(document),
+    )
+        .into_response();
+    response.headers_mut().insert(
+        header::CONTENT_DISPOSITION,
+        HeaderValue::from_static("attachment; filename=\"monaca-account-export.json\""),
+    );
+    // Personal data must not sit in a shared cache.
+    response
+        .headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    Ok(response)
+}
+
+/// How many audit references one account export may carry — R10-02.
+pub const ACCOUNT_EXPORT_AUDIT_LIMIT: i64 = 1_000;
+
+/// One audit *reference* — what the account can see about an event without seeing other people.
+///
+/// `capacity` is reported rather than implied because the two readings differ for the subject: "I
+/// did this" and "this was done to me" are different facts, and a client that cannot tell them
+/// apart would present an administrator's suspension as the account's own action.
+fn audit_reference_json(row: &monaca_store::AuditRow, account_ref: &str) -> Value {
+    let is_subject = row.subject_ref.as_deref() == Some(account_ref);
+    // The chain is stored as JSON; a row whose chain does not parse simply is not a match, which is
+    // the same answer the SQL predicate gives (`@>` on the same JSON), so the two cannot disagree.
+    let is_actor = row.actor_chain.as_array().is_some_and(|chain| {
+        chain
+            .iter()
+            .any(|actor| actor.get("id").and_then(Value::as_str) == Some(account_ref))
+    });
+    json!({
+        "seq": row.seq,
+        "id": EventId::from_uuid(row.id).to_typed_string(),
+        "at": crate::management::ts(row.at),
+        "action": row.action,
+        "decision": row.decision,
+        "capacity": { "actor": is_actor, "subject": is_subject },
+    })
+}
+
 /// `GET /t/{tenant}/account` — the account's profile and which factors are enrolled.
 pub async fn get_account(
     State(state): State<Arc<AppState>>,
@@ -1350,5 +1484,81 @@ mod tests {
         assert!(check_display_name("   ").is_err());
         assert!(check_display_name(&"a".repeat(MAX_DISPLAY_NAME_LEN)).is_ok());
         assert!(check_display_name(&"a".repeat(MAX_DISPLAY_NAME_LEN + 1)).is_err());
+    }
+
+    /// R10-02: the two capacities are distinguished, and neither is invented.
+    fn reference_row(actor_chain: Value, subject_ref: Option<&str>) -> monaca_store::AuditRow {
+        monaca_store::AuditRow {
+            seq: 1,
+            id: Uuid::now_v7(),
+            at: time::OffsetDateTime::now_utc(),
+            action: "account.updated".into(),
+            actor_chain,
+            subject_type: "account".into(),
+            subject_id: None,
+            subject_ref: subject_ref.map(str::to_owned),
+            decision: "allow".into(),
+            grant_id: None,
+            jti: None,
+            payload: json!({ "internal": "must not leak" }),
+            prev_hash: vec![0u8; 32],
+            hash: vec![0u8; 32],
+        }
+    }
+
+    #[test]
+    fn an_audit_reference_reports_both_capacities() {
+        let me = AccountId::new().to_typed_string();
+        let admin = AccountId::new().to_typed_string();
+
+        // I acted, and the subject was me.
+        let both = reference_row(
+            json!([{ "type": "account", "id": me }, { "type": "account", "id": admin }]),
+            Some(&me),
+        );
+        let value = audit_reference_json(&both, &me);
+        assert_eq!(value["capacity"]["actor"], true);
+        assert_eq!(value["capacity"]["subject"], true);
+
+        // Somebody else acted, and I was the subject — the case a client must not misreport as my
+        // own action.
+        let done_to_me = reference_row(
+            json!([{ "type": "account", "id": admin }]),
+            Some(&me),
+        );
+        let value = audit_reference_json(&done_to_me, &me);
+        assert_eq!(value["capacity"]["actor"], false);
+        assert_eq!(value["capacity"]["subject"], true);
+    }
+
+    #[test]
+    fn an_audit_reference_never_carries_the_payload_or_the_chain() {
+        let me = AccountId::new().to_typed_string();
+        let other = AccountId::new().to_typed_string();
+        let row = reference_row(json!([{ "type": "account", "id": other }]), Some(&me));
+        let value = audit_reference_json(&row, &me);
+        // The payload may name third parties and the actor chain contains the administrator's id;
+        // a data-subject export must not become a way to enumerate either.
+        assert!(value.get("payload").is_none());
+        assert!(value.get("actor_chain").is_none());
+        assert!(value.get("actor").is_none());
+        let rendered = value.to_string();
+        assert!(
+            !rendered.contains(&other),
+            "the other account's id must not appear: {rendered}"
+        );
+        assert!(!rendered.contains("must not leak"));
+    }
+
+    #[test]
+    fn a_malformed_actor_chain_is_not_a_match() {
+        // The SQL predicate uses `@>` on the same JSON, so a chain that does not parse must answer
+        // "not the actor" here too — otherwise the reference would claim a capacity the query did
+        // not select on.
+        let me = AccountId::new().to_typed_string();
+        let row = reference_row(json!("not-an-array"), None);
+        let value = audit_reference_json(&row, &me);
+        assert_eq!(value["capacity"]["actor"], false);
+        assert_eq!(value["capacity"]["subject"], false);
     }
 }

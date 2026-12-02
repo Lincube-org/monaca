@@ -7340,6 +7340,52 @@ impl Store {
         Ok((rows, total.0))
     }
 
+    /// Events in which one account is **either the actor or the subject** — R10-02.
+    ///
+    /// The existing [`AuditFilter`] ANDs `actor` and `subject`, so it cannot express "this account,
+    /// in any capacity". A data-subject export is exactly that question, hence a dedicated query
+    /// rather than two filtered reads glued together in the handler — two reads would also have to
+    /// merge two independently ordered pages, and getting that wrong silently drops events.
+    ///
+    /// Ordered **newest first** so `limit` keeps the most recent events, which is what a bounded
+    /// export must prefer; the caller reverses for a chronological document. `total` is the size of
+    /// the whole set, so the caller can say whether the export was truncated instead of quietly
+    /// returning a prefix as if it were everything.
+    ///
+    /// `account_ref` is the typed id string (`acc_…`) as it appears in `actor_chain[].id` and in
+    /// `subject_ref` — the exact strings the chain hashed, not the uuid column.
+    pub async fn audit_for_account(
+        &self,
+        conn: &mut PgConnection,
+        schema: &str,
+        account_ref: &str,
+        limit: i64,
+    ) -> Result<(Vec<AuditRow>, i64), StoreError> {
+        let schema = quote_ident(schema);
+        let total: (i64,) = sqlx::query_as(q(format!(
+            "SELECT count(*) FROM {schema}.audit_events
+             WHERE actor_chain @> jsonb_build_array(jsonb_build_object('id', $1))
+                OR subject_ref = $1"
+        )))
+        .bind(account_ref)
+        .fetch_one(&mut *conn)
+        .await?;
+        let rows = sqlx::query_as::<_, AuditRow>(q(format!(
+            "SELECT seq, id, at, action, actor_chain, subject_type, subject_id, subject_ref,
+                    decision, grant_id, jti, payload, prev_hash, hash
+             FROM {schema}.audit_events
+             WHERE actor_chain @> jsonb_build_array(jsonb_build_object('id', $1))
+                OR subject_ref = $1
+             ORDER BY seq DESC
+             LIMIT $2"
+        )))
+        .bind(account_ref)
+        .bind(limit)
+        .fetch_all(&mut *conn)
+        .await?;
+        Ok((rows, total.0))
+    }
+
     /// Newest events first, with the §6.2 filters.
     pub async fn audit_list(
         &self,
