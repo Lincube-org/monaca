@@ -406,6 +406,11 @@ const TENANT: &[(i64, &str, &str)] = &[
         "CIBA backchannel approvals (R6-02)",
         include_str!("../migrations/tenant_69.sql"),
     ),
+    (
+        70,
+        "Revocation log for verifier streaming (R6-04)",
+        include_str!("../migrations/tenant_70.sql"),
+    ),
 ];
 
 /// The org template (§5.7). Applied to a fresh `org_<oshort>` schema and replayed on every
