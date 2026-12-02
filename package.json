@@ -21,6 +21,7 @@
     "i18n:write": "bun scripts/i18n-check.ts --write",
     "e2e:skeleton": "bun scripts/e2e/skeleton.ts",
     "docs:walkthrough": "bun scripts/e2e/docs-walkthrough.ts",
+    "audit:verify": "bun scripts/verify-audit-export.ts",
     "bench": "bun scripts/bench/run.ts",
     "bench:compare": "bun scripts/bench/compare.ts",
     "typecheck": "bun run --filter '*' typecheck && tsc -p scripts/tsconfig.json",

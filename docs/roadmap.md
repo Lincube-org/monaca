@@ -1519,6 +1519,48 @@ the administrator pasted it, so metadata signing is not verified.
     signature check, because the mock's secret was scoped to the whole receiver rather than to the
     point the test declared it for.
 
+- **A verifiable audit export (R10-01, partial)**: `GET /v1/audit/export` and
+  `GET /v1/orgs/{org}/audit/export` publish a contiguous range as NDJSON — one manifest line, one
+  record per row, one trailer — for archiving or feeding a SIEM. `scripts/verify-audit-export.ts`
+  (`bun run audit:verify`) checks an export **without importing any Monaca code**, which is the
+  property that makes the format worth having: a recipient must not have to trust, or run, the
+  server that produced the artifact.
+
+  The decision worth recording is about *what goes in the record*. The export does **not** reuse the
+  list endpoints' `audit_json` shape, because that shape always emits `grant_id` and `jti`, possibly
+  as `null`, and RFC 8785 treats an absent member and a null one as different bytes. A recipient who
+  took the list shape, stripped the chain fields and re-canonicalized would compute a digest that
+  never matches — and would blame the chain rather than the serializer. The record instead
+  serializes the `AuditEvent` itself, so the omission rules come from the same `serde` attributes
+  the hash was computed under. To keep that single-sourced, `AuditRow::stored_event()` is now the
+  one place a row becomes an event; verification and export both call it, where previously the
+  conversion was inlined in `audit_verify` and a second copy would have drifted.
+
+  `monaca-audit::verify_range` is deliberately separate from §8.4's `verify_chain`. The §8.4 walk
+  answers "is the whole chain intact", so a range that stops before the head must report
+  `head_mismatch` — right for its question, useless for an export, which by nature publishes a slice
+  and would then always look broken. `RangeIntegrity` answers what an export can honestly answer
+  about itself: every included row recomputes to its stored digest, and every row links to its
+  predecessor or to an anchor taken from the row *before* the range. The docs say plainly that this
+  does not prove the range belongs to the chain the server claims — only an anchor held outside the
+  server closes that — and `head` is presented as the server's claim next to the material to check
+  it against.
+
+  Two defects the verification caught, both real:
+
+  - **An empty chain exported as an error.** `?from=1` on a tenant with no events clamped `to` to 0
+    and then hit the "`to` before `from`" guard, answering `400`. That tells an operator that
+    exporting a brand-new tenant's (empty) audit log is invalid. Explicit backwards bounds are still
+    `400`; a range that comes out backwards *because of clamping* now exports zero records.
+  - **The read-only check was vacuous.** The first version extracted `head.seq` with a `sed` that
+    did not match the actual JSON, so both "before" and "after" were empty strings — and empty equals
+    empty, so the check passed while proving nothing. Rewritten to parse the JSON; the head is now
+    genuinely shown unchanged across an export.
+
+  Not done, and not claimed: Syslog push, OTLP log export and object-storage archival. All three are
+  push transports needing external endpoint configuration and retry semantics; the pull-based NDJSON
+  export is a different shape of work, so this row stays **partial** rather than closed.
+
 - **A self-serve walkthrough that CI executes (R8-07)**: the docs index was organised but the
   onboarding claim — "a new developer gets through R1-01 without an administrator" — was prose, and
   prose rots silently. `docs/walkthrough-dcr.md` is that flow end to end (discovery → dynamic client

@@ -39,6 +39,9 @@
 | [roadmap.md](./roadmap.md) | 批次 A–P 的完成项、验证方式与已知限制 |
 | `spec/openapi.json` | 由代码生成的 OpenAPI 文档；SDK 与漂移检查都基于它 |
 
+审计导出（§8.6、R10-01）的验证不需要本仓库的任何代码：`bun run audit:verify <export.ndjson>`
+是一个独立的参考实现，只依赖 Node 标准库，证明"接收方无需信任服务端即可校验"这件事本身成立。
+
 ## 四、本仓库的验收文化
 
 每个能力收尾时必须同时具备：

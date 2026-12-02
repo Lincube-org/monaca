@@ -192,7 +192,7 @@
 
 | 编号 | 需求 | 现状与证据 | 优先级 | 验收要点 |
 |---|---|---|---|---|
-| R10-01 | 审计导出 / SIEM 对接（Syslog/OTLP logs/对象存储归档） | 链可读可校验，无导出通道 | P1 | 导出含链完整性证明；负向：导出后链仍可校验 |
+| R10-01 | 审计导出 / SIEM 对接（Syslog/OTLP logs/对象存储归档） | **部分实现：导出通道有，三种传输无。**已实现拉取式 `GET /v1/audit/export` 与 `GET /v1/orgs/{org}/audit/export`（`application/x-ndjson`：manifest + 每行一记录 + trailer，`cache-control: no-store`，事务内读后回滚）。**记录里的 `event` 是参与哈希的原样字节**（`grant_id`/`jti` 为空时省略）——列表接口的形状会补 `null`，RFC 8785 下字节不同，照抄会导致复算永不匹配。manifest 声明算法 `sha256(prev_hash_bytes \|\| JCS(event))` 与 genesis 值，trailer 带全记录行的 SHA-256 以便发现截断。新增 `monaca-audit::verify_range` + `RangeIntegrity`（与 §8.4 整链 `head_mismatch` 语义区分：导出天然是片段）。附独立校验器 `scripts/verify-audit-export.ts`（`bun run audit:verify`），不 import 任何 Monaca 代码。刻意不高估 `integrity`：它证明本段自洽且正确链接，**不**证明本段属于服务端声称的那条链——后者需外部锚点（历史 head / 外部签名 / WORM），契约 §8.6 写明。**未实现**：Syslog 推送、OTLP logs 导出、对象存储归档（均为推送式，需要外部端点配置与失败重试语义），留给后续批次 | P1 | 导出含链完整性证明；负向：导出后链仍可校验。**验收列已满足，标题列的三条传输未做** |
 | R10-02 | 数据主体权利：个人数据导出（GDPR/个保法） | 账户删除已实现（批次 K），数据导出无 | P2 | 导出覆盖 profile/会话/授权/审计引用；负向：他人数据不可导出 |
 | R10-03 | 威胁模型文档与 ADR 补齐 | **已实现**：`docs/threat-model.md` 存在且覆盖 STRIDE 面；`docs/adr/` 已有 0001–0005（含 ADR 门禁与手机号标识符决策） | P1(廉价) | 覆盖本文全部 P0/P1 面的 STRIDE 分析。**已关闭** |
 
