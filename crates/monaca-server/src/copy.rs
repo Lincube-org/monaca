@@ -180,7 +180,13 @@ pub async fn sign_in_copy(
     }
     let experience = state.store.sign_in_experience(&tenant).await?;
     let rows = state.store.sign_in_phrases(&tenant).await?;
-    let configured: BTreeSet<String> = rows.iter().map(|row| row.language.clone()).collect();
+    // The configured set is the built-in languages *plus* whatever the tenant has overrides for.
+    // Without the built-ins, `?lang=zh-CN` would be filtered out as "not configured" on a tenant
+    // that never translated anything — even though the page can render Chinese out of the box.
+    let mut configured: BTreeSet<String> = rows.iter().map(|row| row.language.clone()).collect();
+    for language in crate::builtin_copy::builtin_languages() {
+        configured.insert((*language).to_owned());
+    }
     let default_language = experience.language;
 
     // An explicit tag is honoured only when it names copy the page can actually show; anything
@@ -199,11 +205,14 @@ pub async fn sign_in_copy(
         .or(negotiated)
         .unwrap_or_else(|| default_language.clone());
 
-    let phrases: BTreeMap<&str, &str> = rows
-        .iter()
-        .filter(|row| row.language == language)
-        .map(|row| (row.phrase_key.as_str(), row.value.as_str()))
-        .collect();
+    // Built-in first, tenant overrides on top. A tenant that translated three phrases sees those
+    // three replaced and the rest intact, rather than a page where 300 strings disappeared.
+    let mut phrases: BTreeMap<String, String> = crate::builtin_copy::builtin(&language)
+        .map(|table| table.clone())
+        .unwrap_or_default();
+    for row in rows.iter().filter(|row| row.language == language) {
+        phrases.insert(row.phrase_key.clone(), row.value.clone());
+    }
     let mut listed = configured;
     listed.insert(default_language.clone());
     Ok(Json(json!({

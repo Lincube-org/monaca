@@ -10,6 +10,7 @@
 mod account;
 mod api_keys;
 mod bootstrap;
+mod builtin_copy;
 mod captcha;
 mod china_messaging;
 mod china_social;

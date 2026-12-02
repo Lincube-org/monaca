@@ -61,6 +61,13 @@ jobs:
       - name: bun run typecheck
         run: bun run typecheck
 
+      # `spec/i18n/en.json` is embedded into the server with `include_str!`, and the page holds the
+      # same strings as a typed object. Neither can be derived from the other, so this proves they
+      # still agree — a string edited on one side only would otherwise ship as English text inside
+      # a translated page, which reads like a bug rather than a fallback.
+      - name: i18n drift check
+        run: bun scripts/i18n-check.ts
+
       # The native-vs-jose differential test (§10.6) lives in this command; it is skipped
       # with a notice while packages/core has no fetched .node for this runner.
       - name: bun test

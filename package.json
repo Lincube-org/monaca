@@ -17,6 +17,8 @@
     "dev": "bun scripts/dev.ts",
     "fetch:native": "bun scripts/fetch-native.ts",
     "verify:ci": "bun scripts/verify-ci.ts",
+    "i18n:check": "bun scripts/i18n-check.ts",
+    "i18n:write": "bun scripts/i18n-check.ts --write",
     "e2e:skeleton": "bun scripts/e2e/skeleton.ts",
     "bench": "bun scripts/bench/run.ts",
     "bench:compare": "bun scripts/bench/compare.ts",
