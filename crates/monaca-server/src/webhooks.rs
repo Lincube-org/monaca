@@ -378,14 +378,9 @@ pub async fn replay_webhook_delivery(
         .await?
         .ok_or_else(|| ApiError::not_found("delivery"))?;
 
-    // Only a dead letter can be replayed. A successful delivery has nothing to recover, and an
-    // in-flight one is already being retried; refusing both is clearer than a silent no-op.
-    if row.dead_lettered_at.is_none() {
-        return Err(ApiError::problem(
-            kinds::INVALID_REQUEST,
-            "this delivery did not exhaust its attempts, so there is nothing to replay",
-        ));
-    }
+    // Two things can be replayed: a dead letter (recover a missed event) and a successful delivery
+    // (prove to a receiver that deduplication works, or re-deliver after the endpoint lost it). A
+    // delivery still in flight is refused, because its own retries are already running.
     let Some(payload) = row.payload else {
         return Err(ApiError::problem(
             kinds::INVALID_REQUEST,
@@ -393,7 +388,7 @@ pub async fn replay_webhook_delivery(
         ));
     };
 
-    // Claim first: two concurrent replays of one dead letter must not both deliver.
+    // Claim first: two concurrent replays of one delivery must not both send.
     if !state
         .store
         .claim_webhook_replay(&tenant, id, delivery_id, state.now())
@@ -401,7 +396,7 @@ pub async fn replay_webhook_delivery(
     {
         return Err(ApiError::problem(
             kinds::STATE_CONFLICT,
-            "this dead letter was already replayed",
+            "this delivery was already replayed",
         ));
     }
 

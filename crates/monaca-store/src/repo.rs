@@ -2579,10 +2579,10 @@ impl Store {
         .await?)
     }
 
-    /// Mark a dead letter as replayed, returning whether it was still unclaimed.
+    /// Mark a delivery as replayed, returning whether it was still unclaimed.
     ///
-    /// The `replayed_at IS NULL` predicate is the claim: two concurrent replays of the same dead
-    /// letter cannot both win, so a double click does not deliver the event twice.
+    /// The `replayed_at IS NULL` predicate is the claim: two concurrent replays of the same
+    /// delivery cannot both win, so a double click does not send the event twice.
     pub async fn claim_webhook_replay(
         &self,
         tenant: &TenantRow,
@@ -2594,7 +2594,6 @@ impl Store {
         let affected = sqlx::query(
             "UPDATE tenant.webhook_deliveries SET replayed_at = $3
              WHERE webhook_id = $1 AND id = $2
-               AND dead_lettered_at IS NOT NULL
                AND replayed_at IS NULL",
         )
         .bind(webhook_id.uuid())
