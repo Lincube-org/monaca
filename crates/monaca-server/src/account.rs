@@ -457,6 +457,48 @@ pub async fn update_account(
             .set_account_locale(&tenant, account.account_id(), locale.as_deref())
             .await?;
     }
+
+    // A profile change is an account-security event and must leave a trace: it is how a person
+    // notices their display name or username was changed by somebody who borrowed their session.
+    // Every other route on this page audits (deletion, consent, password, MFA, email); this one did
+    // not, which was found by the R10-02 verification when an update produced no audit reference at
+    // all.
+    //
+    // The payload lists **which** fields changed, never their values. A username is a sign-in
+    // identifier and a display name can be personal data; the chain already records that the change
+    // happened, and an operator who needs the old value can reconstruct it from the surrounding
+    // events rather than finding it in a log that is exported to a SIEM.
+    let mut changed: Vec<&str> = Vec::new();
+    if body.display_name.is_some() {
+        changed.push("display_name");
+    }
+    if body.username.is_some() {
+        changed.push("username");
+    }
+    if body.avatar_url.is_some() {
+        changed.push("avatar_url");
+    }
+    if body.locale.is_some() {
+        changed.push("locale");
+    }
+    let event = AuditEvent {
+        id: EventId::new(),
+        at: state.now(),
+        action: "account.updated".into(),
+        actor_chain: vec![AuditActor::account(account.account_id())],
+        subject: AuditSubject {
+            subject_type: AuditActorType::Account,
+            id: Some(account.account_id().to_typed_string()),
+        },
+        decision: AuditDecision::Allow,
+        grant_id: None,
+        jti: None,
+        payload: json!({ "changed": changed }),
+    };
+    if let Err(err) = state.audit_tenant(&tenant, &event).await {
+        tracing::warn!(%err, "could not append account.updated audit event");
+    }
+
     Ok(Json(profile_json(&state, &tenant, &account).await?))
 }
 
