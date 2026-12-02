@@ -41,7 +41,8 @@ pub use provision::{OrgRow, TenantRow};
 pub use repo::{
     AccountLivenessRow, AccountRow, AgentKeyRow, AgentRow, ApiKeyRow, ApiKeySecretRow,
     ApiResourceRow, AuditFilter, AuditRow, AuthCodeRow, AuthorizedAppRow, BrandingRow, ClientRow,
-    ConsentRow, DcrPolicyRow, DeliveryConnectorRow, DeviceAuthorizationRow, DevicePoll, GrantRow,
+    CibaPoll, CibaRequestRow, ConsentRow, DcrPolicyRow, DeliveryConnectorRow, DeviceAuthorizationRow,
+    DevicePoll, GrantRow,
     HookRow, LoginFailureRow, MessageTemplateRow, OrgInvitationRow, OrgRoleRow, OutboxMailRow,
     ParRow, PasskeyRow, RateLimitRow, RefreshRow, RoleRow, SamlBindingRow, SamlConnectorRow,
     SamlStateRow, SessionRow, SignInExperienceRow, SignInGuardrailsPatch, SignInPhraseRow,

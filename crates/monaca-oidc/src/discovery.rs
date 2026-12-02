@@ -134,7 +134,19 @@ impl DiscoveryDocument {
             "frontchannel_logout_session_supported": false,
             "jwks_uri": self.jwks_uri(),
             "response_types_supported": ["code"],
-            "grant_types_supported": ["authorization_code", "refresh_token", "client_credentials", "urn:ietf:params:oauth:grant-type:device_code"],
+            "grant_types_supported": [
+                "authorization_code",
+                "refresh_token",
+                "client_credentials",
+                "urn:ietf:params:oauth:grant-type:device_code",
+                "urn:ietf:params:oauth:grant-type:token-exchange",
+                "urn:openid:params:grant-type:ciba",
+            ],
+            // CIBA Core §4: the endpoint an agent posts to. Advertising it is what makes the grant
+            // discoverable; without it a client has no way to find the backchannel entry point.
+            "backchannel_authentication_endpoint": format!("{}/oauth2/bc-authorize", self.issuer),
+            "backchannel_token_delivery_modes_supported": ["poll"],
+            "backchannel_authentication_request_signing_alg_values_supported": ["ES256"],
             "code_challenge_methods_supported": ["S256"],
             "token_endpoint_auth_methods_supported": auth_methods,
             "introspection_endpoint_auth_methods_supported": auth_methods,
