@@ -126,7 +126,12 @@ pub mod kinds {
     pub const WEAK_PASSWORD: ProblemKind = ProblemKind::new(
         "weak_password",
         "MONACA_WEAK_PASSWORD",
-        "Password too short",
+        // The title is the class, not one instance of it. It said "Password too short", which was
+        // accurate when length was the only rule and became a lie once complexity, repetition,
+        // rejected words and the breached table all answered with this same kind — a user told
+        // their password is "too short" when it is 20 characters and on a breach list learns the
+        // wrong thing. The `detail` carries the specific reason.
+        "Password does not meet the policy",
         400,
     );
     /// A destructive request arrived without the confirmation the endpoint requires.
