@@ -5039,8 +5039,9 @@ async fn ciba_grant(
         .sign("at+jwt", &claims.to_json())
         .map_err(ApiError::internal)?;
 
-    let id_token = row.scope.iter().any(|scope| scope == "openid").then(|| {
-        let claims = IdTokenClaims {
+    // Built unconditionally and kept only when `openid` was requested: a closure cannot await, and
+    // the two extra claim lookups are cheap next to the signing that follows.
+    let id_claims = IdTokenClaims {
             iss: tenant.issuer.clone(),
             sub: account_id.to_typed_string(),
             aud: client.client_id.clone(),
@@ -5068,9 +5069,20 @@ async fn ciba_grant(
             auth_time: Some(auth_time.unix_timestamp()),
             at_hash: Some(at_hash(&access_token)),
             roles: roles.iter().map(|role| role.name.clone()).collect(),
-        };
-        claims
-    });
+            org_roles: state
+                .store
+                .org_role_names(&tenant, org.org_id(), account.account_id())
+                .await?,
+            phone_number: state
+                .store
+                .account_phone(&tenant, account.account_id())
+                .await?,
+    };
+    let id_token = row
+        .scope
+        .iter()
+        .any(|scope| scope == "openid")
+        .then_some(id_claims);
 
     let event = AuditEvent {
         id: EventId::new(),

@@ -290,10 +290,13 @@ async fn resolve_hint(
             .await?
             .ok_or_else(|| ApiError::problem(kinds::INVALID_REQUEST, "unknown login_hint"));
     }
+    // `account_by_email` returns the row plus the password hash; only the row is needed here, and
+    // the hash must not travel further than this line.
     state
         .store
         .account_by_email(tenant, hint)
         .await?
+        .map(|(account, _hash)| account)
         .ok_or_else(|| ApiError::problem(kinds::INVALID_REQUEST, "unknown login_hint"))
 }
 
