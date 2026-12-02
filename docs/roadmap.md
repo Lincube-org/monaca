@@ -1379,6 +1379,39 @@ the administrator pasted it, so metadata signing is not verified.
   `e2e-suite` F31 tiers 1–2 cover the header on a first attempt, an auto-retry keeping it, a DLQ
   entry, a replay keeping it, and deduplication on the receiver side.
 
+- **Synchronous hooks (R8-03)**: `POST/GET/PATCH/DELETE /v1/hooks` configure a hook at one of five
+  flow points — `pre-sign-in`, `post-sign-in`, `pre-sign-up`, `post-sign-up`, `pre-token`. A hook is
+  called *during* the flow and the flow waits: `pre-sign-in` can refuse a sign-in with
+  `403 MONACA_HOOK_DENIED` and no session cookie, `pre-sign-up` refuses before an account row is
+  written, and `pre-token` refuses before anything is signed. `post-*` hooks observe what already
+  happened and can only stop the rest of the flow.
+- Several hooks may share a point: they run sequentially in `created_at` order and the first deny
+  stops the rest, so "compliance check first, then enrichment" is expressed by creation order rather
+  than a priority column nobody would keep consistent.
+- Three properties are schema-enforced rather than documented: `timeout_ms` is bounded to
+  50–10000 ms (a hook that can hang is an outage), `fail_policy` is `fail_closed` by default so an
+  unavailable check never becomes an open door, and an answer naming neither `allow` nor `decision`
+  is **not** read as permission.
+- Outbound calls carry `Authorization: Bearer <secret>`, `X-Monaca-Hook-Secret` and
+  `X-Monaca-Signature: sha256=<hex HMAC>` — the bearer form because an ordinary endpoint already
+  knows how to check it, the HMAC because a bearer token alone cannot prove the body was not altered.
+- `pre-token` may also **enrich**: an allowing hook returns `id_token_claims` / `access_token_claims`
+  (or a shared `claims`), which are merged into the tokens. A claim naming a registered one (`iss`,
+  `sub`, `aud`, `exp`, `scope`, `cnf`, …) is dropped rather than overwritten — a hook may add, not
+  rewrite what the token means.
+- Every outcome is audited as `hook.allowed` / `hook.denied` with the hook as the subject, so "the
+  check did not run" and "the check said yes" never look the same.
+- Migration `tenant_67` creates `tenant.hooks`.
+- Verification: `rust.yml` green on Linux/Windows builds, nextest, codegen and e2e. The `e2e-suite`
+  F32 tier 1–2 reaches **6/11** against a `MONACA_ENV=ci` instance on the HK host; the five remaining
+  cases are blocked by two defects in the suite's own fixtures rather than by the server — its
+  `createAccount` helper does not call the `addOrgMember` helper that exists beside it, so the account
+  it creates is not admitted to `acme` and the sign-in is refused before any hook runs (T1-F32-01/02/04),
+  and T2-F32-05 asks for "timeout + fail_open allows" while its mock rule denies, so the server
+  correctly returns `403` (T1-F32-05/T2-F32-05 are the same fixture problem as the first three).
+  Those cases stay red until the suite is corrected; the server's deny, timeout and enrichment paths
+  are each exercised by the six that pass.
+
 ## Not in these batches
 
 Consent/interaction storage beyond the three state tables, Redis-backed rate limiting (the
