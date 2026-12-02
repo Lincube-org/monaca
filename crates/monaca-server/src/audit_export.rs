@@ -94,15 +94,24 @@ async fn render_export(
     query: &ExportQuery,
 ) -> Result<Response, ApiError> {
     let head = state.store.audit_head(conn, schema).await?;
-    let from = query.from.unwrap_or(genesis_seq).max(genesis_seq);
-    let to = query.to.unwrap_or(head.seq).min(head.seq);
-    if to < from {
+
+    // A caller who names both bounds and gets them backwards has made a mistake worth reporting.
+    // A range that comes out backwards *because of clamping* is different: `?from=1` on a tenant
+    // with an empty chain clamps `to` to 0, and answering `400` there would tell an operator that
+    // exporting a brand-new tenant's (empty) audit log is invalid. It exports zero records instead.
+    if let (Some(from), Some(to)) = (query.from, query.to)
+        && to < from
+    {
         return Err(ApiError::problem(
             kinds::INVALID_REQUEST,
             "`to` must not be earlier than `from`",
         ));
     }
-    if to - from + 1 > EXPORT_MAX_RECORDS {
+
+    let from = query.from.unwrap_or(genesis_seq).max(genesis_seq);
+    let to = query.to.unwrap_or(head.seq).min(head.seq);
+    let empty = to < from;
+    if !empty && to - from + 1 > EXPORT_MAX_RECORDS {
         return Err(ApiError::problem(
             kinds::INVALID_REQUEST,
             format!(
@@ -112,7 +121,11 @@ async fn render_export(
         ));
     }
 
-    let rows = state.store.audit_rows(conn, schema, from, to).await?;
+    let rows = if empty {
+        Vec::new()
+    } else {
+        state.store.audit_rows(conn, schema, from, to).await?
+    };
 
     // The anchor is the digest of the row *before* the range, so a recipient can prove the range was
     // not lifted out of some other chain. Reading it is one row and only needed when the range does
