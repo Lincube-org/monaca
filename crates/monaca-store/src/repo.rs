@@ -2488,8 +2488,8 @@ impl Store {
                 (id, webhook_id, event, status_code, success, attempts, error, payload,
                  idempotency_key, dead_lettered_at, replay_of)
              VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,
-                     CASE WHEN $11 THEN now() ELSE NULL END,
-                     $12)
+                     CASE WHEN $10::boolean THEN now() ELSE NULL END,
+                     $11)
              ON CONFLICT (webhook_id, idempotency_key) DO UPDATE
                SET status_code = EXCLUDED.status_code,
                    success = EXCLUDED.success,

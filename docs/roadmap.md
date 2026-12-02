@@ -1359,6 +1359,26 @@ the administrator pasted it, so metadata signing is not verified.
   (the mock-driven provider tests require the dev/CI provider base override, which production
   deliberately ignores).
 
+## Batch S — developer experience
+
+- **Webhook dead letters, replay and idempotency (R8-04)**: a delivery that exhausts its three
+  attempts is now a **dead letter** with its payload retained, so `GET /v1/webhooks/{webhook}/dead-letters`
+  is a work list and `POST /v1/webhooks/{webhook}/deliveries/{delivery}/replay` re-sends exactly
+  what the endpoint missed rather than re-rendering from an audit row that may since have changed.
+  Every attempt of one delivery carries the same `X-Monaca-Delivery-Id`, which is the delivery's own
+  id and is repeated in the body as `idempotency_key`; that is what makes a retry and a replay safe
+  for a receiver that deduplicates. A delivered event may also be replayed — that is how a receiver
+  proves its deduplication works — while an in-flight delivery is refused because its own retries
+  are already running. The replay claim is atomic (`replayed_at IS NULL` in the `UPDATE`), so a
+  double click cannot send twice, and the delivery row is upserted on
+  `(webhook_id, idempotency_key)` so a replay updates the existing row instead of minting a second.
+- Migration `tenant_66` adds `payload`, `idempotency_key`, `dead_lettered_at`, `replayed_at` and
+  `replay_of`, backfills the key for existing rows, and adds a partial index for the dead-letter
+  listing.
+- Verification: `rust.yml` green on Linux/Windows builds, nextest, codegen and e2e; the
+  `e2e-suite` F31 tiers 1–2 cover the header on a first attempt, an auto-retry keeping it, a DLQ
+  entry, a replay keeping it, and deduplication on the receiver side.
+
 ## Not in these batches
 
 Consent/interaction storage beyond the three state tables, Redis-backed rate limiting (the
