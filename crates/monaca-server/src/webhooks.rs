@@ -364,7 +364,10 @@ pub async fn replay_webhook_delivery(
 ) -> Result<Json<Value>, ApiError> {
     let (tenant, admin) = authorize_admin(&state, &headers).await?;
     let id = parse_webhook_id(&id)?;
-    let delivery_id = Uuid::parse_str(delivery.trim())
+    // The path carries the typed id the listing prints (`dlv_…`), not a bare uuid: an operator
+    // copies the value they were shown, and accepting only one spelling would make that copy fail.
+    let delivery_id = WebhookDeliveryId::parse(delivery.trim())
+        .map(|parsed| parsed.uuid())
         .map_err(|_| ApiError::problem(kinds::INVALID_REQUEST, "not a delivery id"))?;
 
     let hook = state
