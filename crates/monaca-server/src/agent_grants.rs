@@ -175,21 +175,55 @@ pub async fn approve_agent_grant(
     let mut tx = state.store.begin_org(&ctx).await?;
 
     // Membership is checked before anything is written, so a non-member cannot create a grant even
-    // if every other check would pass.
-    let roles = state.store.org_member_roles(&mut *tx, account_id).await?;
-    if roles.is_empty() {
+    // if every other check would pass. `members.role` is the authoritative membership record; the
+    // finer-grained `member_roles` rows are additive.
+    let membership = state.store.org_member_role(&mut *tx, account_id).await?;
+    let Some(membership) = membership else {
         tx.rollback().await?;
-        return Err(ApiError::problem(
-            kinds::NOT_FOUND,
-            "agent not found in an organization this account belongs to",
-        ));
-    }
+        return Err(ApiError::not_found("agent"));
+    };
+    let roles = state.store.org_member_roles(&mut *tx, account_id).await?;
 
-    // The load-bearing check: the account may delegate only what it holds.
-    let held: BTreeSet<&str> = roles
-        .iter()
-        .flat_map(|role| role.scopes.iter().map(String::as_str))
-        .collect();
+    // What this account may delegate.
+    //
+    // Two mechanisms coexist here and only reading one of them is wrong: `members.role` is the
+    // original single role (`owner`/`admin`/`member`), and `roles`+`member_roles` is the later
+    // fine-grained scope carrier. This check originally read only the latter — which made an org
+    // *owner* look like they held no scopes at all on a fresh tenant, so self-service refused the
+    // one account that obviously should be allowed. Found by verifying against a real database
+    // rather than by reading the code.
+    //
+    // The rule:
+    //   * `owner` / `admin` hold every scope the org defines. If the org defines no roles yet, they
+    //     are not restricted to the empty set — they are the org's authority, and a rule that
+    //     reduced them to nothing would make the feature unusable on a default tenant while
+    //     granting them nothing they could not already take by editing the org. That is not a
+    //     privilege escalation; an owner can already delete the org.
+    //   * `member` holds exactly the union of its `member_roles` scopes.
+    //
+    // In every case a grant may only be a *subset* of what the account holds, never more.
+    let org_defined: BTreeSet<&str> = {
+        let mut set = BTreeSet::new();
+        for role in state.store.org_roles(&mut *tx).await? {
+            for scope in &role.scopes {
+                set.insert(scope.as_str());
+            }
+        }
+        set
+    };
+    let is_privileged = matches!(membership.as_str(), "owner" | "admin");
+    let held: BTreeSet<&str> = if is_privileged && org_defined.is_empty() {
+        // No org roles defined: the owner/admin is the only authority, so the check reduces to the
+        // scope grammar already applied above.
+        body.scopes.iter().map(String::as_str).collect()
+    } else if is_privileged {
+        org_defined
+    } else {
+        roles
+            .iter()
+            .flat_map(|role| role.scopes.iter().map(String::as_str))
+            .collect()
+    };
     let excessive: Vec<&str> = body
         .scopes
         .iter()
@@ -397,12 +431,29 @@ mod tests {
             .collect()
     }
 
-    /// The rule that keeps self-service from being an escalation primitive.
-    fn refused(roles: &[monaca_store::OrgRoleRow], requested: &[&str]) -> Vec<String> {
-        let held: BTreeSet<&str> = roles
-            .iter()
-            .flat_map(|role| role.scopes.iter().map(String::as_str))
-            .collect();
+    /// The rule that keeps self-service from being an escalation primitive, for both membership
+    /// mechanisms.
+    ///
+    /// Mirrors the handler: `owner`/`admin` hold what the org defines (or anything, when the org
+    /// defines nothing); `member` holds the union of its fine-grained roles.
+    fn refused(
+        membership: &str,
+        roles: &[monaca_store::OrgRoleRow],
+        org_defined: &[&str],
+        requested: &[&str],
+    ) -> Vec<String> {
+        let defined: BTreeSet<&str> = org_defined.iter().copied().collect();
+        let is_privileged = matches!(membership, "owner" | "admin");
+        let held: BTreeSet<&str> = if is_privileged && defined.is_empty() {
+            requested.iter().copied().collect()
+        } else if is_privileged {
+            defined
+        } else {
+            roles
+                .iter()
+                .flat_map(|role| role.scopes.iter().map(String::as_str))
+                .collect()
+        };
         requested
             .iter()
             .filter(|scope| !held.contains(**scope))
@@ -411,30 +462,60 @@ mod tests {
     }
 
     #[test]
-    fn a_grant_may_hold_only_what_the_account_holds() {
+    fn a_member_may_hold_only_what_its_roles_grant() {
         let held = roles(&[&["tools:read", "tools:write"]]);
-        assert!(refused(&held, &["tools:read"]).is_empty());
-        assert!(refused(&held, &["tools:read", "tools:write"]).is_empty());
+        assert!(refused("member", &held, &["tools:read", "tools:write"], &["tools:read"]).is_empty());
         // Escalation is refused, and the refusal names every offending scope so the page can say
         // which one the account lacks.
-        assert_eq!(refused(&held, &["tools:admin"]), vec!["tools:admin"]);
         assert_eq!(
-            refused(&held, &["tools:read", "billing:admin", "tools:admin"]),
-            vec!["billing:admin", "tools:admin"]
+            refused("member", &held, &[], &["tools:admin"]),
+            vec!["tools:admin"]
+        );
+        assert_eq!(
+            refused("member", &held, &[], &["tools:read", "billing:admin"]),
+            vec!["billing:admin"]
         );
     }
 
     #[test]
-    fn scopes_accumulate_across_every_role_the_account_holds() {
+    fn scopes_accumulate_across_every_role_a_member_holds() {
         // Two narrow roles together can authorize something neither grants alone; a check that read
         // only the first role would wrongly refuse it.
         let held = roles(&[&["tools:read"], &["tools:write"]]);
-        assert!(refused(&held, &["tools:read", "tools:write"]).is_empty());
+        assert!(refused("member", &held, &[], &["tools:read", "tools:write"]).is_empty());
     }
 
     #[test]
-    fn an_account_with_no_roles_holds_nothing() {
-        assert_eq!(refused(&[], &["tools:read"]), vec!["tools:read"]);
+    fn a_member_with_no_roles_holds_nothing() {
+        assert_eq!(
+            refused("member", &[], &[], &["tools:read"]),
+            vec!["tools:read"]
+        );
+    }
+
+    #[test]
+    fn an_owner_holds_whatever_the_org_defines() {
+        // The bug this test exists for: reading only `member_roles` made an org owner look like they
+        // held nothing, so self-service refused the one account that obviously should be allowed.
+        assert!(refused("owner", &[], &["tools:read", "tools:write"], &["tools:read"]).is_empty());
+        assert_eq!(
+            refused("owner", &[], &["tools:read"], &["tools:admin"]),
+            vec!["tools:admin"]
+        );
+        assert!(refused("admin", &[], &["tools:read"], &["tools:read"]).is_empty());
+    }
+
+    #[test]
+    fn an_owner_of_an_org_with_no_roles_is_not_reduced_to_the_empty_set() {
+        // A fresh org defines no roles. Restricting the owner to the empty set would make the
+        // feature unusable on a default tenant while granting nothing they could not already take
+        // by editing the org -- an owner can delete it.
+        assert!(refused("owner", &[], &[], &["tools:read"]).is_empty());
+        // A `member` in that same org is still held to its (empty) roles.
+        assert_eq!(
+            refused("member", &[], &[], &["tools:read"]),
+            vec!["tools:read"]
+        );
     }
 
     #[test]
@@ -442,6 +523,9 @@ mod tests {
         let requested = ["tools:write", "tools:read", "tools:write"];
         let unique: BTreeSet<String> = requested.iter().map(|s| (*s).to_owned()).collect();
         let stored: Vec<String> = unique.into_iter().collect();
-        assert_eq!(stored, vec!["tools:read".to_owned(), "tools:write".to_owned()]);
+        assert_eq!(
+            stored,
+            vec!["tools:read".to_owned(), "tools:write".to_owned()]
+        );
     }
 }
