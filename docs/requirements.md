@@ -179,7 +179,7 @@
 | R8-06 | 托管页前端多语言字典 | **已实现**：`spec/i18n/{en,zh-CN}.json` 各 303 键，服务端 `include_str!` 内嵌，`GET /t/{tenant}/sign-in-copy` 以「内置表打底 + 租户覆盖叠加」返回；`?lang=zh` / `zh-Hans-CN` / 裸 `zh` 均归一到 `zh-cn`，`zh-hant` 永不被简体表应答；缺词回落内置表故不露 key。`bun scripts/i18n-check.ts` 守卫 en.json 与 UI 内联字典的一致性并接入 `web.yml` | P1 | zh-cn 完整字典；负向：缺词回落 en 且不露 key。**已关闭** |
 | R8-07 | 文档站（接入指南、协议参考、agent 教程） | M2 计划，无 | P1 | 新开发者按文档自助走通 R1-01 全流程 |
 | R8-08 | wasm 版 core（edge/浏览器验签） | M2 计划，无 | P2 | 与 napi 版差分一致 |
-| R8-09 | OpenAPI 响应 schema 全量覆盖 | 133 路径已全，响应 schema 增量中（roadmap 批次 F/I 自认） | P2 | 漂移校验覆盖全部操作 |
+| R8-09 | OpenAPI 响应 schema 全量覆盖 | **漂移校验已覆盖全部操作**：`every_declared_operation_is_documented` 断言 `SURFACE` 声明的 202 个操作全部出现在文档中（旧的 13 条抽样已删），`every_documented_operation_declares_at_least_one_response` 断言每个已发布操作至少有一个响应，`the_documented_response_schema_coverage_never_regresses` 的下限从 20% 提到 22% 且改为在整个已发布面（208 操作）上度量——此前它只在 utoipa 生成的那部分上度量，恰好是已经有 schema 的那部分，数字虚高。**响应 schema 覆盖仍是增量**：47/208（22.6%），未达「全量」，故本条按验收列（漂移校验）关闭，schema 覆盖率作为持续项由上一条下限测试守住不再回退。顺带修复：`spec/openapi.json` 自 batch-o 起陈旧（codegen 漂移仅 warning），漏了 hooks 与 webhook 死信/重放共 6 个操作，已用 CI 的 `codegen` 产物刷新并重生成 `packages/sdk/src/schema.gen.ts` | P2 | 漂移校验覆盖全部操作。**已关闭（schema 覆盖为持续项）** |
 
 ### R9 通知与消息
 

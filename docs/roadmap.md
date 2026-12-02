@@ -1519,6 +1519,35 @@ the administrator pasted it, so metadata signing is not verified.
     signature check, because the mock's secret was scoped to the whole receiver rather than to the
     point the test declared it for.
 
+- **The OpenAPI drift check now covers every operation (R8-09)**: the drift test asserted thirteen
+  hand-picked paths, which cannot notice the failure it exists to catch — a route added to `SURFACE`
+  and forgotten everywhere else. It now compares the whole declared set (202 operations) against the
+  document and names any missing pair, and a second test asserts every published operation answers
+  with at least one response. The check is deliberately one-directional: `SURFACE` lists only the
+  operations documented *by overlay*, because the typed slice (`/healthz`, `/version`, `/metrics`,
+  `/v1/rate-limits`, and annotated management operations like `/v1/clients` and `/v1/hooks`) is
+  documented from its `#[utoipa::path]` attributes and is not in `SURFACE` at all; demanding the
+  reverse direction would fail on every correctly annotated endpoint.
+
+  The coverage floor was dishonest and is fixed. It measured `openapi_document()` — the operations
+  `utoipa` derived, which are exactly the ones that already carry a schema — so it reported a
+  flattering ratio over a set chosen to flatter. It now measures the whole published surface (208
+  operations, generated plus overlay) and the floor is 22%, the real value when the measurement was
+  widened. Response-schema coverage remains **47/208 (22.6%)**: incremental, guarded against
+  regression, and not claimed as complete. That is the honest state — the requirement's acceptance
+  is that the drift check covers every operation, which it now does.
+
+  Found in the process, and worth stating because nobody would have noticed otherwise: the committed
+  `spec/openapi.json` was **stale since batch-o**. The CI drift check only *warns* during bootstrap
+  (by design, §10.6), so six operations added in this batch — the four `/v1/hooks` routes and the two
+  webhook dead-letter/replay routes — were served by the running server but absent from the
+  committed document, and therefore from `packages/sdk/src/schema.gen.ts`: the SDK could not call
+  endpoints the server had been exposing for two rounds. The artifact was refreshed from CI's
+  `codegen` output (the documented `bun run fetch:native` path) and the SDK types regenerated. The
+  new tests would now catch the *source* half of that (a declared route missing from the live
+  document); the *artifact* half still depends on the drift step, which warns rather than fails by
+  design.
+
 - **A breached-password check, locally (R2-05)**: `spec/breached-passwords.sha256` ships 302 digests
   of the passwords that appear in every public breach dump, compiled into the server with
   `include_str!`; `monaca_crypto::is_breached_password` hashes the candidate and binary-searches the
