@@ -215,6 +215,7 @@ pub async fn approve_agent_grant(
         }
         set
     };
+    let is_privileged = matches!(membership.as_str(), "owner" | "admin");
     let held: BTreeSet<String> = if is_privileged {
         org_defined
     } else {
