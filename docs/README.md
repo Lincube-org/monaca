@@ -6,10 +6,13 @@
 
 | 文档 | 内容 |
 |---|---|
+| [walkthrough-dcr.md](./walkthrough-dcr.md) | **从零开始，不找管理员**：自助注册客户端 → 用户登录 → 校验 ID token → 吊销。R1-01 全流程，每步有可执行命令与成功判据 |
 | [Node quickstart](./quickstart-node.md) | 十分钟从零到拿到并校验 ID token；含 typed SDK、API key 与 `@monaca/node` 适配器 |
 | [Vue quickstart](./quickstart-vue.md) | 浏览器端 PKCE 登录、路由守卫、`@monaca/vue` 组合式函数，以及为什么 token 不进 localStorage |
 
-两篇都可独立复现：照着做不需要读其他文档。
+三篇都可独立复现：照着做不需要读其他文档。走 walkthrough 的每一步都由
+`scripts/e2e/docs-walkthrough.ts` 在 CI 里对着真实服务器断言一遍 —— 文档写错或端点变了，脚本先红，
+不会等到读者踩坑。
 
 ## 二、理解
 

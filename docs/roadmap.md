@@ -1519,6 +1519,28 @@ the administrator pasted it, so metadata signing is not verified.
     signature check, because the mock's secret was scoped to the whole receiver rather than to the
     point the test declared it for.
 
+- **A self-serve walkthrough that CI executes (R8-07)**: the docs index was organised but the
+  onboarding claim — "a new developer gets through R1-01 without an administrator" — was prose, and
+  prose rots silently. `docs/walkthrough-dcr.md` is that flow end to end (discovery → dynamic client
+  registration → PKCE authorize → user sign-in → token → verify the id token → revoke, then prove
+  the revocation with introspection), with a copy-pasteable command and a success criterion per
+  step. `scripts/e2e/docs-walkthrough.ts` runs **the same steps** against a live server as 17
+  assertions, and `rust.yml` runs it in the e2e job: if an endpoint changes shape or a step in the
+  walkthrough is wrong, the script fails before a reader hits it.
+
+  Two things the walkthrough is careful to say, because getting them wrong is the usual failure:
+
+  - The id token is **verified**, not decoded, with `algorithms` pinned to `ES256`. A decoded
+    payload proves nothing, and an unpinned algorithm accepts a token that names its own.
+  - Registration is **open in dev/CI but needs an Initial Access Token in production**, and the doc
+    says so where step 2 is, rather than letting a reader discover it as a `401` on a real
+    deployment.
+
+  Writing the check against the real server caught the doc's own first draft: it said the authorize
+  redirect carries the interaction id *in the path*, but the id is a `?interaction=int_…` query
+  parameter. That is exactly the kind of error a human reader would have hit and blamed on the
+  product. Verified end to end on the HK `MONACA_ENV=ci` instance: 17/17 checks.
+
 - **The OpenAPI drift check now covers every operation (R8-09)**: the drift test asserted thirteen
   hand-picked paths, which cannot notice the failure it exists to catch — a route added to `SURFACE`
   and forgotten everywhere else. It now compares the whole declared set (202 operations) against the
