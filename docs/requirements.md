@@ -172,7 +172,7 @@
 | 编号 | 需求 | 现状与证据 | 优先级 | 验收要点 |
 |---|---|---|---|---|
 | R8-01 | SDK agent helpers（签 private_key_jwt、换委托 token） | 已实现（`packages/sdk/src/agent.ts` 导出 `signClientAssertion` / `exchangeAgentToken`，Rust 端补齐 RFC 7523 可选 `client_id` 与 `tenant_58` `jti` 防重放） | P0(承诺兑现) | helper 走通 M0 验收③；与 Rust 端差分测试 |
-| R8-02 | 框架适配器 `@monaca/node`、`@monaca/vue` 可嵌入组件 | M2 计划，未实现 | P1 | 示例应用 10 行内完成接入 |
+| R8-02 | 框架适配器 `@monaca/node`、`@monaca/vue` 可嵌入组件 | **已实现**：`packages/node` 提供 `createMonacaAuth` + 单一 `handler`（`Request → Response`，Node 20+/Bun/Deno/Hono/Next 通用），签名/iss/aud/exp/nonce 全验证、AES-GCM 密封会话 cookie、刷新与 `requireSession` 返回型 401；`packages/vue` 提供 `useMonacaAuth` 与 `createAuthGuard`，access token 只留内存、refresh 存 sessionStorage。61 + 18 测试全绿，`web.yml` 通过 | P1 | 示例应用 10 行内完成接入。**已关闭** |
 | R8-03 | 同步 hooks（Actions：登录前/后、注册前/后扩展点） | M2 计划；kernel 现状仅模块路由 | P1 | hook 超时预算与失败策略可配；负向：hook 拒绝能阻断流程 |
 | R8-04 | webhook 异步队列 + 死信重放 | 同步重试共 3 次（`crates/monaca-server/src/webhooks.rs:86` MAX_ATTEMPTS=3），失败即弃 | P1 | 失败入死信、可重放；负向：重放不产生重复副作用（幂等键） |
 | R8-05 | 按租户品牌化托管页（logo/主题色/自定义 CSS 边界） | sign-in-experience 有 copy/开关；完整品牌化 M2 计划 | P1 | 租户品牌生效；负向：CSS 注入边界 |

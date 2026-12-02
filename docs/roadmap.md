@@ -1361,6 +1361,53 @@ the administrator pasted it, so metadata signing is not verified.
 
 ## Batch S — developer experience
 
+- **Framework adapters (R8-02)**: `@monaca/node` is an OIDC relying party for any runtime that
+  speaks `Request`/`Response` — Node 20+, Bun, Deno, and the frameworks on them (Hono, Next.js route
+  handlers, Remix loaders). The integration is one constructor and one handler:
+  `export const GET = auth.handler`. `@monaca/vue` is the browser half: `useMonacaAuth` and
+  `createAuthGuard`, for the applications that cannot hold a secret.
+
+  The design choice that shaped both: **one adapter, not one per framework**. A Hono package, a
+  Next package and a Remix package would each grow their own cookie and verification quirks, and the
+  quirk that matters — whether the id token was actually verified — is the one nobody notices until
+  it is wrong. The Fetch API is the seam every runtime already shares.
+
+  What the adapter refuses, each because the alternative is a real attack:
+
+  - The id token is **verified**, never decoded: signature against the tenant JWKS, `iss` exact,
+    `aud` equal to this client, `exp` in the future, and `nonce` equal to this flow's. `algorithms`
+    is pinned to ES256 — unpinned, a token claiming `alg: none` or an HMAC algorithm keyed with the
+    public key would verify, which is the classic JWS confusion attack.
+  - The session cookie is AES-GCM **sealed**, not signed. A signed-but-readable cookie would put the
+    access token in devtools, and `HttpOnly` does not stop that; it only stops scripts. Two keys are
+    derived from the session secret with a domain label, so a flow cookie cannot be replayed as a
+    session cookie. The derivation hashes rather than concatenates because AES-GCM accepts only
+    16/24/32-byte keys, which the first implementation did not and failed at runtime.
+  - `state` is compared with a timing-safe equality and the failure response echoes neither value.
+    The flow cookie is cleared on **every** callback path including failures, so the same `state`
+    cannot be presented twice.
+  - `returnTo` is accepted only as a same-origin path. A leading `//`, a scheme, or a backslash is
+    replaced with `/`: an unchecked `returnTo` echoed into a `Location` is an open redirect, which
+    turns the sign-in domain into a phishing springboard.
+  - The provider's discovery document is **not** used to locate endpoints — those are derived from
+    the tenant slug, so a stale or compromised document cannot move the flow to another host. The
+    document is read only to confirm the issuer, and that too can be switched off.
+  - The browser half keeps the access token in a `shallowRef` and persists only the refresh token,
+    in `sessionStorage`. The flow keys are consumed before the token exchange's first `await`, so a
+    double-invoked callback (StrictMode, a retry) cannot exchange the same code twice.
+
+  Errors are RFC 9457 problems matching the platform's own envelope, and the statuses distinguish
+  causes an on-call engineer needs to tell apart: `400` for a bad callback, `401` for a refused
+  exchange, `502` when the identity provider is unreachable and this application is fine.
+  `requireSession` returns the `401` as a `Response` rather than throwing it, because a thrown value
+  is invisible to a type checker and a caller that forgot to handle it would still compile.
+
+  Verification: `web.yml` green (typecheck, test, build across every workspace package). 61 tests
+  for the Node adapter run against a **real** fake identity provider — a Bun HTTP server with an
+  ES256 key that verifies PKCE itself — rather than a stubbed `fetch`, because the adapter's whole
+  job is the wire exchange and a stub would let a wrong content type or an unverified signature
+  pass. 18 tests cover the browser half with a stubbed `sessionStorage` and `window`.
+
 - **Webhook dead letters, replay and idempotency (R8-04)**: a delivery that exhausts its three
   attempts is now a **dead letter** with its payload retained, so `GET /v1/webhooks/{webhook}/dead-letters`
   is a work list and `POST /v1/webhooks/{webhook}/deliveries/{delivery}/replay` re-sends exactly

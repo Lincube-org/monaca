@@ -188,6 +188,54 @@ The console in this repository (`apps/console`) is the BFF pattern: the browser 
 cookie, and the Bun process holds the tokens. That is the shape to copy for an app that can run a
 server.
 
+## 6. Or use `@monaca/vue`
+
+Sections 2–5 are what `@monaca/vue` implements. The package does the PKCE dance, verifies the id
+token against the tenant JWKS, and exposes the result as reactive state:
+
+```vue
+<script setup lang="ts">
+import { useMonacaAuth } from "@monaca/vue";
+
+const auth = useMonacaAuth({
+  baseUrl: "https://auth.example.com",
+  tenant: "demo",
+  clientId: import.meta.env.VITE_MONACA_CLIENT_ID,
+  redirectUri: `${window.location.origin}/auth/callback`,
+});
+</script>
+
+<template>
+  <p v-if="auth.isAuthenticated.value">{{ auth.claims.value?.email }}</p>
+  <button v-else @click="auth.signIn()">Sign in</button>
+</template>
+```
+
+Finishing the callback, and guarding a route:
+
+```ts
+// the callback route
+const destination = await auth.handleCallback(); // null when this is not a callback
+if (destination !== null) router.replace(destination);
+
+// the guard
+import { createAuthGuard } from "@monaca/vue";
+router.beforeEach(createAuthGuard(auth));
+```
+
+`handleCallback` strips `code` and `state` from the address bar with `replaceState`, so a reload
+cannot replay a spent code and a copied URL does not carry one.
+
+### What the package will not do
+
+- It will not put the access token in `localStorage`. The token lives in a `shallowRef`; only the
+  refresh token is persisted, in `sessionStorage`, which a closed tab destroys.
+- It will not skip verification "because it is only the UI". The claims decide what the page shows,
+  so an unverified token would let anyone display any identity — the browser verifies with the same
+  library and the same pinned `ES256` as the server adapter.
+- It will not consume the flow keys after an `await`. They are read and cleared before the exchange
+  begins, so a double-invoked callback (StrictMode, a retry) cannot exchange the same code twice.
+
 ## Where to go next
 
 - [Node quickstart](./quickstart-node.md) — the flow without a browser, plus the typed SDK.

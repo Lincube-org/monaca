@@ -138,6 +138,68 @@ holds. Revocation is immediate — the next request is `401`, with no token to e
 
 ---
 
+## 6. Let the adapter do all of the above
+
+Steps 1–4 are what `@monaca/node` implements. The point of the package is that you write the
+configuration once and mount one handler; the flow cookie, the PKCE verifier, the state and nonce
+checks, the id-token verification and the session cookie are not yours to get wrong.
+
+```ts
+// app/auth/[...all]/route.ts — Next.js
+import { createMonacaAuth } from "@monaca/node";
+
+const auth = createMonacaAuth({
+  baseUrl: "https://auth.example.com",
+  tenant: "demo",
+  clientId: process.env.MONACA_CLIENT_ID!,
+  redirectUri: "https://app.example.com/auth/callback",
+  sessionSecret: process.env.MONACA_SESSION_SECRET!, // ≥ 32 bytes
+});
+
+export const GET = auth.handler;
+```
+
+That is the whole integration: `GET /auth/sign-in` starts the flow, `/auth/callback` finishes it and
+sets a sealed `HttpOnly` session cookie, `/auth/sign-out` clears it. Hono is the same shape:
+
+```ts
+import { Hono } from "hono";
+import { createMonacaAuth } from "@monaca/node";
+
+const auth = createMonacaAuth({ /* as above */ });
+const app = new Hono();
+
+// `ownsPath` keeps the adapter out of every other route.
+app.all("/auth/*", (c) => (auth.ownsPath(new URL(c.req.url)) ? auth.handler(c.req.raw) : c.notFound()));
+```
+
+Reading the session in a handler, and refusing without one:
+
+```ts
+const session = await auth.requireSession(request);
+if (session instanceof Response) return session; // a 401 problem+json, already shaped
+console.log(session.sub, session.claims.email);
+```
+
+`requireSession` returns the `Response` instead of throwing it, because a thrown value is invisible
+to the type checker — a caller that forgot to handle it would still compile.
+
+### What the adapter refuses, and why it matters
+
+| Situation | Answer | Reason |
+|---|---|---|
+| `state` does not match the flow cookie | `400 state_mismatch` | A mismatch is a forged or stale callback. The detail never echoes either value. |
+| No flow cookie (another browser, blocked cookie) | `400 callback_incomplete` | PKCE cannot be completed, and pretending otherwise would accept a code with no verifier. |
+| Token endpoint returns `5xx` | `401 token_exchange_failed` | No session is created from a failed exchange. |
+| `alg: none`, a wrong key, a wrong `iss`/`aud`, an expired token | `401 invalid_id_token` | The algorithm is pinned to ES256; without pinning a token could name its own algorithm. |
+| `nonce` from a different sign-in | `401 invalid_id_token` | Otherwise a token minted for another flow would authenticate this one. |
+| Provider is unreachable | `502 provider_unreachable` | This application is fine; the identity provider is not. That distinction tells on-call where to look. |
+
+The session cookie is AES-GCM sealed, not merely signed: a signed-but-readable cookie would put the
+access token in devtools, and `HttpOnly` does not prevent that — it only prevents scripts. Two
+purpose-bound keys are derived from `sessionSecret`, so a flow cookie cannot be replayed as a session
+cookie.
+
 ## Where to go next
 
 - [`docs/contracts/m0.md`](../contracts/m0.md) — the binding contract, including every error code.
