@@ -2470,6 +2470,7 @@ impl Store {
     pub async fn record_webhook_delivery(
         &self,
         db_name: &str,
+        delivery_id: Uuid,
         webhook_id: Uuid,
         event: &str,
         status_code: Option<i32>,
@@ -2487,8 +2488,8 @@ impl Store {
                 (id, webhook_id, event, status_code, success, attempts, error, payload,
                  idempotency_key, dead_lettered_at, replay_of)
              VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,
-                     CASE WHEN $10 THEN now() ELSE NULL END,
-                     $11)
+                     CASE WHEN $11 THEN now() ELSE NULL END,
+                     $12)
              ON CONFLICT (webhook_id, idempotency_key) DO UPDATE
                SET status_code = EXCLUDED.status_code,
                    success = EXCLUDED.success,
@@ -2496,7 +2497,7 @@ impl Store {
                    error = EXCLUDED.error,
                    dead_lettered_at = EXCLUDED.dead_lettered_at",
         )
-        .bind(Uuid::now_v7())
+        .bind(delivery_id)
         .bind(webhook_id)
         .bind(event)
         .bind(status_code)

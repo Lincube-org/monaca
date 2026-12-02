@@ -98,9 +98,11 @@ pub const EVENT_HEADER: &str = "x-monaca-event";
 
 /// The header carrying the receiver's deduplication key.
 ///
-/// It is also in the body, but a receiver that deduplicates before parsing needs it here: the body
-/// is only trustworthy after the signature check, and a header read is cheaper than a full parse.
-pub const IDEMPOTENCY_HEADER: &str = "x-monaca-idempotency-key";
+/// The name is `X-Monaca-Delivery-Id` because that is what the contract promised before replay
+/// existed: a receiver written against it already deduplicates on this value, and the retry and
+/// replay paths must not break it by renaming the header. It is also in the body as
+/// `idempotency_key` for a receiver that prefers to read it there.
+pub const IDEMPOTENCY_HEADER: &str = "x-monaca-delivery-id";
 
 /// `POST /v1/webhooks` body.
 #[derive(Debug, Deserialize)]
@@ -398,7 +400,7 @@ pub async fn replay_webhook_delivery(
         .await?
     {
         return Err(ApiError::problem(
-            kinds::CONFLICT,
+            kinds::STATE_CONFLICT,
             "this dead letter was already replayed",
         ));
     }
@@ -435,12 +437,14 @@ pub async fn replay_webhook_delivery(
 
     // The replay runs detached, like the original delivery: the endpoint may be slow or dead, and
     // the caller asked for a retry, not for a synchronous wait.
+    //
+    // The stored payload already names its delivery, so re-sending it byte for byte preserves the
+    // idempotency key — which is exactly what makes a replay safe for a receiver that deduplicates.
     let http = state.http.clone();
     let store = Arc::clone(&state.store);
     let db_name = tenant.db_name.clone();
     let url = hook.url.clone();
     let event_name = row.event.clone();
-    let key = row.idempotency_key.clone();
     tokio::spawn(async move {
         deliver(
             http,
@@ -449,9 +453,9 @@ pub async fn replay_webhook_delivery(
             url,
             secret,
             body,
-            id,
+            id.uuid(),
             event_name,
-            key,
+            delivery_id,
             Some(delivery_id),
         )
         .await;
@@ -518,23 +522,27 @@ pub fn signature(secret: &str, body: &[u8]) -> String {
 
 /// The JSON body posted to the endpoint. See §6.2 for the shape.
 pub fn webhook_body(row: &WebhookRow, event: &AuditEvent) -> Value {
+    webhook_body_for(row, event, Uuid::now_v7())
+}
+
+/// The delivery payload, naming the delivery so a receiver can deduplicate on it.
+///
+/// `idempotency_key` equals the delivery id, which is what the `X-Monaca-Delivery-Id` header
+/// carries: a retry and a replay of one delivery send the same value, and a *different* event sends
+/// a different one.
+pub fn webhook_body_for(row: &WebhookRow, event: &AuditEvent, delivery_id: Uuid) -> Value {
     json!({
         "hook_id": WebhookId::from_uuid(row.id).to_typed_string(),
         "event": event.action,
         "created_at": ts(event.at),
-        // The receiver's deduplication key. Stable across the internal retries and every replay, so
-        // an endpoint that stores it sees one event however many deliveries arrive.
-        "idempotency_key": idempotency_key(row.id, event.id),
+        "idempotency_key": delivery_id.to_string(),
         "data": event,
     })
 }
 
-/// The key a receiver deduplicates on: the audit event and the subscription, together.
-///
-/// It is derived rather than random because a replay must reproduce it exactly — a fresh random
-/// key per attempt would make deduplication impossible, which is the whole point of having one.
-pub fn idempotency_key(webhook_id: Uuid, event_id: EventId) -> String {
-    format!("{webhook_id}:{event_id}")
+/// The key a receiver deduplicates on: the delivery, which is stable across retries and replays.
+pub fn idempotency_key(delivery_id: Uuid) -> String {
+    delivery_id.to_string()
 }
 
 /// Post a matching event to every enabled subscription, then return.
@@ -568,7 +576,10 @@ pub async fn dispatch(
                 continue;
             }
         };
-        let body = match serde_json::to_vec(&webhook_body(&hook, event)) {
+        let delivery_id = Uuid::now_v7();
+        // The body names the delivery too, so a receiver that only reads the body can still
+        // deduplicate a retry or a replay against the first attempt.
+        let body = match serde_json::to_vec(&webhook_body_for(&hook, event, delivery_id)) {
             Ok(body) => body,
             Err(err) => {
                 tracing::warn!(%err, "webhook body could not be serialized");
@@ -582,10 +593,18 @@ pub async fn dispatch(
         let url = hook.url.clone();
         let action = event.action.clone();
         let webhook_id = hook.id;
-        let key = idempotency_key(hook.id, event.id);
         tokio::spawn(async move {
             deliver(
-                http, store, db_name, url, secret, body, webhook_id, action, key, None,
+                http,
+                store,
+                db_name,
+                url,
+                secret,
+                body,
+                webhook_id,
+                action,
+                delivery_id,
+                None,
             )
             .await;
         });
@@ -607,9 +626,12 @@ async fn deliver(
     body: Vec<u8>,
     webhook_id: Uuid,
     event: String,
-    idempotency_key: String,
+    delivery_id: Uuid,
     replay_of: Option<Uuid>,
 ) {
+    // The delivery id is the receiver's deduplication key: it is stable across the internal retries
+    // and every replay because it names this delivery, not this attempt.
+    let idempotency_key = delivery_id.to_string();
     let signature = signature(&secret, &body);
     let mut status_code = None;
     let mut error = None;
@@ -660,6 +682,7 @@ async fn deliver(
     if let Err(err) = store
         .record_webhook_delivery(
             &db_name,
+            delivery_id,
             webhook_id,
             &event,
             status_code,
@@ -690,9 +713,19 @@ fn webhook_json(row: &WebhookRow) -> Value {
 }
 
 fn delivery_json(row: &WebhookDeliveryRow) -> Value {
+    // A three-state answer rather than two booleans: "succeeded", "dead-lettered" (exhausted and
+    // awaiting a replay) and "failed" (gave up for another reason) are what an operator acts on.
+    let status = if row.success {
+        "delivered"
+    } else if row.dead_lettered_at.is_some() {
+        "dlq"
+    } else {
+        "failed"
+    };
     json!({
         "id": WebhookDeliveryId::from_uuid(row.id).to_typed_string(),
         "event": row.event,
+        "status": status,
         "status_code": row.status_code,
         "success": row.success,
         "attempts": row.attempts,
