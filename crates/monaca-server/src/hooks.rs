@@ -277,6 +277,13 @@ async fn call(
         // Both carriers are sent. `Authorization: Bearer` is what an ordinary endpoint already
         // knows how to check; the HMAC header proves the body was not altered in transit, which a
         // bearer token alone cannot.
+        tracing::debug!(
+            hook = %HookId::from_uuid(hook.id),
+            point = %hook.hook_point,
+            // Only the length is logged: a secret that reaches a log has to be rotated.
+            secret_len = secret.len(),
+            "calling a sync hook"
+        );
         request = request
             .header(axum::http::header::AUTHORIZATION, format!("Bearer {secret}"))
             .header(SECRET_HEADER, secret)
