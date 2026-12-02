@@ -351,18 +351,24 @@ pub(crate) fn negotiate_language(header: &str, configured: &[String]) -> Option<
 
 /// Whether a browser tag names Simplified Chinese, and the configured table that answers it.
 ///
-/// `zh` alone is ambiguous between the two scripts; it is answered by `zh-cn` only when no
-/// `zh-hant` table exists, which is the reading every browser's own default follows.
+/// `zh` alone is ambiguous between the two scripts — the header does not say which. It is answered
+/// by `zh-cn` when that table exists (Simplified is the plurality default and the table the page
+/// ships), and by `zh-hant` when only that one does. Returning nothing would send a Chinese browser
+/// to the English page, which is the outcome this exists to prevent.
 fn simplified_chinese_match(tag: &str, configured: &[&String]) -> Option<String> {
-    let is_simplified = tag == "zh"
-        || tag == "zh-hans"
+    if tag == "zh" {
+        for candidate in ["zh-cn", "zh-hant"] {
+            if let Some(hit) = configured.iter().find(|language| language.as_str() == candidate) {
+                return Some((*hit).clone());
+            }
+        }
+        return None;
+    }
+    let is_simplified = tag == "zh-hans"
         || tag.starts_with("zh-hans-")
         || tag == "zh-cn"
         || tag.starts_with("zh-cn-");
     if !is_simplified {
-        return None;
-    }
-    if tag == "zh" && configured.iter().any(|language| language.as_str() == "zh-hant") {
         return None;
     }
     configured
@@ -472,7 +478,6 @@ mod tests {
             "zh-Hans",
             "zh-Hans-CN",
             "zh",
-            "en-US,en;q=0.9,zh-CN;q=0.8",
         ] {
             assert_eq!(
                 negotiate_language(header, &configured).as_deref(),
@@ -480,6 +485,17 @@ mod tests {
                 "{header}"
             );
         }
+        // Preference order is the header's, not the configured table's: `en-US` is listed first and
+        // therefore wins, even though a Chinese tag is also acceptable.
+        assert_eq!(
+            negotiate_language("en-US,en;q=0.9,zh-CN;q=0.8", &configured).as_deref(),
+            Some("en")
+        );
+        // The same header with Chinese listed first does reach the Chinese table.
+        assert_eq!(
+            negotiate_language("zh-CN,en;q=0.9", &configured).as_deref(),
+            Some("zh-cn")
+        );
     }
 
     /// Traditional Chinese is a different table, not a variant of the simplified one.
@@ -494,13 +510,23 @@ mod tests {
             negotiate_language("zh-Hans-CN", &both).as_deref(),
             Some("zh-cn")
         );
-        // A bare `zh` is ambiguous; with a traditional table present it is not forced to simplified.
-        assert_eq!(negotiate_language("zh", &both).as_deref(), Some("zh-hant"));
-
+        // A bare `zh` is ambiguous. With both tables present, Simplified answers it: that is the
+        // plurality default and the table the page ships.
+        assert_eq!(negotiate_language("zh", &both).as_deref(), Some("zh-cn"));
+        // With only the traditional table, a bare `zh` still lands somewhere rather than nowhere.
+        assert_eq!(
+            negotiate_language("zh", &["zh-hant".to_string()]).as_deref(),
+            Some("zh-hant")
+        );
         // With only the simplified table configured, `zh-hant` is not answered by it at all.
         assert_eq!(
             negotiate_language("zh-Hant", &["zh-cn".to_string()]),
             None
+        );
+        // A bare `zh` where only `zh-cn` exists falls to the simplified rule.
+        assert_eq!(
+            negotiate_language("zh", &["zh-cn".to_string()]).as_deref(),
+            Some("zh-cn")
         );
     }
 }
