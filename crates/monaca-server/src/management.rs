@@ -1311,6 +1311,8 @@ pub struct UpdateSignInExperienceBody {
     pub password_min_character_types: Option<i32>,
     /// Whether a password may not contain the account's email local part or username.
     pub password_reject_user_info: Option<bool>,
+    /// Whether a password appearing in the breached table is refused (R2-05).
+    pub password_reject_breached: Option<bool>,
     /// Whether a password may not repeat a character or follow a sequence four times.
     pub password_reject_repetition_and_sequence: Option<bool>,
     /// Lowercased words a password may not contain, at most 100.
@@ -1396,6 +1398,7 @@ pub async fn update_sign_in_experience(
         && body.password_min_character_types.is_none()
         && body.password_reject_user_info.is_none()
         && body.password_reject_repetition_and_sequence.is_none()
+        && body.password_reject_breached.is_none()
         && body.password_rejected_words.is_none()
         && body.session_ttl_secs.is_none()
         && body.session_idle_timeout_secs.is_none()
@@ -1707,6 +1710,7 @@ pub async fn update_sign_in_experience(
             username_reserved_words,
             body.sign_up_profile_fields,
             body.phone_sign_in_enabled,
+            body.password_reject_breached,
         )
         .await?;
     let captcha = body.captcha.as_ref();
@@ -1811,6 +1815,7 @@ pub async fn update_sign_in_experience(
             "password_reject_user_info": experience.password_reject_user_info,
             "password_reject_repetition_and_sequence":
                 experience.password_reject_repetition_and_sequence,
+            "password_reject_breached": experience.password_reject_breached,
             "password_rejected_words": experience.password_rejected_words,
             "session_ttl_secs": experience.session_ttl_secs,
             "session_idle_timeout_secs": experience.session_idle_timeout_secs,
@@ -1853,6 +1858,7 @@ fn sign_in_experience_json(
         "password_reject_user_info": experience.password_reject_user_info,
         "password_reject_repetition_and_sequence":
             experience.password_reject_repetition_and_sequence,
+        "password_reject_breached": experience.password_reject_breached,
         "password_rejected_words": experience.password_rejected_words,
         "session_ttl_secs": experience.session_ttl_secs,
         "session_idle_timeout_secs": experience.session_idle_timeout_secs,

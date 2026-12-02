@@ -102,6 +102,7 @@ pub async fn sign_in_experience(
         "password_reject_user_info": experience.password_reject_user_info,
         "password_reject_repetition_and_sequence":
             experience.password_reject_repetition_and_sequence,
+        "password_reject_breached": experience.password_reject_breached,
         "password_rejected_words": experience.password_rejected_words,
         "session_ttl_secs": experience.session_ttl_secs,
         "session_idle_timeout_secs": experience.session_idle_timeout_secs,
@@ -1316,6 +1317,17 @@ pub(crate) fn check_password(
                 "password must use at least {required} character types \
                  (lowercase, uppercase, digits, symbols)"
             ),
+        ));
+    }
+    if experience.password_reject_breached
+        && monaca_crypto::is_breached_password(password)
+    {
+        // The message names the class of problem without naming the entry: telling the user which
+        // list matched would turn the check into an oracle for "is this exact password breached",
+        // which is a fine question to ask a public list and a bad one to ask this tenant's server.
+        return Err(ApiError::problem(
+            kinds::WEAK_PASSWORD,
+            "password has appeared in a public data breach; choose a different one",
         ));
     }
     if experience.password_reject_repetition_and_sequence

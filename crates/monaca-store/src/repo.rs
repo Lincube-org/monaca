@@ -180,6 +180,8 @@ pub struct SignInExperienceRow {
     pub password_min_length: i32,
     /// How many character classes (lowercase, uppercase, digits, symbols) a password must use.
     pub password_min_character_types: i32,
+    /// Whether a password that appears in the breached-password table is refused (R2-05).
+    pub password_reject_breached: bool,
     /// Whether a password may not contain the account's own email local part or username.
     pub password_reject_user_info: bool,
     /// Whether a password may not repeat a character or follow a sequence for a run of four.
@@ -1692,7 +1694,7 @@ impl Store {
                     captcha_enabled, captcha_provider, captcha_site_key, captcha_cap_base_url,
                     captcha_secret_enc, captcha_on_sign_in, captcha_on_sign_up,
                     captcha_on_password_reset,
-                    login_lockout_threshold, login_lockout_duration_secs, updated_at
+                    login_lockout_threshold, login_lockout_duration_secs, password_reject_breached, updated_at
              FROM tenant.sign_in_experience WHERE singleton",
         )
         .fetch_one(&pool)
@@ -1714,6 +1716,7 @@ impl Store {
         password_min_character_types: Option<i32>,
         password_reject_user_info: Option<bool>,
         password_reject_repetition_and_sequence: Option<bool>,
+        password_reject_breached: Option<bool>,
         password_rejected_words: Option<Vec<String>>,
         session_ttl_secs: Option<i32>,
         session_idle_timeout_secs: Option<i32>,
@@ -1768,6 +1771,7 @@ impl Store {
                  username_reserved_words = COALESCE($26, username_reserved_words),
                  sign_up_profile_fields = COALESCE($22, sign_up_profile_fields),
                  phone_sign_in_enabled = COALESCE($28, phone_sign_in_enabled),
+                 password_reject_breached = COALESCE($29, password_reject_breached),
                  updated_at = now()
              WHERE singleton
              RETURNING sign_up_enabled, password_sign_in_enabled, email_code_sign_in_enabled,
@@ -1785,7 +1789,7 @@ impl Store {
                        captcha_cap_base_url, captcha_secret_enc, captcha_on_sign_in,
                        captcha_on_sign_up,
                        captcha_on_password_reset, login_lockout_threshold,
-                       login_lockout_duration_secs, updated_at",
+                       login_lockout_duration_secs, password_reject_breached, updated_at",
         )
         .bind(sign_up_enabled)
         .bind(password_sign_in_enabled)
@@ -1815,6 +1819,7 @@ impl Store {
         .bind(username_reserved_words)
         .bind(session_idle_timeout_secs)
         .bind(phone_sign_in_enabled)
+        .bind(password_reject_breached)
         .fetch_one(&pool)
         .await?)
     }
@@ -1855,7 +1860,7 @@ impl Store {
                        captcha_cap_base_url, captcha_secret_enc, captcha_on_sign_in,
                        captcha_on_sign_up,
                        captcha_on_password_reset, login_lockout_threshold,
-                       login_lockout_duration_secs, updated_at",
+                       login_lockout_duration_secs, password_reject_breached, updated_at",
         )
         .bind(patch.captcha_enabled)
         .bind(patch.captcha_provider.as_deref())

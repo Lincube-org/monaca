@@ -31,7 +31,9 @@ pub use jws::{
 pub use keys::{
     EnvKeyProvider, Jwks, generate_pkcs8_der, open, open_any, public_jwk_from_der, rewrap, seal,
 };
-pub use password::{Argon2Params, hash_password, verify_password};
+pub use password::{
+    Argon2Params, breached_table_size, hash_password, is_breached_password, verify_password,
+};
 pub use secret::{
     BACKUP_CODE_COUNT, BACKUP_CODE_LEN, DEFAULT_CODE_DIGITS, format_backup_code,
     generate_backup_codes, generate_numeric_code, hash_secret, normalize_backup_code,

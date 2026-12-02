@@ -1,4 +1,5 @@
-//! argon2id password hashing — §2.2, §5.6 `credentials.secret_enc`.
+//! argon2id password hashing and the breached-password check — §2.2, §5.6
+//! `credentials.secret_enc`, R2-05.
 //!
 //! Hashing is CPU- and memory-bound by design, so every call runs on `spawn_blocking` behind a
 //! process-wide semaphore capped by `MONACA_ARGON2_MAX_CONCURRENCY`. Without the cap, a burst of
@@ -9,9 +10,73 @@ use std::sync::OnceLock;
 use argon2::password_hash::PasswordHasher as _;
 use argon2::password_hash::PasswordVerifier as _;
 use argon2::{Algorithm, Argon2, Params, Version};
+use sha2::{Digest, Sha256};
 use tokio::sync::Semaphore;
 
 use crate::CryptoError;
+
+/// The compiled-in table of breached passwords, one lowercase hex SHA-256 per line.
+///
+/// A **local** table, not a network HIBP lookup, and the reason is not laziness. A sign-up, a
+/// password reset and an administrative password set all run this check *in the request path*.
+/// Calling a third party there would make an outage at that third party a sign-up outage here, add
+/// a round trip's latency to every password change, and — with k-anonymity — still send the first
+/// five characters of the password's hash to somebody else. A local table trades completeness for
+/// those properties, and completeness is the one the requirement can live without: it asks that a
+/// password *known to be breached* be refused, and the passwords that appear in every dump are
+/// exactly the ones in this file.
+///
+/// Only digests are stored, never a plaintext, so the table itself reveals nothing beyond what is
+/// already public. The check is a hash of the candidate against a sorted list, which is why an
+/// attacker learns only "refused", never "and here is the entry".
+const BREACHED_SHA256: &str = include_str!("../../../spec/breached-passwords.sha256");
+
+/// The breached-password digests, sorted, parsed once.
+fn breached_digests() -> &'static [&'static str] {
+    static DIGESTS: OnceLock<Vec<&'static str>> = OnceLock::new();
+    DIGESTS.get_or_init(|| {
+        let mut digests: Vec<&'static str> = BREACHED_SHA256
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty())
+            .collect();
+        // The file is committed sorted; sorting again here means a hand-edit that forgets to keep
+        // it ordered still produces a correct lookup rather than silently missing entries.
+        digests.sort_unstable();
+        digests
+    })
+}
+
+/// Lowercase hex SHA-256 of a password, the form the table is keyed by.
+fn sha256_hex(bytes: &[u8]) -> String {
+    let digest = Sha256::digest(bytes);
+    let mut out = String::with_capacity(digest.len() * 2);
+    for byte in digest {
+        use std::fmt::Write as _;
+        let _ = write!(out, "{byte:02x}");
+    }
+    out
+}
+
+/// Whether a password appears in the breached table.
+///
+/// This is a *blocklist* check, deliberately separate from the strength rules in the server: a
+/// password can be long and complex and still be in every breach dump (`P@ssw0rd123!` is here), and
+/// a password can be weak-but-unique. Both rules must pass.
+///
+/// Not constant-time, and it does not need to be: the input is the password the user is *choosing*,
+/// not a secret being compared against a stored credential, and the timing of a hash lookup leaks
+/// nothing an attacker cannot already compute locally against the same public table.
+pub fn is_breached_password(password: &str) -> bool {
+    let digest = sha256_hex(password.as_bytes());
+    breached_digests().binary_search(&digest.as_str()).is_ok()
+}
+
+/// How many entries the table holds. Exposed so a deployment can report what it is checking against
+/// and a test can assert the table is not empty.
+pub fn breached_table_size() -> usize {
+    breached_digests().len()
+}
 
 /// The argon2id parameters — §2.2.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -165,5 +230,57 @@ mod tests {
         assert_eq!(params.memory_kib, 19_456);
         assert_eq!(params.iterations, 2);
         assert_eq!(params.parallelism, 1);
+    }
+
+    #[test]
+    fn the_table_is_populated_and_every_line_is_a_sha256() {
+        assert!(
+            breached_table_size() > 100,
+            "the breached table must carry a real corpus, got {}",
+            breached_table_size()
+        );
+        for line in BREACHED_SHA256.lines().map(str::trim).filter(|l| !l.is_empty()) {
+            assert_eq!(line.len(), 64, "not a sha256 hex: {line}");
+            assert!(
+                line.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()),
+                "not lowercase hex: {line}"
+            );
+        }
+    }
+
+    #[test]
+    fn common_breached_passwords_are_caught() {
+        for password in ["password", "123456", "qwerty", "letmein", "iloveyou", "monkey"] {
+            assert!(is_breached_password(password), "{password} should be breached");
+        }
+    }
+
+    #[test]
+    fn case_and_padding_are_not_forgiven() {
+        // The digest is of the exact bytes: "Password" is a different string from "password".
+        // Only exact matches are caught, which is the correct reading of a blocklist.
+        assert!(is_breached_password("password"));
+        assert!(!is_breached_password("password "));
+    }
+
+    #[test]
+    fn a_long_unique_passphrase_is_not_in_the_table() {
+        // A passphrase that is not in any common dump must pass — otherwise the check would punish
+        // exactly the passwords the guidance recommends.
+        assert!(!is_breached_password(
+            "correct-horse-battery-staple-9f3a1c7e"
+        ));
+    }
+
+    #[test]
+    fn the_lookup_finds_the_last_entry_too() {
+        // Guards the sort: a binary search over an unsorted list silently misses entries.
+        let last = BREACHED_SHA256
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty())
+            .max()
+            .expect("non-empty");
+        assert!(breached_digests().binary_search(&last).is_ok());
     }
 }
