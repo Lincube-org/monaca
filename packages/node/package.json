@@ -1,0 +1,25 @@
+{
+  "name": "@monaca/node",
+  "version": "0.0.0",
+  "private": true,
+  "description": "OIDC relying-party adapter for Fetch-API runtimes (Node 20+, Bun, Deno, Hono, Next.js)",
+  "type": "module",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "default": "./src/index.ts"
+    }
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "bun test --pass-with-no-tests"
+  },
+  "dependencies": {
+    "jose": "^6.2.12"
+  },
+  "devDependencies": {
+    "@monaca/tsconfig": "workspace:*"
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "extends": "@monaca/tsconfig/vue",
+  "compilerOptions": {
+    // A library package ships no Vite-specific globals, so `vite/client` is not needed and would
+    // make every consumer install Vite to typecheck this package. `bun` is kept for the test file.
+    "types": ["bun"]
+  },
+  "include": [
+    "src/**/*.ts"
+  ]
+}

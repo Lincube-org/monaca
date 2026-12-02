@@ -117,6 +117,16 @@
         "@monaca/tsconfig": "workspace:*",
       },
     },
+    "packages/node": {
+      "name": "@monaca/node",
+      "version": "0.0.0",
+      "dependencies": {
+        "jose": "^6.2.12",
+      },
+      "devDependencies": {
+        "@monaca/tsconfig": "workspace:*",
+      },
+    },
     "packages/sdk": {
       "name": "@monaca/sdk",
       "version": "0.0.0",
@@ -149,6 +159,18 @@
         "@monaca/tsconfig": "workspace:*",
         "@tailwindcss/vite": "^4.3.3",
         "tailwindcss": "^4.3.3",
+        "typescript": "^6.0.3",
+        "vue-tsc": "^3.3.13",
+      },
+    },
+    "packages/vue": {
+      "name": "@monaca/vue",
+      "version": "0.0.0",
+      "dependencies": {
+        "vue": "^3.5.44",
+      },
+      "devDependencies": {
+        "@monaca/tsconfig": "workspace:*",
         "typescript": "^6.0.3",
         "vue-tsc": "^3.3.13",
       },
@@ -274,6 +296,8 @@
 
     "@monaca/module-mcp-demo": ["@monaca/module-mcp-demo@workspace:modules/mcp-demo"],
 
+    "@monaca/node": ["@monaca/node@workspace:packages/node"],
+
     "@monaca/scripts": ["@monaca/scripts@workspace:scripts"],
 
     "@monaca/sdk": ["@monaca/sdk@workspace:packages/sdk"],
@@ -281,6 +305,8 @@
     "@monaca/tsconfig": ["@monaca/tsconfig@workspace:packages/tsconfig"],
 
     "@monaca/ui": ["@monaca/ui@workspace:packages/ui"],
+
+    "@monaca/vue": ["@monaca/vue@workspace:packages/vue"],
 
     "@napi-rs/cli": ["@napi-rs/cli@3.10.8", "", { "dependencies": { "@inquirer/prompts": "^8.5.2", "@napi-rs/cross-toolchain": "^1.0.3", "@napi-rs/wasm-tools": "^1.1.0", "@octokit/rest": "^22.0.1", "clipanion": "^4.0.0-rc.4", "colorette": "^2.0.20", "es-toolkit": "^1.47.0", "js-yaml": "^5.0.0", "obug": "^3.0.0", "semver": "^7.8.2", "typanion": "^3.14.0", "typescript": "^6.0.3" }, "peerDependencies": { "@emnapi/core": "^1.7.1 || ^2.0.0-alpha.4", "@emnapi/runtime": "^1.7.1 || ^2.0.0-alpha.4", "emnapi": "^1.7.1 || ^2.0.0-alpha.4" }, "optionalPeers": ["@emnapi/core", "@emnapi/runtime", "emnapi"], "bin": { "napi": "dist/cli.js", "napi-raw": "cli.mjs" } }, "sha512-hg7m8VwECTIIHxNzajDG8QgtTOEVAKiIVLCLCW90Th6Z5R/ijWjh16iaQrRvXj4ve/S2fcXYo5cctCWJ8aVxIg=="],
 

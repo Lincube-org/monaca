@@ -1,0 +1,27 @@
+{
+  "name": "@monaca/vue",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Vue 3 composables and a router guard over @monaca/node's browser-side OIDC flow",
+  "type": "module",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "default": "./src/index.ts"
+    }
+  },
+  "scripts": {
+    "typecheck": "vue-tsc --noEmit -p tsconfig.json",
+    "test": "bun test --pass-with-no-tests"
+  },
+  "dependencies": {
+    "vue": "^3.5.44"
+  },
+  "devDependencies": {
+    "@monaca/tsconfig": "workspace:*",
+    "typescript": "^6.0.3",
+    "vue-tsc": "^3.3.13"
+  }
+}
