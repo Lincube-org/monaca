@@ -33,6 +33,8 @@ pub enum AuditActorType {
     Session,
     /// A tenant.
     Tenant,
+    /// A synchronous hook: a policy endpoint the server waits on.
+    Hook,
 }
 
 /// One entry of `actor_chain`, ordered outermost-first.

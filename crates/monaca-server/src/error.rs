@@ -171,6 +171,17 @@ pub mod kinds {
         "MFA already enabled",
         409,
     );
+    /// A synchronous hook refused the flow, or could not be reached under `fail_closed`.
+    ///
+    /// It is `403` rather than `500` because the flow was refused by policy, not broken: a caller
+    /// that retries a `500` would hammer a hook that deliberately said no. A hook that timed out
+    /// under `fail_closed` also lands here, and the detail names the reason.
+    pub const HOOK_DENIED: ProblemKind = ProblemKind::new(
+        "hook_denied",
+        "MONACA_HOOK_DENIED",
+        "Refused by a synchronous hook",
+        403,
+    );
     /// The tenant's account quota is exhausted; creation is refused rather than warned.
     pub const QUOTA_EXCEEDED: ProblemKind = ProblemKind::new(
         "quota_exceeded",

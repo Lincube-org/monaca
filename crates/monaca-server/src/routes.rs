@@ -41,6 +41,10 @@ use crate::state::AppState;
         crate::resources::list_resources,
         crate::resources::get_resource,
         crate::resources::update_resource,
+        crate::hooks::list_hooks,
+        crate::hooks::create_hook,
+        crate::hooks::update_hook,
+        crate::hooks::delete_hook,
         crate::management::update_rate_limits,
         crate::management::get_me,
         crate::management::get_tenant,
@@ -135,6 +139,8 @@ use crate::state::AppState;
         crate::schemas::ResourceList,
         crate::resources::CreateResourceBody,
         crate::resources::UpdateResourceBody,
+        crate::hooks::CreateHookBody,
+        crate::hooks::UpdateHookBody,
         ReadyResponse
     ))
 )]
@@ -756,6 +762,12 @@ const SURFACE: &[(&str, &[&str], &str)] = &[
     ("/v1/roles", &["get", "post"], "Tenant roles"),
     ("/v1/roles/{role}", &["patch", "delete"], "One tenant role"),
     ("/v1/webhooks", &["get", "post"], "Webhooks"),
+    ("/v1/hooks", &["get", "post"], "Synchronous hooks"),
+    (
+        "/v1/hooks/{hook}",
+        &["patch", "delete"],
+        "One synchronous hook",
+    ),
     (
         "/v1/webhooks/{webhook}",
         &["patch", "delete"],
@@ -1386,6 +1398,14 @@ pub fn management_routes() -> Router<Arc<AppState>> {
         .route(
             "/v1/webhooks",
             get(crate::webhooks::list_webhooks).post(crate::webhooks::create_webhook),
+        )
+        .route(
+            "/v1/hooks",
+            get(crate::hooks::list_hooks).post(crate::hooks::create_hook),
+        )
+        .route(
+            "/v1/hooks/{hook}",
+            patch(crate::hooks::update_hook).delete(crate::hooks::delete_hook),
         )
         .route(
             "/v1/webhooks/{webhook}",

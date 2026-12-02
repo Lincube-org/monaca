@@ -42,7 +42,7 @@ pub use repo::{
     AccountLivenessRow, AccountRow, AgentKeyRow, AgentRow, ApiKeyRow, ApiKeySecretRow,
     ApiResourceRow, AuditFilter, AuditRow,
     AuthCodeRow, AuthorizedAppRow, BrandingRow, ClientRow, ConsentRow, DcrPolicyRow,
-    DeliveryConnectorRow, DeviceAuthorizationRow, DevicePoll, GrantRow, LoginFailureRow,
+    DeliveryConnectorRow, DeviceAuthorizationRow, DevicePoll, GrantRow, HookRow, LoginFailureRow,
     MessageTemplateRow, OrgInvitationRow, OrgRoleRow, OutboxMailRow, ParRow, PasskeyRow,
     RateLimitRow, RefreshRow, RoleRow, SamlBindingRow, SamlConnectorRow, SamlStateRow, SessionRow,
     SignInExperienceRow, SignInGuardrailsPatch, SignInPhraseRow, SigningKeyDetailRow,

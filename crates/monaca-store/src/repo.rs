@@ -841,6 +841,30 @@ impl ApiKeySecretRow {
     }
 }
 
+/// One synchronous hook in `tenant.hooks` (R8-03).
+#[derive(Debug, Clone, FromRow)]
+pub struct HookRow {
+    /// Row id.
+    pub id: Uuid,
+    /// The point in the flow: `pre-sign-in`, `post-sign-in`, `pre-sign-up`, `post-sign-up` or
+    /// `pre-token`.
+    pub hook_point: String,
+    /// Where the hook is called.
+    pub url: String,
+    /// The sealed signing secret, or `None` for an unsigned hook.
+    pub secret_enc: Option<Vec<u8>>,
+    /// Whether the hook runs at all.
+    pub enabled: bool,
+    /// The budget the server waits, in milliseconds.
+    pub timeout_ms: i32,
+    /// `fail_closed` or `fail_open`: what a timeout or error means for the flow.
+    pub fail_policy: String,
+    /// When it was configured.
+    pub created_at: OffsetDateTime,
+    /// When it last changed.
+    pub updated_at: OffsetDateTime,
+}
+
 /// One claimable outbox mail row (§6.3).
 #[derive(Debug, Clone, FromRow)]
 pub struct OutboxMailRow {    /// `outbox.id`, also sent to the provider so a retry can be de-duplicated.
@@ -7620,6 +7644,138 @@ impl Store {
         .rows_affected();
         Ok(affected > 0)
     }
+
+    // ------------------------------------------------------------------------------------------
+    // Synchronous hooks (R8-03)
+    // ------------------------------------------------------------------------------------------
+
+    /// Every hook the tenant configured, newest first.
+    pub async fn hooks(&self, tenant: &TenantRow) -> Result<Vec<HookRow>, StoreError> {
+        let pool = self.tenant_pool(&tenant.db_name).await?;
+        Ok(sqlx::query_as::<_, HookRow>(
+            "SELECT id, hook_point, url, secret_enc, enabled, timeout_ms, fail_policy,
+                    created_at, updated_at
+             FROM tenant.hooks
+             ORDER BY hook_point, created_at",
+        )
+        .fetch_all(&pool)
+        .await?)
+    }
+
+    /// The enabled hook at one point, if the tenant configured one.
+    ///
+    /// At most one can exist (the partial unique index enforces it), so the flow never has to
+    /// decide what two conflicting policies mean.
+    pub async fn enabled_hook(
+        &self,
+        tenant: &TenantRow,
+        hook_point: &str,
+    ) -> Result<Option<HookRow>, StoreError> {
+        let pool = self.tenant_pool(&tenant.db_name).await?;
+        Ok(sqlx::query_as::<_, HookRow>(
+            "SELECT id, hook_point, url, secret_enc, enabled, timeout_ms, fail_policy,
+                    created_at, updated_at
+             FROM tenant.hooks
+             WHERE hook_point = $1 AND enabled
+             LIMIT 1",
+        )
+        .bind(hook_point)
+        .fetch_optional(&pool)
+        .await?)
+    }
+
+    /// One hook by id.
+    pub async fn hook(&self, tenant: &TenantRow, id: Uuid) -> Result<Option<HookRow>, StoreError> {
+        let pool = self.tenant_pool(&tenant.db_name).await?;
+        Ok(sqlx::query_as::<_, HookRow>(
+            "SELECT id, hook_point, url, secret_enc, enabled, timeout_ms, fail_policy,
+                    created_at, updated_at
+             FROM tenant.hooks
+             WHERE id = $1",
+        )
+        .bind(id)
+        .fetch_optional(&pool)
+        .await?)
+    }
+
+    /// Create a hook. The caller seals the secret; the store never sees plaintext.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn create_hook(
+        &self,
+        tenant: &TenantRow,
+        hook_point: &str,
+        url: &str,
+        secret_enc: Option<&[u8]>,
+        enabled: bool,
+        timeout_ms: i32,
+        fail_policy: &str,
+    ) -> Result<HookRow, StoreError> {
+        let pool = self.tenant_pool(&tenant.db_name).await?;
+        sqlx::query_as::<_, HookRow>(
+            "INSERT INTO tenant.hooks
+               (id, hook_point, url, secret_enc, enabled, timeout_ms, fail_policy)
+             VALUES ($1,$2,$3,$4,$5,$6,$7)
+             RETURNING id, hook_point, url, secret_enc, enabled, timeout_ms, fail_policy,
+                       created_at, updated_at",
+        )
+        .bind(Uuid::now_v7())
+        .bind(hook_point)
+        .bind(url)
+        .bind(secret_enc)
+        .bind(enabled)
+        .bind(timeout_ms)
+        .bind(fail_policy)
+        .fetch_one(&pool)
+        .await
+        .map_err(|err| unique_conflict(err, "hook"))
+    }
+
+    /// Update a hook. Every member is optional; `None` leaves the column alone.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn update_hook(
+        &self,
+        tenant: &TenantRow,
+        id: Uuid,
+        url: Option<&str>,
+        enabled: Option<bool>,
+        timeout_ms: Option<i32>,
+        fail_policy: Option<&str>,
+        secret_enc: Option<&[u8]>,
+    ) -> Result<Option<HookRow>, StoreError> {
+        let pool = self.tenant_pool(&tenant.db_name).await?;
+        Ok(sqlx::query_as::<_, HookRow>(
+            "UPDATE tenant.hooks
+             SET url = COALESCE($2, url),
+                 enabled = COALESCE($3, enabled),
+                 timeout_ms = COALESCE($4, timeout_ms),
+                 fail_policy = COALESCE($5, fail_policy),
+                 secret_enc = COALESCE($6, secret_enc),
+                 updated_at = now()
+             WHERE id = $1
+             RETURNING id, hook_point, url, secret_enc, enabled, timeout_ms, fail_policy,
+                       created_at, updated_at",
+        )
+        .bind(id)
+        .bind(url)
+        .bind(enabled)
+        .bind(timeout_ms)
+        .bind(fail_policy)
+        .bind(secret_enc)
+        .fetch_optional(&pool)
+        .await
+        .map_err(|err| unique_conflict(err, "hook")))
+    }
+
+    /// Delete a hook, returning whether one existed.
+    pub async fn delete_hook(&self, tenant: &TenantRow, id: Uuid) -> Result<bool, StoreError> {
+        let pool = self.tenant_pool(&tenant.db_name).await?;
+        let affected = sqlx::query("DELETE FROM tenant.hooks WHERE id = $1")
+            .bind(id)
+            .execute(&pool)
+            .await?
+            .rows_affected();
+        Ok(affected > 0)
+    }
 }
 
 fn to_array(bytes: &[u8]) -> [u8; 32] {
@@ -7640,6 +7796,7 @@ fn subject_type_str(value: AuditActorType) -> &'static str {
         AuditActorType::Tool => "tool",
         AuditActorType::Session => "session",
         AuditActorType::Tenant => "tenant",
+        AuditActorType::Hook => "hook",
     }
 }
 
@@ -7653,6 +7810,7 @@ fn subject_type_from_str(value: &str) -> AuditActorType {
         "client" => AuditActorType::Client,
         "tool" => AuditActorType::Tool,
         "session" => AuditActorType::Session,
+        "hook" => AuditActorType::Hook,
         _ => AuditActorType::Tenant,
     }
 }

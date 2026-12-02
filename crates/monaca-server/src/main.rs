@@ -25,6 +25,7 @@ mod device;
 mod domains;
 mod email_connector;
 mod error;
+mod hooks;
 mod internal;
 mod ip_limit;
 mod mailer;

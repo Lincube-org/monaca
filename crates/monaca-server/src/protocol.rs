@@ -809,6 +809,22 @@ pub(crate) async fn finish_sign_in(
         .await?;
     check_scope_grants(&state, &tenant, &account, &org, &interaction.scopes).await?;
 
+    // The tenant's policy hook runs before anything is issued: a `pre-sign-in` deny must leave no
+    // session cookie behind, so it cannot run after the session row exists.
+    crate::hooks::run(
+        &state,
+        &tenant,
+        crate::hooks::HookContext {
+            point: "pre-sign-in",
+            tenant: tenant.slug.clone(),
+            email: Some(account.email.clone()),
+            account_id: Some(account.account_id().to_typed_string()),
+            client_id: Some(interaction.client_id.clone()),
+            scopes: interaction.scopes.clone(),
+        },
+    )
+    .await?;
+
     // The tenant's policy decides what happens after the first factor. MFA switched off means an
     // enrolled authenticator is not demanded either — the administrator turned the step off.
     let experience = state.store.sign_in_experience(&tenant).await?;
@@ -1020,6 +1036,23 @@ async fn complete_sign_in(
              the session is not logout-addressable"
         );
     }
+
+    // A `post-sign-in` hook runs after the session exists: the sign-in has happened, so its deny
+    // cannot undo it and stops the rest of the flow instead. It is `fail_open`-friendly by nature
+    // (an enrichment), but the tenant's own `fail_policy` decides.
+    crate::hooks::run(
+        &state,
+        &tenant,
+        crate::hooks::HookContext {
+            point: "post-sign-in",
+            tenant: tenant.slug.clone(),
+            email: Some(account.email.clone()),
+            account_id: Some(account.account_id().to_typed_string()),
+            client_id: Some(interaction.client_id.clone()),
+            scopes: interaction.scopes.clone(),
+        },
+    )
+    .await?;
 
     // A third-party client (or `prompt=consent`) pauses here: the page must ask the user to
     // approve the scopes before a code is minted. Sign-in is recorded but not consumed, so the
@@ -1832,6 +1865,22 @@ pub async fn sign_up(
             "an account with this email already exists",
         ));
     }
+
+    // The `pre-sign-up` hook runs before any row is written: a deny must leave no account behind,
+    // so it cannot run after the insert.
+    crate::hooks::run(
+        &state,
+        &tenant,
+        crate::hooks::HookContext {
+            point: "pre-sign-up",
+            tenant: tenant.slug.clone(),
+            email: Some(email.clone()),
+            account_id: None,
+            client_id: Some(interaction.client_id.clone()),
+            scopes: interaction.scopes.clone(),
+        },
+    )
+    .await?;
     let has_profile =
         body.username.is_some() || body.display_name.is_some() || body.avatar_url.is_some();
     if experience.sign_up_email_verification_required {
@@ -3796,6 +3845,26 @@ async fn authorization_code_grant(
         &row.scope,
         role_grants_management(account.is_tenant_admin, &roles),
     );
+
+    // The `pre-token` hook runs after the grant is validated and before anything is signed: a deny
+    // must leave no token in existence, so it cannot run after the JWS is minted. The code has
+    // already been consumed above, which is deliberate — a refused exchange must not be replayable.
+    crate::hooks::run(
+        &state,
+        &tenant,
+        crate::hooks::HookContext {
+            point: "pre-token",
+            tenant: tenant.slug.clone(),
+            email: Some(account.email.clone()),
+            account_id: Some(account.account_id().to_typed_string()),
+            client_id: Some(client.client_id.clone()),
+            scopes: granted_scope
+                .split_whitespace()
+                .map(str::to_owned)
+                .collect(),
+        },
+    )
+    .await?;
 
     let key = state.signing_key(&tenant).await?;
     let now = state.now().unix_timestamp();

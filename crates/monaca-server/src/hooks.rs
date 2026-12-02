@@ -1,0 +1,622 @@
+//! Synchronous hooks — R8-03, docs/contracts/m0.md §6.2.
+//!
+//! A hook is called *during* a flow and the flow waits for its answer. That is the whole difference
+//! from a webhook: a webhook observes, a hook decides. Five points exist:
+//!
+//! | point | runs | a deny means |
+//! |---|---|---|
+//! | `pre-sign-in` | before the password is accepted | the sign-in is refused, no session cookie |
+//! | `post-sign-in` | after a successful first factor | the flow stops (the session already exists) |
+//! | `pre-sign-up` | before an account is created | no account is created |
+//! | `post-sign-up` | after an account is created | the flow stops |
+//! | `pre-token` | before a token is minted | no token is issued |
+//!
+//! Three properties are load-bearing and are enforced here rather than documented:
+//!
+//! 1. **Bounded.** Every call has a deadline from the hook's own `timeout_ms`. A hook in the request
+//!    path that can hang is an outage, not an extension point.
+//! 2. **Explicit failure.** A timeout, a connection error or a non-2xx answer is decided by
+//!    `fail_policy`: `fail_closed` refuses the flow, `fail_open` allows it. There is no third
+//!    behaviour, and the choice is visible in the hook's row.
+//! 3. **Never silently ignored.** A hook that is enabled and misconfigured fails the flow under
+//!    `fail_closed` rather than being skipped, because "the policy check did not run" and "the
+//!    policy check said yes" must not look the same.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use axum::Json;
+use axum::extract::{Path, State};
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Response};
+use monaca_audit::{AuditDecision, AuditEvent, AuditSubject};
+use monaca_crypto::{generate_challenge, seal};
+use monaca_oidc::is_absolute_http_url;
+use monaca_store::HookRow;
+use monaca_types::{EventId, HookId, TypedId};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+use crate::error::{ApiError, kinds};
+use crate::management::{authorize_admin, authorize_admin_read, ts};
+use crate::state::AppState;
+
+/// The points a hook may occupy.
+pub const HOOK_POINTS: &[&str] = &[
+    "pre-sign-in",
+    "post-sign-in",
+    "pre-sign-up",
+    "post-sign-up",
+    "pre-token",
+];
+
+/// The points whose answer can refuse the flow.
+///
+/// A `post-*` hook runs after the thing it observes already happened, so its deny cannot undo it —
+/// it stops the rest of the flow instead. This list exists so the code says which is which rather
+/// than leaving it to a comment.
+pub const BLOCKING_POINTS: &[&str] = &["pre-sign-in", "pre-sign-up", "pre-token"];
+
+/// The header carrying the shared secret, when the hook has one.
+pub const SECRET_HEADER: &str = "x-monaca-hook-secret";
+
+/// The header naming the point, so a receiver can route without parsing.
+pub const POINT_HEADER: &str = "x-monaca-hook-point";
+
+/// `POST /v1/hooks` body.
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+pub struct CreateHookBody {
+    /// One of `pre-sign-in`, `post-sign-in`, `pre-sign-up`, `post-sign-up`, `pre-token`.
+    pub hook_point: String,
+    /// Absolute http(s) endpoint.
+    pub url: String,
+    /// Whether the hook runs. Defaults to `true`.
+    #[serde(default)]
+    pub enabled: Option<bool>,
+    /// The wait budget in milliseconds, 50–10000. Defaults to 2000.
+    #[serde(default)]
+    pub timeout_ms: Option<i32>,
+    /// `fail_closed` (default) or `fail_open`.
+    #[serde(default)]
+    pub fail_policy: Option<String>,
+}
+
+/// `PATCH /v1/hooks/{hook}` body. At least one member is required.
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+pub struct UpdateHookBody {
+    /// A new endpoint.
+    pub url: Option<String>,
+    /// Pause or resume.
+    pub enabled: Option<bool>,
+    /// A new wait budget.
+    pub timeout_ms: Option<i32>,
+    /// A new failure policy.
+    pub fail_policy: Option<String>,
+}
+
+/// The decision a hook returned, after applying its failure policy.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HookDecision {
+    /// The flow may continue.
+    Allow,
+    /// The flow must stop; the reason is the hook's own, or a synthesized one.
+    Deny {
+        /// The `error_code` the hook returned, when it named one.
+        code: Option<String>,
+        /// The human reason.
+        message: String,
+    },
+}
+
+/// What a hook is told about the flow it is deciding.
+///
+/// The payload is deliberately small and named: a hook receives the facts a policy needs, not the
+/// whole request. A credential never appears here.
+#[derive(Debug, Clone)]
+pub struct HookContext {
+    /// The point being called.
+    pub point: &'static str,
+    /// The tenant slug.
+    pub tenant: String,
+    /// The account's email, when one is known at this point.
+    pub email: Option<String>,
+    /// The account id, when one exists already.
+    pub account_id: Option<String>,
+    /// The client asking for the flow.
+    pub client_id: Option<String>,
+    /// The scopes being requested, at the points that know them.
+    pub scopes: Vec<String>,
+}
+
+/// Run the enabled hook at `point`, if any.
+///
+/// Returns `Ok(())` when the flow may continue and an `ApiError` when it may not — so a caller
+/// cannot forget to honour a deny, because the type makes the happy path the only one that returns.
+pub async fn run(
+    state: &Arc<AppState>,
+    tenant: &monaca_store::TenantRow,
+    context: HookContext,
+) -> Result<(), ApiError> {
+    let Some(hook) = state.store.enabled_hook(tenant, context.point).await? else {
+        return Ok(());
+    };
+
+    let secret = hook
+        .secret_enc
+        .as_ref()
+        .and_then(|sealed| state.open_tenant_id(&tenant.tenant_id(), sealed).ok())
+        .and_then(|bytes| String::from_utf8(bytes).ok());
+
+    let body = json!({
+        "hook_point": context.point,
+        "tenant": context.tenant,
+        "email": context.email,
+        "account_id": context.account_id,
+        "client_id": context.client_id,
+        "scopes": context.scopes,
+    });
+    let payload = serde_json::to_vec(&body).map_err(ApiError::internal)?;
+
+    let decision = call(&state.http, &hook, secret.as_deref(), &payload).await;
+
+    // The outcome is audited either way: a hook that refused a sign-in is exactly the event an
+    // operator needs to see, and a hook that timed out is the one they need to notice.
+    let event = AuditEvent {
+        id: EventId::new(),
+        at: state.now(),
+        action: match &decision {
+            HookDecision::Allow => "hook.allowed".to_owned(),
+            HookDecision::Deny { .. } => "hook.denied".to_owned(),
+        },
+        actor_chain: vec![monaca_audit::AuditActor {
+            actor_type: monaca_audit::AuditActorType::Tenant,
+            id: tenant.tenant_id().to_typed_string(),
+        }],
+        subject: AuditSubject {
+            subject_type: monaca_audit::AuditActorType::Hook,
+            id: Some(HookId::from_uuid(hook.id).to_typed_string()),
+        },
+        decision: match &decision {
+            HookDecision::Allow => AuditDecision::Allow,
+            HookDecision::Deny { .. } => AuditDecision::Deny,
+        },
+        grant_id: None,
+        jti: None,
+        payload: json!({
+            "hook_point": context.point,
+            "email": context.email,
+            "client_id": context.client_id,
+        }),
+    };
+    if let Err(err) = state.audit_tenant(tenant, &event).await {
+        tracing::warn!(%err, "could not append hook audit event");
+    }
+
+    match decision {
+        HookDecision::Allow => Ok(()),
+        HookDecision::Deny { code, message } => Err(ApiError::problem(
+            kinds::HOOK_DENIED,
+            match code {
+                // The hook's own code is preserved in the detail so a caller can branch on it
+                // without the server inventing a taxonomy for somebody else's policy.
+                Some(code) => format!("{message} ({code})"),
+                None => message,
+            },
+        )),
+    }
+}
+
+/// Post the payload and turn the answer into a decision.
+///
+/// Every failure mode — timeout, transport error, non-2xx, an unparseable body — resolves through
+/// the hook's `fail_policy`. The one thing that never happens is treating a failure as an allow
+/// under `fail_closed`.
+async fn call(
+    http: &reqwest::Client,
+    hook: &HookRow,
+    secret: Option<&str>,
+    payload: &[u8],
+) -> HookDecision {
+    let budget = Duration::from_millis(u64::try_from(hook.timeout_ms).unwrap_or(2000));
+    let mut request = http
+        .post(&hook.url)
+        .timeout(budget)
+        .header("content-type", "application/json")
+        .header("user-agent", "monaca-hook/0.1")
+        .header(POINT_HEADER, &hook.hook_point)
+        .body(payload.to_vec());
+    if let Some(secret) = secret {
+        request = request.header(SECRET_HEADER, secret);
+    }
+
+    let fail_closed = hook.fail_policy != "fail_open";
+    let failure = |reason: String| {
+        if fail_closed {
+            HookDecision::Deny {
+                code: None,
+                message: format!("the {} hook could not be reached: {reason}", hook.hook_point),
+            }
+        } else {
+            HookDecision::Allow
+        }
+    };
+
+    let response = match request.send().await {
+        Ok(response) => response,
+        Err(err) => return failure(if err.is_timeout() {
+            format!("timed out after {} ms", hook.timeout_ms)
+        } else {
+            err.to_string()
+        }),
+    };
+
+    let status = response.status();
+    if !status.is_success() {
+        return failure(format!("the endpoint answered {}", status.as_u16()));
+    }
+
+    let body: Value = match response.json().await {
+        Ok(body) => body,
+        Err(err) => return failure(format!("the answer was not JSON: {err}")),
+    };
+
+    // Both spellings are accepted because a receiver written against either is correct: `decision`
+    // names the outcome, `allow` is the boolean form. `allow: false` wins if they disagree, which
+    // is the safe reading of an ambiguous answer.
+    let allowed = match (body.get("allow").and_then(Value::as_bool), body.get("decision").and_then(Value::as_str)) {
+        (Some(false), _) => false,
+        (_, Some("deny")) => false,
+        (Some(true), _) => true,
+        (_, Some("allow")) => true,
+        // An answer that names neither is not an allow: a hook that forgot to decide must not be
+        // read as permission.
+        _ => return failure("the answer named neither `allow` nor `decision`".to_owned()),
+    };
+
+    if allowed {
+        HookDecision::Allow
+    } else {
+        HookDecision::Deny {
+            code: body
+                .get("error_code")
+                .and_then(Value::as_str)
+                .map(str::to_owned),
+            message: body
+                .get("message")
+                .and_then(Value::as_str)
+                .unwrap_or("the sync hook refused this request")
+                .to_owned(),
+        }
+    }
+}
+
+/// `GET /v1/hooks` — every hook the tenant configured.
+#[utoipa::path(
+    get,
+    path = "/v1/hooks",
+    tag = "management",
+    summary = "List synchronous hooks",
+    responses(
+        (status = 200, description = "Every hook, grouped by point.")
+    )
+)]
+pub async fn list_hooks(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+) -> Result<Json<Value>, ApiError> {
+    let (tenant, _) = authorize_admin_read(&state, &headers).await?;
+    let rows = state.store.hooks(&tenant).await?;
+    let items: Vec<Value> = rows.iter().map(hook_json).collect();
+    Ok(Json(json!({ "items": items, "next": null })))
+}
+
+/// `POST /v1/hooks` — configure a hook at one point.
+#[utoipa::path(
+    post,
+    path = "/v1/hooks",
+    tag = "management",
+    summary = "Create a synchronous hook",
+    request_body = CreateHookBody,
+    responses(
+        (status = 201, description = "The hook, plus its one-time secret when one was minted."),
+        (status = 400, description = "An unknown point, a non-http url, an out-of-range budget or an unknown policy."),
+        (status = 409, description = "A hook is already enabled at this point.")
+    )
+)]
+pub async fn create_hook(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(body): Json<CreateHookBody>,
+) -> Result<Response, ApiError> {
+    let (tenant, admin) = authorize_admin(&state, &headers).await?;
+    let point = check_point(&body.hook_point)?;
+    let url = check_endpoint(&body.url)?;
+    let timeout_ms = check_timeout(body.timeout_ms)?;
+    let fail_policy = check_policy(body.fail_policy.as_deref())?;
+    let enabled = body.enabled.unwrap_or(true);
+
+    // A secret is always minted: a hook that cannot authenticate its caller is a hook anybody can
+    // forge, and an operator who does not need it can ignore the returned value.
+    let secret = generate_challenge();
+    let sealed = seal(&state.tenant_dek(&tenant)?, secret.as_bytes()).map_err(ApiError::internal)?;
+
+    let row = state
+        .store
+        .create_hook(
+            &tenant,
+            point,
+            url,
+            Some(&sealed),
+            enabled,
+            timeout_ms,
+            fail_policy,
+        )
+        .await?;
+
+    let event = AuditEvent {
+        id: EventId::new(),
+        at: state.now(),
+        action: "hook.created".into(),
+        actor_chain: vec![admin.actor()],
+        subject: AuditSubject {
+            subject_type: monaca_audit::AuditActorType::Hook,
+            id: Some(HookId::from_uuid(row.id).to_typed_string()),
+        },
+        decision: AuditDecision::Allow,
+        grant_id: None,
+        jti: None,
+        payload: json!({
+            "hook_point": row.hook_point,
+            "url": row.url,
+            "enabled": row.enabled,
+            "timeout_ms": row.timeout_ms,
+            "fail_policy": row.fail_policy,
+        }),
+    };
+    if let Err(err) = state.audit_tenant(&tenant, &event).await {
+        tracing::warn!(%err, "could not append hook.created audit event");
+    }
+
+    // The secret is shown exactly here; a list never echoes it.
+    let mut value = hook_json(&row);
+    value["secret"] = json!(secret);
+    Ok((StatusCode::CREATED, Json(value)).into_response())
+}
+
+/// `PATCH /v1/hooks/{hook}` — change the endpoint, the budget, the policy or the pause state.
+#[utoipa::path(
+    patch,
+    path = "/v1/hooks/{hook}",
+    tag = "management",
+    summary = "Update a synchronous hook",
+    params(("hook" = String, Path, description = "The hok_ id")),
+    request_body = UpdateHookBody,
+    responses(
+        (status = 200, description = "The updated hook."),
+        (status = 400, description = "No field present, or a malformed one."),
+        (status = 404, description = "No such hook."),
+        (status = 409, description = "Enabling it would put two hooks at one point.")
+    )
+)]
+pub async fn update_hook(
+    State(state): State<Arc<AppState>>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+    Json(body): Json<UpdateHookBody>,
+) -> Result<Json<Value>, ApiError> {
+    let (tenant, admin) = authorize_admin(&state, &headers).await?;
+    let id = parse_hook_id(&id)?;
+    if body.url.is_none()
+        && body.enabled.is_none()
+        && body.timeout_ms.is_none()
+        && body.fail_policy.is_none()
+    {
+        return Err(ApiError::problem(
+            kinds::INVALID_REQUEST,
+            "at least one field must be present",
+        ));
+    }
+    let url = body.url.as_deref().map(check_endpoint).transpose()?;
+    let timeout_ms = body.timeout_ms.map(|value| check_timeout(Some(value))).transpose()?;
+    let fail_policy = body.fail_policy.as_deref().map(|value| check_policy(Some(value))).transpose()?;
+
+    let row = state
+        .store
+        .update_hook(
+            &tenant,
+            id,
+            url,
+            body.enabled,
+            timeout_ms,
+            fail_policy,
+            None,
+        )
+        .await?
+        .ok_or_else(|| ApiError::not_found("hook"))?;
+
+    let event = AuditEvent {
+        id: EventId::new(),
+        at: state.now(),
+        action: "hook.updated".into(),
+        actor_chain: vec![admin.actor()],
+        subject: AuditSubject {
+            subject_type: monaca_audit::AuditActorType::Hook,
+            id: Some(HookId::from_uuid(row.id).to_typed_string()),
+        },
+        decision: AuditDecision::Allow,
+        grant_id: None,
+        jti: None,
+        payload: json!({
+            "hook_point": row.hook_point,
+            "enabled": row.enabled,
+            "timeout_ms": row.timeout_ms,
+            "fail_policy": row.fail_policy,
+        }),
+    };
+    if let Err(err) = state.audit_tenant(&tenant, &event).await {
+        tracing::warn!(%err, "could not append hook.updated audit event");
+    }
+
+    Ok(Json(hook_json(&row)))
+}
+
+/// `DELETE /v1/hooks/{hook}` — remove it.
+#[utoipa::path(
+    delete,
+    path = "/v1/hooks/{hook}",
+    tag = "management",
+    summary = "Delete a synchronous hook",
+    params(("hook" = String, Path, description = "The hok_ id")),
+    responses(
+        (status = 204, description = "Deleted."),
+        (status = 404, description = "No such hook.")
+    )
+)]
+pub async fn delete_hook(
+    State(state): State<Arc<AppState>>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+) -> Result<StatusCode, ApiError> {
+    let (tenant, admin) = authorize_admin(&state, &headers).await?;
+    let id = parse_hook_id(&id)?;
+    if !state.store.delete_hook(&tenant, id).await? {
+        return Err(ApiError::not_found("hook"));
+    }
+    let event = AuditEvent {
+        id: EventId::new(),
+        at: state.now(),
+        action: "hook.deleted".into(),
+        actor_chain: vec![admin.actor()],
+        subject: AuditSubject {
+            subject_type: monaca_audit::AuditActorType::Hook,
+            id: Some(HookId::from_uuid(id).to_typed_string()),
+        },
+        decision: AuditDecision::Allow,
+        grant_id: None,
+        jti: None,
+        payload: json!({ "hook_id": HookId::from_uuid(id).to_typed_string() }),
+    };
+    if let Err(err) = state.audit_tenant(&tenant, &event).await {
+        tracing::warn!(%err, "could not append hook.deleted audit event");
+    }
+    Ok(StatusCode::NO_CONTENT)
+}
+
+fn hook_json(row: &HookRow) -> Value {
+    json!({
+        "id": HookId::from_uuid(row.id).to_typed_string(),
+        "hook_point": row.hook_point,
+        "url": row.url,
+        "enabled": row.enabled,
+        "timeout_ms": row.timeout_ms,
+        "fail_policy": row.fail_policy,
+        "blocking": BLOCKING_POINTS.contains(&row.hook_point.as_str()),
+        "created_at": ts(row.created_at),
+        "updated_at": ts(row.updated_at),
+    })
+}
+
+fn parse_hook_id(raw: &str) -> Result<Uuid, ApiError> {
+    HookId::parse(raw)
+        .map(|id| id.uuid())
+        .map_err(|_| ApiError::problem(kinds::INVALID_REQUEST, "not a hook id"))
+}
+
+fn check_point(raw: &str) -> Result<&str, ApiError> {
+    let point = raw.trim();
+    if !HOOK_POINTS.contains(&point) {
+        return Err(ApiError::problem(
+            kinds::INVALID_REQUEST,
+            format!("hook_point must be one of {}", HOOK_POINTS.join(", ")),
+        ));
+    }
+    Ok(point)
+}
+
+fn check_endpoint(raw: &str) -> Result<&str, ApiError> {
+    let url = raw.trim();
+    if !is_absolute_http_url(url) {
+        return Err(ApiError::problem(
+            kinds::INVALID_REQUEST,
+            "url must be an absolute http(s) URL",
+        ));
+    }
+    Ok(url)
+}
+
+fn check_timeout(raw: Option<i32>) -> Result<i32, ApiError> {
+    let value = raw.unwrap_or(2000);
+    if !(50..=10_000).contains(&value) {
+        return Err(ApiError::problem(
+            kinds::INVALID_REQUEST,
+            "timeout_ms must be between 50 and 10000",
+        ));
+    }
+    Ok(value)
+}
+
+fn check_policy(raw: Option<&str>) -> Result<&str, ApiError> {
+    match raw.unwrap_or("fail_closed") {
+        "fail_closed" => Ok("fail_closed"),
+        "fail_open" => Ok("fail_open"),
+        _ => Err(ApiError::problem(
+            kinds::INVALID_REQUEST,
+            "fail_policy must be fail_closed or fail_open",
+        )),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_blocking_points_are_the_pre_ones() {
+        // A post-* hook cannot undo what already happened, so only the pre-* points and pre-token
+        // may refuse a flow. This asserts the split rather than leaving it to a comment.
+        for point in HOOK_POINTS {
+            let blocking = BLOCKING_POINTS.contains(point);
+            assert_eq!(
+                blocking,
+                point.starts_with("pre-"),
+                "`{point}` is classified wrongly"
+            );
+        }
+    }
+
+    #[test]
+    fn an_unknown_point_is_refused() {
+        assert!(check_point("pre-sign-in").is_ok());
+        assert!(check_point("pre-token").is_ok());
+        assert!(check_point("during-sign-in").is_err());
+        assert!(check_point("").is_err());
+    }
+
+    #[test]
+    fn the_budget_is_bounded_at_both_ends() {
+        assert_eq!(check_timeout(None).unwrap(), 2000);
+        assert_eq!(check_timeout(Some(50)).unwrap(), 50);
+        assert_eq!(check_timeout(Some(10_000)).unwrap(), 10_000);
+        // A budget below the floor would make every hook look dead; one above the ceiling is an
+        // outage from the user's point of view.
+        assert!(check_timeout(Some(49)).is_err());
+        assert!(check_timeout(Some(10_001)).is_err());
+    }
+
+    #[test]
+    fn the_policy_defaults_to_the_safe_one() {
+        assert_eq!(check_policy(None).unwrap(), "fail_closed");
+        assert_eq!(check_policy(Some("fail_open")).unwrap(), "fail_open");
+        assert!(check_policy(Some("fail_whatever")).is_err());
+    }
+
+    #[test]
+    fn a_non_http_endpoint_is_refused() {
+        assert!(check_endpoint("http://example.test/hook").is_ok());
+        assert!(check_endpoint("https://example.test/hook").is_ok());
+        assert!(check_endpoint("ftp://example.test/hook").is_err());
+        assert!(check_endpoint("/relative").is_err());
+        assert!(check_endpoint("").is_err());
+    }
+}

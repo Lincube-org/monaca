@@ -368,6 +368,11 @@ typed_id!(
     WebhookDeliveryId,
     "dlv"
 );
+typed_id!(
+    /// Synchronous hook (`hok_…`): an extension point the server waits on during a flow.
+    HookId,
+    "hok"
+);
 
 #[cfg(test)]
 mod tests {
