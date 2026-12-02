@@ -3957,12 +3957,10 @@ async fn authorization_code_grant(
                 .account_phone(&tenant, account.account_id())
                 .await?,
         };
+        let mut id_json = id_claims.to_json();
+        merge_enrichment(&mut id_json, &enrichment.id_token_claims);
         Some(
-            key.sign("JWT", {
-                let mut json = id_claims.to_json();
-                merge_enrichment(&mut json, &enrichment.id_token_claims);
-                &json
-            })
+            key.sign("JWT", &id_json)
                 .map_err(ApiError::internal)?,
         )
     } else {
