@@ -7711,7 +7711,23 @@ impl Store {
         fail_policy: &str,
     ) -> Result<HookRow, StoreError> {
         let pool = self.tenant_pool(&tenant.db_name).await?;
-        sqlx::query_as::<_, HookRow>(
+        let mut tx = pool.begin().await?;
+        // Enabling a hook at a point pauses whatever was enabled there.
+        //
+        // Not because two hooks cannot coexist — they can, and they run in creation order — but
+        // because "enable this policy" is the intent an operator has, and leaving the previous one
+        // active would silently run two policies when they meant to replace one. The previous rows
+        // are kept, disabled, so nothing is lost and re-enabling is one PATCH.
+        if enabled {
+            sqlx::query(
+                "UPDATE tenant.hooks SET enabled = false, updated_at = now()
+                 WHERE hook_point = $1 AND enabled",
+            )
+            .bind(hook_point)
+            .execute(&mut *tx)
+            .await?;
+        }
+        let row = sqlx::query_as::<_, HookRow>(
             "INSERT INTO tenant.hooks
                (id, hook_point, url, secret_enc, enabled, timeout_ms, fail_policy)
              VALUES ($1,$2,$3,$4,$5,$6,$7)
@@ -7725,9 +7741,10 @@ impl Store {
         .bind(enabled)
         .bind(timeout_ms)
         .bind(fail_policy)
-        .fetch_one(&pool)
-        .await
-        .map_err(|err| unique_conflict(err, "hook"))
+        .fetch_one(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(row)
     }
 
     /// Update a hook. Every member is optional; `None` leaves the column alone.
