@@ -427,6 +427,16 @@ const SURFACE: &[(&str, &[&str], &str)] = &[
         "Export the signed-in account's own data",
     ),
     (
+        "/t/{tenant}/account/agent-grants",
+        &["get", "post"],
+        "Agent grants the signed-in account delegated",
+    ),
+    (
+        "/t/{tenant}/account/agent-grants/{grant}",
+        &["delete"],
+        "Withdraw an agent grant",
+    ),
+    (
         "/t/{tenant}/account/email",
         &["post"],
         "Request an email change",
@@ -1068,6 +1078,15 @@ pub fn account_routes() -> Router<Arc<AppState>> {
         .route(
             "/t/{tenant}/account/export",
             get(crate::account::export_account_data),
+        )
+        .route(
+            "/t/{tenant}/account/agent-grants",
+            get(crate::agent_grants::list_account_agent_grants)
+                .post(crate::agent_grants::approve_agent_grant),
+        )
+        .route(
+            "/t/{tenant}/account/agent-grants/{grant}",
+            delete(crate::agent_grants::withdraw_agent_grant),
         )
         .route(
             "/t/{tenant}/account/email",

@@ -7044,6 +7044,34 @@ impl Store {
         .await?)
     }
 
+    /// The grants one account delegated in this org, newest first — R6-03.
+    ///
+    /// Revoked grants are included on purpose: the account page is also the audit trail of what it
+    /// once approved, and a withdrawal that vanishes from the list is indistinguishable from one
+    /// that never happened. `revoked_at` tells a caller which is which.
+    ///
+    /// `active_only` filters to grants that could still mint a token (not revoked, not expired), for
+    /// the path that has to answer "what can this agent do right now".
+    pub async fn account_grants(
+        &self,
+        conn: &mut PgConnection,
+        account_id: AccountId,
+        active_only: bool,
+    ) -> Result<Vec<GrantRow>, StoreError> {
+        Ok(sqlx::query_as::<_, GrantRow>(
+            "SELECT id, agent_id, account_id, scopes, resource, constraints,
+                    expires_at, revoked_at, created_at, created_by
+             FROM grants
+             WHERE account_id = $1
+               AND (NOT $2 OR (revoked_at IS NULL AND (expires_at IS NULL OR expires_at > now())))
+             ORDER BY created_at DESC",
+        )
+        .bind(account_id.uuid())
+        .bind(active_only)
+        .fetch_all(&mut *conn)
+        .await?)
+    }
+
     /// One grant by id.
     pub async fn grant(
         &self,

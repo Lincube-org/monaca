@@ -8,6 +8,7 @@
 //! * **`/internal/*`**, shared-secret authenticated, the only way the Bun side writes core data.
 
 mod account;
+mod agent_grants;
 mod api_keys;
 mod audit_export;
 mod bootstrap;
