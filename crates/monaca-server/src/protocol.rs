@@ -3858,10 +3858,7 @@ async fn authorization_code_grant(
             email: Some(account.primary_email.clone()),
             account_id: Some(account.account_id().to_typed_string()),
             client_id: Some(client.client_id.clone()),
-            scopes: granted_scope
-                .split_whitespace()
-                .map(str::to_owned)
-                .collect(),
+            scopes: granted_scope.clone(),
         },
     )
     .await?;
