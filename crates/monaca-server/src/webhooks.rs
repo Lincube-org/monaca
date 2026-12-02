@@ -96,6 +96,12 @@ pub const SIGNATURE_HEADER: &str = "x-monaca-signature";
 /// The header naming the audit action, so a receiver can route without parsing first.
 pub const EVENT_HEADER: &str = "x-monaca-event";
 
+/// The header carrying the receiver's deduplication key.
+///
+/// It is also in the body, but a receiver that deduplicates before parsing needs it here: the body
+/// is only trustworthy after the signature check, and a header read is cheaper than a full parse.
+pub const IDEMPOTENCY_HEADER: &str = "x-monaca-idempotency-key";
+
 /// `POST /v1/webhooks` body.
 #[derive(Debug, Deserialize)]
 pub struct CreateWebhookBody {
@@ -322,6 +328,142 @@ pub async fn list_webhook_deliveries(
     Ok(Json(json!({ "items": items, "next": null })))
 }
 
+/// `GET /v1/webhooks/{webhook}/dead-letters` — deliveries that ran out of attempts and were not
+/// replayed yet.
+///
+/// This is the operator's work list: each row still holds its payload, so a replay needs no
+/// re-derivation and no guess about what the endpoint should have received.
+pub async fn list_webhook_dead_letters(
+    State(state): State<Arc<AppState>>,
+    Path(id): Path<String>,
+    Query(query): Query<DeliveriesQuery>,
+    headers: HeaderMap,
+) -> Result<Json<Value>, ApiError> {
+    let (tenant, _) = authorize_admin_read(&state, &headers).await?;
+    let id = parse_webhook_id(&id)?;
+    if state.store.webhook(&tenant, id).await?.is_none() {
+        return Err(ApiError::not_found("webhook"));
+    }
+    let limit = query.limit.unwrap_or(50).clamp(1, 200);
+    let rows = state.store.webhook_dead_letters(&tenant, id, limit).await?;
+    let items: Vec<Value> = rows.iter().map(delivery_json).collect();
+    Ok(Json(json!({ "items": items, "next": null })))
+}
+
+/// `POST /v1/webhooks/{webhook}/deliveries/{delivery}/replay` — re-send one dead letter.
+///
+/// The stored payload is re-sent byte for byte, so the receiver gets exactly what it missed. The
+/// idempotency key is the same one, which is what makes a replay safe: an endpoint that deduplicates
+/// performs its side effect once even if it already saw the failed attempt.
+pub async fn replay_webhook_delivery(
+    State(state): State<Arc<AppState>>,
+    Path((id, delivery)): Path<(String, String)>,
+    headers: HeaderMap,
+) -> Result<Json<Value>, ApiError> {
+    let (tenant, admin) = authorize_admin(&state, &headers).await?;
+    let id = parse_webhook_id(&id)?;
+    let delivery_id = Uuid::parse_str(delivery.trim())
+        .map_err(|_| ApiError::problem(kinds::INVALID_REQUEST, "not a delivery id"))?;
+
+    let hook = state
+        .store
+        .webhook(&tenant, id)
+        .await?
+        .ok_or_else(|| ApiError::not_found("webhook"))?;
+    let row = state
+        .store
+        .webhook_delivery(&tenant, id, delivery_id)
+        .await?
+        .ok_or_else(|| ApiError::not_found("delivery"))?;
+
+    // Only a dead letter can be replayed. A successful delivery has nothing to recover, and an
+    // in-flight one is already being retried; refusing both is clearer than a silent no-op.
+    if row.dead_lettered_at.is_none() {
+        return Err(ApiError::problem(
+            kinds::INVALID_REQUEST,
+            "this delivery did not exhaust its attempts, so there is nothing to replay",
+        ));
+    }
+    let Some(payload) = row.payload else {
+        return Err(ApiError::problem(
+            kinds::INVALID_REQUEST,
+            "this delivery predates payload retention and cannot be replayed",
+        ));
+    };
+
+    // Claim first: two concurrent replays of one dead letter must not both deliver.
+    if !state
+        .store
+        .claim_webhook_replay(&tenant, id, delivery_id, state.now())
+        .await?
+    {
+        return Err(ApiError::problem(
+            kinds::CONFLICT,
+            "this dead letter was already replayed",
+        ));
+    }
+
+    let secret = state
+        .open_tenant_id(&tenant.tenant_id(), &hook.secret_enc)
+        .ok()
+        .and_then(|bytes| String::from_utf8(bytes).ok())
+        .ok_or_else(|| ApiError::internal("the webhook signing key could not be opened"))?;
+    let body = serde_json::to_vec(&payload).map_err(ApiError::internal)?;
+
+    let event = AuditEvent {
+        id: EventId::new(),
+        at: state.now(),
+        action: "webhook.replayed".into(),
+        actor_chain: vec![admin.actor()],
+        subject: AuditSubject {
+            subject_type: monaca_audit::AuditActorType::Tenant,
+            id: None,
+        },
+        decision: AuditDecision::Allow,
+        grant_id: None,
+        jti: None,
+        payload: json!({
+            "webhook_id": WebhookId::from_uuid(id.uuid()).to_typed_string(),
+            "delivery_id": delivery_id.to_string(),
+            "event": row.event,
+            "idempotency_key": row.idempotency_key,
+        }),
+    };
+    if let Err(err) = state.audit_tenant(&tenant, &event).await {
+        tracing::warn!(%err, "could not append webhook.replayed audit event");
+    }
+
+    // The replay runs detached, like the original delivery: the endpoint may be slow or dead, and
+    // the caller asked for a retry, not for a synchronous wait.
+    let http = state.http.clone();
+    let store = Arc::clone(&state.store);
+    let db_name = tenant.db_name.clone();
+    let url = hook.url.clone();
+    let event_name = row.event.clone();
+    let key = row.idempotency_key.clone();
+    tokio::spawn(async move {
+        deliver(
+            http,
+            store,
+            db_name,
+            url,
+            secret,
+            body,
+            id,
+            event_name,
+            key,
+            Some(delivery_id),
+        )
+        .await;
+    });
+
+    Ok(Json(json!({
+        "replayed": true,
+        "delivery_id": delivery_id.to_string(),
+        "idempotency_key": row.idempotency_key,
+    })))
+}
+
 fn parse_webhook_id(raw: &str) -> Result<WebhookId, ApiError> {
     WebhookId::parse(raw).map_err(|_| ApiError::problem(kinds::INVALID_REQUEST, "not a webhook id"))
 }
@@ -380,8 +522,19 @@ pub fn webhook_body(row: &WebhookRow, event: &AuditEvent) -> Value {
         "hook_id": WebhookId::from_uuid(row.id).to_typed_string(),
         "event": event.action,
         "created_at": ts(event.at),
+        // The receiver's deduplication key. Stable across the internal retries and every replay, so
+        // an endpoint that stores it sees one event however many deliveries arrive.
+        "idempotency_key": idempotency_key(row.id, event.id),
         "data": event,
     })
+}
+
+/// The key a receiver deduplicates on: the audit event and the subscription, together.
+///
+/// It is derived rather than random because a replay must reproduce it exactly — a fresh random
+/// key per attempt would make deduplication impossible, which is the whole point of having one.
+pub fn idempotency_key(webhook_id: Uuid, event_id: EventId) -> String {
+    format!("{webhook_id}:{event_id}")
 }
 
 /// Post a matching event to every enabled subscription, then return.
@@ -429,13 +582,21 @@ pub async fn dispatch(
         let url = hook.url.clone();
         let action = event.action.clone();
         let webhook_id = hook.id;
+        let key = idempotency_key(hook.id, event.id);
         tokio::spawn(async move {
-            deliver(http, store, db_name, url, secret, body, webhook_id, action).await;
+            deliver(
+                http, store, db_name, url, secret, body, webhook_id, action, key, None,
+            )
+            .await;
         });
     }
 }
 
 /// Post one payload, retrying twice, and record the final outcome.
+///
+/// A delivery that exhausts its attempts is recorded as a **dead letter**: the payload is kept, so
+/// an operator can replay it without re-deriving the event. The idempotency key rides along on
+/// every attempt and every replay, so a receiver can deduplicate.
 #[allow(clippy::too_many_arguments)]
 async fn deliver(
     http: reqwest::Client,
@@ -446,6 +607,8 @@ async fn deliver(
     body: Vec<u8>,
     webhook_id: Uuid,
     event: String,
+    idempotency_key: String,
+    replay_of: Option<Uuid>,
 ) {
     let signature = signature(&secret, &body);
     let mut status_code = None;
@@ -461,6 +624,8 @@ async fn deliver(
             .header("user-agent", "monaca-webhook/0.1")
             .header(EVENT_HEADER, &event)
             .header(SIGNATURE_HEADER, &signature)
+            // The receiver deduplicates on this, so it must be identical on a retry and a replay.
+            .header(IDEMPOTENCY_HEADER, &idempotency_key)
             .body(body.clone())
             .send()
             .await;
@@ -489,8 +654,9 @@ async fn deliver(
     if success {
         tracing::info!(%event, attempts, "webhook delivered");
     } else {
-        tracing::warn!(%event, attempts, error = ?error, "webhook delivery failed");
+        tracing::warn!(%event, attempts, error = ?error, "webhook dead-lettered");
     }
+    let payload = serde_json::from_slice::<Value>(&body).ok();
     if let Err(err) = store
         .record_webhook_delivery(
             &db_name,
@@ -500,6 +666,11 @@ async fn deliver(
             success,
             i32::try_from(attempts).unwrap_or(i32::MAX),
             error.as_deref(),
+            payload.as_ref(),
+            &idempotency_key,
+            // A failure that has run out of attempts is a dead letter; one that succeeded is not.
+            !success,
+            replay_of,
         )
         .await
     {
@@ -527,5 +698,14 @@ fn delivery_json(row: &WebhookDeliveryRow) -> Value {
         "attempts": row.attempts,
         "error": row.error,
         "created_at": ts(row.created_at),
+        // The receiver's deduplication key, echoed so an operator can correlate what the endpoint
+        // logged with what the server sent.
+        "idempotency_key": row.idempotency_key,
+        "dead_lettered_at": row.dead_lettered_at.map(ts),
+        "replayed_at": row.replayed_at.map(ts),
+        "replay_of": row.replay_of.map(|id| WebhookDeliveryId::from_uuid(id).to_typed_string()),
+        // The payload is omitted from the listing: it can be large, and a replay does not need the
+        // caller to hold it. The dead-letter view is a work list, not an archive.
+        "has_payload": row.payload.is_some(),
     })
 }

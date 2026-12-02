@@ -553,6 +553,17 @@ pub struct WebhookDeliveryRow {
     pub error: Option<String>,
     /// When the delivery finished.
     pub created_at: OffsetDateTime,
+    /// The exact body the endpoint was sent, kept so a replay re-sends it rather than re-rendering.
+    pub payload: Option<Value>,
+    /// Stable across the first attempt, the internal retries and every replay, so a receiver can
+    /// deduplicate on it.
+    pub idempotency_key: String,
+    /// When the delivery exhausted its attempts and became a dead letter, if it did.
+    pub dead_lettered_at: Option<OffsetDateTime>,
+    /// When it was replayed, if it was.
+    pub replayed_at: Option<OffsetDateTime>,
+    /// The dead letter this delivery was replayed from, if any.
+    pub replay_of: Option<Uuid>,
 }
 
 /// An RBAC role in `tenant.roles` (§6.2).
@@ -2455,6 +2466,7 @@ impl Store {
 
     /// Record the outcome of one delivery, after its last attempt.
     #[allow(clippy::too_many_arguments)]
+    #[allow(clippy::too_many_arguments)]
     pub async fn record_webhook_delivery(
         &self,
         db_name: &str,
@@ -2464,12 +2476,25 @@ impl Store {
         success: bool,
         attempts: i32,
         error: Option<&str>,
+        payload: Option<&Value>,
+        idempotency_key: &str,
+        dead_lettered: bool,
+        replay_of: Option<Uuid>,
     ) -> Result<(), StoreError> {
         let pool = self.tenant_pool(db_name).await?;
         sqlx::query(
             "INSERT INTO tenant.webhook_deliveries
-                (id, webhook_id, event, status_code, success, attempts, error)
-             VALUES ($1,$2,$3,$4,$5,$6,$7)",
+                (id, webhook_id, event, status_code, success, attempts, error, payload,
+                 idempotency_key, dead_lettered_at, replay_of)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,
+                     CASE WHEN $10 THEN now() ELSE NULL END,
+                     $11)
+             ON CONFLICT (webhook_id, idempotency_key) DO UPDATE
+               SET status_code = EXCLUDED.status_code,
+                   success = EXCLUDED.success,
+                   attempts = tenant.webhook_deliveries.attempts + EXCLUDED.attempts,
+                   error = EXCLUDED.error,
+                   dead_lettered_at = EXCLUDED.dead_lettered_at",
         )
         .bind(Uuid::now_v7())
         .bind(webhook_id)
@@ -2478,6 +2503,10 @@ impl Store {
         .bind(success)
         .bind(attempts)
         .bind(error)
+        .bind(payload)
+        .bind(idempotency_key)
+        .bind(dead_lettered)
+        .bind(replay_of)
         .execute(&pool)
         .await?;
         Ok(())
@@ -2492,7 +2521,8 @@ impl Store {
     ) -> Result<Vec<WebhookDeliveryRow>, StoreError> {
         let pool = self.tenant_pool(&tenant.db_name).await?;
         Ok(sqlx::query_as::<_, WebhookDeliveryRow>(
-            "SELECT id, webhook_id, event, status_code, success, attempts, error, created_at
+            "SELECT id, webhook_id, event, status_code, success, attempts, error, created_at,
+                    payload, idempotency_key, dead_lettered_at, replayed_at, replay_of
              FROM tenant.webhook_deliveries
              WHERE webhook_id = $1
              ORDER BY created_at DESC, id DESC
@@ -2502,6 +2532,77 @@ impl Store {
         .bind(limit)
         .fetch_all(&pool)
         .await?)
+    }
+
+    /// The dead letters of one webhook: failed, attempts exhausted, not yet replayed.
+    pub async fn webhook_dead_letters(
+        &self,
+        tenant: &TenantRow,
+        webhook_id: WebhookId,
+        limit: i64,
+    ) -> Result<Vec<WebhookDeliveryRow>, StoreError> {
+        let pool = self.tenant_pool(&tenant.db_name).await?;
+        Ok(sqlx::query_as::<_, WebhookDeliveryRow>(
+            "SELECT id, webhook_id, event, status_code, success, attempts, error, created_at,
+                    payload, idempotency_key, dead_lettered_at, replayed_at, replay_of
+             FROM tenant.webhook_deliveries
+             WHERE webhook_id = $1
+               AND dead_lettered_at IS NOT NULL
+               AND replayed_at IS NULL
+             ORDER BY created_at DESC, id DESC
+             LIMIT $2",
+        )
+        .bind(webhook_id.uuid())
+        .bind(limit)
+        .fetch_all(&pool)
+        .await?)
+    }
+
+    /// One delivery by id, scoped to its webhook so a caller cannot read across subscriptions.
+    pub async fn webhook_delivery(
+        &self,
+        tenant: &TenantRow,
+        webhook_id: WebhookId,
+        delivery_id: Uuid,
+    ) -> Result<Option<WebhookDeliveryRow>, StoreError> {
+        let pool = self.tenant_pool(&tenant.db_name).await?;
+        Ok(sqlx::query_as::<_, WebhookDeliveryRow>(
+            "SELECT id, webhook_id, event, status_code, success, attempts, error, created_at,
+                    payload, idempotency_key, dead_lettered_at, replayed_at, replay_of
+             FROM tenant.webhook_deliveries
+             WHERE webhook_id = $1 AND id = $2",
+        )
+        .bind(webhook_id.uuid())
+        .bind(delivery_id)
+        .fetch_optional(&pool)
+        .await?)
+    }
+
+    /// Mark a dead letter as replayed, returning whether it was still unclaimed.
+    ///
+    /// The `replayed_at IS NULL` predicate is the claim: two concurrent replays of the same dead
+    /// letter cannot both win, so a double click does not deliver the event twice.
+    pub async fn claim_webhook_replay(
+        &self,
+        tenant: &TenantRow,
+        webhook_id: WebhookId,
+        delivery_id: Uuid,
+        now: OffsetDateTime,
+    ) -> Result<bool, StoreError> {
+        let pool = self.tenant_pool(&tenant.db_name).await?;
+        let affected = sqlx::query(
+            "UPDATE tenant.webhook_deliveries SET replayed_at = $3
+             WHERE webhook_id = $1 AND id = $2
+               AND dead_lettered_at IS NOT NULL
+               AND replayed_at IS NULL",
+        )
+        .bind(webhook_id.uuid())
+        .bind(delivery_id)
+        .bind(now)
+        .execute(&pool)
+        .await?
+        .rows_affected();
+        Ok(affected > 0)
     }
 
     /// An account and its password PHC string, by email (case-insensitive).

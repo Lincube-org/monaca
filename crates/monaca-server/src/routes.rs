@@ -771,6 +771,16 @@ const SURFACE: &[(&str, &[&str], &str)] = &[
         &["get"],
         "Webhook deliveries",
     ),
+    (
+        "/v1/webhooks/{webhook}/dead-letters",
+        &["get"],
+        "Webhook dead letters awaiting replay",
+    ),
+    (
+        "/v1/webhooks/{webhook}/deliveries/{delivery}/replay",
+        &["post"],
+        "Replay one webhook dead letter",
+    ),
     ("/v1/signing-keys", &["get"], "List tenant signing keys"),
     (
         "/v1/signing-keys/rotate",
@@ -1388,6 +1398,14 @@ pub fn management_routes() -> Router<Arc<AppState>> {
         .route(
             "/v1/webhooks/{webhook}/deliveries",
             get(crate::webhooks::list_webhook_deliveries),
+        )
+        .route(
+            "/v1/webhooks/{webhook}/dead-letters",
+            get(crate::webhooks::list_webhook_dead_letters),
+        )
+        .route(
+            "/v1/webhooks/{webhook}/deliveries/{delivery}/replay",
+            post(crate::webhooks::replay_webhook_delivery),
         )
         .route(
             "/v1/signing-keys",
