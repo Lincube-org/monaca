@@ -363,7 +363,8 @@ mod tests {
                 let mut ok = true;
                 for requested in [first, second] {
                     let child = permission(requested, RESOURCE);
-                    match extend_delegation(&current, depth, &child) {
+                    let parent = current.clone();
+                    match extend_delegation(&parent, depth, &child) {
                         Ok(next) => {
                             depth = next.depth;
                             // The invariant, checked at every hop rather than only at the end.
@@ -376,9 +377,14 @@ mod tests {
                             current = next.permission;
                         }
                         Err(AttenuationError::ScopeNotHeld(scope)) => {
+                            // The refusal is relative to the **immediate parent**, not the root: a
+                            // scope an earlier hop already dropped is legitimately refused later
+                            // even though the root once held it. Asserting against the root was the
+                            // first version of this test, and it failed on exactly that case —
+                            // which is the property working as designed.
                             assert!(
-                                !root.scopes.contains(&scope),
-                                "refused `{scope}` even though the root holds it"
+                                !parent.scopes.contains(&scope),
+                                "refused `{scope}` even though the parent holds it"
                             );
                             ok = false;
                             break;
