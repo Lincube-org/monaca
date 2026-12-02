@@ -3828,7 +3828,8 @@ pub async fn token(
             device_code_grant(state, tenant, request, client, &endpoint, dpop).await
         }
         GrantType::TokenExchange => {
-            token_exchange_grant(state, tenant, request, client, &endpoint, dpop).await
+            // A non-agent client may exchange too; the new chain names it as the actor.
+            token_exchange_grant(state, tenant, request, client.client_id.clone()).await
         }
     }
 }
@@ -4495,10 +4496,12 @@ async fn agent_token(
     client_id: String,
     basic: Option<(String, String)>,
 ) -> Result<Response, ApiError> {
-    if request.grant_type != GrantType::ClientCredentials {
+    if request.grant_type != GrantType::ClientCredentials
+        && request.grant_type != GrantType::TokenExchange
+    {
         return Err(ApiError::token(
             TokenErrorCode::UnauthorizedClient,
-            "an agent may only use client_credentials",
+            "an agent may only use client_credentials or token-exchange",
         ));
     }
     if basic.is_some() {
@@ -4568,6 +4571,12 @@ async fn agent_token(
             TokenErrorCode::InvalidClient,
             "client assertion jti was already used",
         ));
+    }
+
+    // The caller is authenticated as this agent. An exchange from here is a hop in a delegation
+    // chain, which needs its `subject_token` — not a grant — so it diverges before the grant lookup.
+    if request.grant_type == GrantType::TokenExchange {
+        return token_exchange_grant(state, tenant, request, client_id).await;
     }
 
     let grant_id = request
@@ -4726,9 +4735,7 @@ async fn token_exchange_grant(
     state: Arc<AppState>,
     tenant: TenantRow,
     request: TokenRequest,
-    client: monaca_store::ClientRow,
-    _endpoint: &str,
-    _dpop: Option<DpopProof>,
+    caller_id: String,
 ) -> Result<Response, ApiError> {
     let raw = request
         .subject_token
@@ -4839,7 +4846,7 @@ async fn token_exchange_grant(
     // `act` = { sub: <this client>, act: <the subject token's actor chain> }. Each hop therefore adds
     // exactly one link, which is what makes the depth counter and the token's own structure agree.
     let new_act = json!({
-        "sub": client.client_id,
+        "sub": caller_id,
         "act": parent_act,
     });
     // `sub` stays the delegating account; only the actor chain grows.
@@ -4880,7 +4887,7 @@ async fn token_exchange_grant(
         action: "agent.token.exchanged".into(),
         actor_chain: vec![AuditActor {
             actor_type: AuditActorType::Client,
-            id: client.client_id.clone(),
+            id: caller_id.clone(),
         }],
         subject: AuditSubject {
             subject_type: AuditActorType::Grant,
