@@ -1560,8 +1560,16 @@ the administrator pasted it, so metadata signing is not verified.
   account; list shows revoked and active correctly; withdraw → `204`, again → `409`; `?active=true`
   drops the withdrawn one.
 
-  **Not done**: the hosted consent page in `apps/auth-ui`. The API is complete and tested; R6-03's
-  acceptance says "the user approves on the hosted page", so the row stays partial.
+  **The hosted page** now exists: an "Agent grants" block on the account centre that lists approvals,
+  approves one and withdraws one, with English and Simplified Chinese copy and nine API-level tests.
+
+  The page deliberately does **not** re-implement the scope policy locally. It sends what the account
+  typed and, when the server answers `403`, shows the server's message — which names the offending
+  scope. Predicting the rule in the browser would mean two implementations of one security decision,
+  and the browser's copy is the one that would drift and be wrong. Worse, neither direction fails
+  honestly: a permissive local check would make the page *feel* validated while the server quietly
+  refused, and a restrictive one would hide approvals the server would have allowed — in both cases
+  the account is told something untrue about its own authority.
 
 - **A data-subject export, and the audit gap it exposed (R10-02)**: `GET /t/{tenant}/account/export`
   returns the signed-in account's own data — `profile`, `sessions`, `authorized_apps` and
@@ -1749,7 +1757,7 @@ the administrator pasted it, so metadata signing is not verified.
   than a state. Each was checked against the code before the row changed — `hooks.rs` for R8-03, the
   34 `dead_letter`/`replay` references in `webhooks.rs` for R8-04, and `audit-filters.test.ts`'s
   four-tier assertion for R7-01 — rather than inferred from the commit log. With R2-05, R8-07, R8-09
-  and R10-02 closed in this batch, and R6-03 and R10-01 partial, the table stands at 28/77 implemented.
+  and R10-02 and R6-03 closed in this batch, and R10-01 partial, the table stands at 29/77 implemented.
 
 ## Not in these batches
 
