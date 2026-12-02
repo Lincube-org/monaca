@@ -1519,6 +1519,53 @@ the administrator pasted it, so metadata signing is not verified.
     signature check, because the mock's secret was scoped to the whole receiver rather than to the
     point the test declared it for.
 
+- **A data-subject export, and the audit gap it exposed (R10-02)**: `GET /t/{tenant}/account/export`
+  returns the signed-in account's own data — `profile`, `sessions`, `authorized_apps` and
+  `audit_references` — as one attachment with `no-store`.
+
+  **Self-only by construction.** There is no account parameter: the account is whatever the session
+  cookie resolves to. A comparison guard (`if path_id == session_id`) is a check that can be
+  forgotten or inverted; the absence of a parameter cannot be. The negative test still runs, because
+  "structurally impossible" is a claim worth falsifying rather than asserting.
+
+  Three deliberate omissions, each with a reason rather than a shrug:
+
+  - **Credentials** — password hashes, TOTP seeds, backup-code digests, passkey public keys. Handing
+    them to a caller who already holds the session would give an attacker who stole one session the
+    material to keep breaking in, and they are not data anyone can act on. `profile.mfa` reports
+    *whether* each factor is enrolled, which is the readable part.
+  - **The actor chain and payload of audit events.** An event about this account may have been
+    performed by an administrator, whose id is that person's data, and a payload may name third
+    parties. A subject export must not become a way to enumerate other people. The export lists
+    *references* — seq, id, time, action, decision, and `capacity: {actor, subject}` — which is what
+    a subject needs in order to ask the controller for detail.
+  - **Org-chain events.** The manifest names the chain it read (the tenant chain). A per-org walk
+    would multiply the query count by a tenant-defined number and still be incomplete, so the
+    document says which chain it covers instead of implying it covers all of them.
+
+  `capacity` is a separate member rather than an implication because "I did this" and "this was done
+  to me" are different facts; without it a client would render an administrator's suspension as the
+  account's own action. The reference is built from the same JSON the SQL predicate matched on
+  (`actor_chain @> [{id: …}] OR subject_ref = …`), so the query and the rendering cannot disagree
+  about why a row was selected — a malformed chain answers "not the actor" in both. `AuditFilter`
+  could not express this: it ANDs `actor` and `subject`, so "this account, in any capacity" needed a
+  dedicated query rather than two filtered reads glued together (which would also have had to merge
+  two independently ordered pages).
+
+  **The verification found a real security gap.** The first run produced an export with zero audit
+  references, and the cause was not the export: `PATCH /t/{tenant}/account` changed a display name,
+  username, avatar or locale and wrote **no audit event at all** — while every other route on that
+  page (deletion, consent, password, MFA, email change) does. A profile change is exactly how
+  somebody notices their account was altered by a person who borrowed their session, so the silence
+  was a compliance hole, not a cosmetic one. It now appends `account.updated`, with the payload
+  listing *which* fields changed and never their values — a username is a sign-in identifier and a
+  display name can be personal data, and an operator who needs the old value can reconstruct it from
+  the surrounding events rather than finding it in a chain that gets exported to a SIEM.
+
+  Verified end to end on the HK `MONACA_ENV=ci` instance: export shape and headers; no credential
+  markers in the document; `401` without a cookie; `?account=<someone-else>` ignored and a path
+  suffix `404`; and after a profile change the reference appears with `actor: true, subject: true`.
+
 - **A verifiable audit export (R10-01, partial)**: `GET /v1/audit/export` and
   `GET /v1/orgs/{org}/audit/export` publish a contiguous range as NDJSON — one manifest line, one
   record per row, one trailer — for archiving or feeding a SIEM. `scripts/verify-audit-export.ts`
@@ -1657,8 +1704,8 @@ the administrator pasted it, so metadata signing is not verified.
   split for some time; R13-04 was implemented but its status column still held a sentence rather
   than a state. Each was checked against the code before the row changed — `hooks.rs` for R8-03, the
   34 `dead_letter`/`replay` references in `webhooks.rs` for R8-04, and `audit-filters.test.ts`'s
-  four-tier assertion for R7-01 — rather than inferred from the commit log. With R2-05 closed in
-  this batch the table now stands at 26/77 implemented.
+  four-tier assertion for R7-01 — rather than inferred from the commit log. With R2-05, R8-07, R8-09
+  and R10-02 closed in this batch and R10-01 partial, the table stands at 28/77 implemented.
 
 ## Not in these batches
 

@@ -3,6 +3,8 @@
 > **状态**：草案 v1（2026-11-27），供讨论与排期，不构成实施授权。批准后应转化为 roadmap 批次与契约（`docs/contracts/m0.md`）变更，并走 `docs/adr/` 记录定位级决策。
 > **证据基线**：本文所有"现状"结论来自 2026-11-27 的代码盘点，关键论断经直接 grep 仲裁；文中 `file:line` 均为实测。文档与代码冲突时以代码为准，漂移本身列为需求（R13 域）。
 > **文档关系**：`docs/architecture.md` 是 M0–M4 权威计划；`docs/roadmap.md` 是 M0 后硬化记录（批次 A–M、角色模型、控制台、SAML SP 均已完成）。本文回答：距离"完整的通用统一认证基座"还缺什么、按什么顺序补。
+>
+> **计数口径**：状态列写「已实现」或「已关闭」的行计入完成数；写「部分实现」的行不计入，即使其验收列已满足。当前 **28/77 已实现**，1 行部分实现（R10-01）。用两种措辞是因为早期批次用「已实现」、后期批次用「已关闭」；两种都表示该行的工作已交付并验证，不是状态强弱之分。
 
 ---
 
@@ -192,8 +194,8 @@
 
 | 编号 | 需求 | 现状与证据 | 优先级 | 验收要点 |
 |---|---|---|---|---|
-| R10-01 | 审计导出 / SIEM 对接（Syslog/OTLP logs/对象存储归档） | **部分实现：导出通道有，三种传输无。**已实现拉取式 `GET /v1/audit/export` 与 `GET /v1/orgs/{org}/audit/export`（`application/x-ndjson`：manifest + 每行一记录 + trailer，`cache-control: no-store`，事务内读后回滚）。**记录里的 `event` 是参与哈希的原样字节**（`grant_id`/`jti` 为空时省略）——列表接口的形状会补 `null`，RFC 8785 下字节不同，照抄会导致复算永不匹配。manifest 声明算法 `sha256(prev_hash_bytes \|\| JCS(event))` 与 genesis 值，trailer 带全记录行的 SHA-256 以便发现截断。新增 `monaca-audit::verify_range` + `RangeIntegrity`（与 §8.4 整链 `head_mismatch` 语义区分：导出天然是片段）。附独立校验器 `scripts/verify-audit-export.ts`（`bun run audit:verify`），不 import 任何 Monaca 代码。刻意不高估 `integrity`：它证明本段自洽且正确链接，**不**证明本段属于服务端声称的那条链——后者需外部锚点（历史 head / 外部签名 / WORM），契约 §8.6 写明。**未实现**：Syslog 推送、OTLP logs 导出、对象存储归档（均为推送式，需要外部端点配置与失败重试语义），留给后续批次 | P1 | 导出含链完整性证明；负向：导出后链仍可校验。**验收列已满足，标题列的三条传输未做** |
-| R10-02 | 数据主体权利：个人数据导出（GDPR/个保法） | 账户删除已实现（批次 K），数据导出无 | P2 | 导出覆盖 profile/会话/授权/审计引用；负向：他人数据不可导出 |
+| R10-01 | 审计导出 / SIEM 对接（Syslog/OTLP logs/对象存储归档） | **部分实现：导出通道有，三种传输无。**已交付拉取式 `GET /v1/audit/export` 与 `GET /v1/orgs/{org}/audit/export`（`application/x-ndjson`：manifest + 每行一记录 + trailer，`cache-control: no-store`，事务内读后回滚）。**记录里的 `event` 是参与哈希的原样字节**（`grant_id`/`jti` 为空时省略）——列表接口的形状会补 `null`，RFC 8785 下字节不同，照抄会导致复算永不匹配。manifest 声明算法 `sha256(prev_hash_bytes \|\| JCS(event))` 与 genesis 值，trailer 带全记录行的 SHA-256 以便发现截断。新增 `monaca-audit::verify_range` + `RangeIntegrity`（与 §8.4 整链 `head_mismatch` 语义区分：导出天然是片段）。附独立校验器 `scripts/verify-audit-export.ts`（`bun run audit:verify`），不 import 任何 Monaca 代码。刻意不高估 `integrity`：它证明本段自洽且正确链接，**不**证明本段属于服务端声称的那条链——后者需外部锚点（历史 head / 外部签名 / WORM），契约 §8.6 写明。**未实现**：Syslog 推送、OTLP logs 导出、对象存储归档（均为推送式，需要外部端点配置与失败重试语义），留给后续批次 | P1 | 导出含链完整性证明；负向：导出后链仍可校验。**验收列已满足，标题列的三条传输未做** |
+| R10-02 | 数据主体权利：个人数据导出（GDPR/个保法） | **已实现**：`GET /t/{tenant}/account/export` 返回本人数据文档（`profile` / `sessions` / `authorized_apps` / `audit_references`），`content-disposition: attachment` + `no-store`。**自指结构性成立**：没有 account 参数，账号只来自会话 cookie，因此不存在"指向别人"的入口（仍跑负向验证，因为"结构上不可能"是值得被证伪的断言）。`audit_references` 只给 seq/id/时间/动作/决策 + `capacity:{actor,subject}`（区分"我做的"与"对我做的"，避免把管理员的停用呈现为本人操作），**刻意不含 actor_chain 与 payload**——事件可能由管理员发起，其 id 是他人的个人数据，payload 可能点名第三方。**不含凭据**（口令哈希、TOTP 种子、备用码摘要、passkey 公钥）。上限 1000 条，带 `total`/`returned`/`truncated`，截断会明说而非把前缀当全部 | P2 | 导出覆盖 profile/会话/授权/审计引用；负向：他人数据不可导出。**已关闭**。**顺带修复真实缺陷**：`PATCH /t/{tenant}/account` 改资料后**完全不写审计事件**（账号页其他所有操作都写），已补 `account.updated`，payload 只列变更字段名、不含值 |
 | R10-03 | 威胁模型文档与 ADR 补齐 | **已实现**：`docs/threat-model.md` 存在且覆盖 STRIDE 面；`docs/adr/` 已有 0001–0005（含 ADR 门禁与手机号标识符决策） | P1(廉价) | 覆盖本文全部 P0/P1 面的 STRIDE 分析。**已关闭** |
 
 ### R11 安全运维
