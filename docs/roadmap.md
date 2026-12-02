@@ -1361,6 +1361,57 @@ the administrator pasted it, so metadata signing is not verified.
 
 ## Batch S — developer experience
 
+- **Tenant branding and the custom-CSS boundary (R8-05)**: the branding row and the hosted page's
+  rendering of it already existed (colour → four CSS variables, light and dark logos, favicon, legal
+  and contact links). What did not exist was the boundary the requirement asks for:
+  `validate_custom_css` checked **only the length**, so a tenant could write `@import` or `url(...)`
+  into the sign-in page.
+
+  That is not a cosmetic gap. The hosted page's own URL carries an interaction id, and on a callback
+  it carries a code; a `url()` in the tenant's CSS makes every visitor's browser send that URL to a
+  host the tenant names. The page writes the value with `textContent`, so markup cannot break out —
+  that boundary held and still holds — but `textContent` does nothing about a stylesheet that
+  fetches.
+
+  The validator now refuses `@import`, `url(`, `@font-face`, `expression(`, `javascript:`,
+  `-moz-binding`, `behavior:` and `</style`, case-insensitively, and reports the offending line with
+  a bounded excerpt so an operator can find it in a 20 kB minified sheet. The rule is stated as what
+  the feature is: a styling override, not a stylesheet.
+
+  Two smaller defects fell out of making the e2e suite exercise this end to end. `POST /v1/clients`
+  accepted no `custom_css` at all — the body type had no such field and `insert_client` had no such
+  column in its `INSERT`, so a client created **for** its styling silently had none. And a
+  dynamically registered client is now explicitly given no CSS: RFC 7591 registration is open to
+  anyone the tenant admits, and the CSS appears on the *tenant's* page, so letting an anonymous
+  registrant restyle it is an attack on every user rather than a preference of the registrant.
+
+- **A built-in Simplified Chinese dictionary (R8-06)**: the page shipped English only, and Chinese
+  came from whatever phrases a tenant had typed. `spec/i18n/en.json` and `spec/i18n/zh-CN.json` now
+  hold 303 keys each; the server embeds them with `include_str!` and the public copy endpoint layers
+  tenant overrides **on top of** the built-in table rather than replacing it, so a tenant who
+  translated three phrases sees those three replaced and the other 300 intact instead of a page with
+  300 holes.
+
+  The dictionaries live in `spec/` rather than in either consumer because there are two: the Rust
+  server cannot import the page's typed object, and the page needs literal keys for `MessageKey` to
+  be an exhaustive union. Neither can be derived from the other, so `bun scripts/i18n-check.ts`
+  proves they still agree and `web.yml` runs it — a string edited on one side only would otherwise
+  ship as English text inside a Chinese page, which reads like a bug rather than a fallback. Rust
+  unit tests assert the two tables cover the same keys, that no value is empty or echoes its own
+  key, that placeholders survive translation, and that the Chinese table is actually Chinese (a
+  copy-pasted English table would pass every other check).
+
+  One real negotiation defect surfaced: browsers send `zh-CN`, `zh-Hans-CN` or plain `zh`, and none
+  of the generic rules reached a configured `zh-cn` — `zh-hans-cn` does not *start with* `zh-cn`,
+  and `zh` is shorter than it rather than longer. A Chinese browser was being sent to the English
+  page, which is exactly the failure negotiation exists to prevent. The fix is a script-equivalence
+  rule rather than a general "strip subtags" one: `zh-hant` keeps its own table and is never
+  answered by `zh-cn`; a bare `zh` takes `zh-cn` when it exists and `zh-hant` otherwise, because
+  returning nothing would leave that browser with English.
+
+  Note that preference order is the header's, not the configured table's: `en-US,en;q=0.9,zh-CN;q=0.8`
+  correctly resolves to `en`. A test asserting otherwise was wrong, not the code.
+
 - **Framework adapters (R8-02)**: `@monaca/node` is an OIDC relying party for any runtime that
   speaks `Request`/`Response` — Node 20+, Bun, Deno, and the frameworks on them (Hono, Next.js route
   handlers, Remix loaders). The integration is one constructor and one handler:

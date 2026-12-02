@@ -175,8 +175,8 @@
 | R8-02 | 框架适配器 `@monaca/node`、`@monaca/vue` 可嵌入组件 | **已实现**：`packages/node` 提供 `createMonacaAuth` + 单一 `handler`（`Request → Response`，Node 20+/Bun/Deno/Hono/Next 通用），签名/iss/aud/exp/nonce 全验证、AES-GCM 密封会话 cookie、刷新与 `requireSession` 返回型 401；`packages/vue` 提供 `useMonacaAuth` 与 `createAuthGuard`，access token 只留内存、refresh 存 sessionStorage。61 + 18 测试全绿，`web.yml` 通过 | P1 | 示例应用 10 行内完成接入。**已关闭** |
 | R8-03 | 同步 hooks（Actions：登录前/后、注册前/后扩展点） | M2 计划；kernel 现状仅模块路由 | P1 | hook 超时预算与失败策略可配；负向：hook 拒绝能阻断流程 |
 | R8-04 | webhook 异步队列 + 死信重放 | 同步重试共 3 次（`crates/monaca-server/src/webhooks.rs:86` MAX_ATTEMPTS=3），失败即弃 | P1 | 失败入死信、可重放；负向：重放不产生重复副作用（幂等键） |
-| R8-05 | 按租户品牌化托管页（logo/主题色/自定义 CSS 边界） | sign-in-experience 有 copy/开关；完整品牌化 M2 计划 | P1 | 租户品牌生效；负向：CSS 注入边界 |
-| R8-06 | 托管页前端多语言字典 | 内置字典仅英文（`apps/auth-ui/src/i18n.ts:11`），中文靠服务端短语覆盖 | P1 | zh-cn 完整字典；负向：缺词回落 en 且不露 key |
+| R8-05 | 按租户品牌化托管页（logo/主题色/自定义 CSS 边界） | **已实现**：`branding` 表承载 display_name / light+dark logo / favicon / 主题色 / 条款与隐私链接 / 客服邮箱 / 官网 / `custom_css`，托管页经 `brandStyle()` 派生 4 个品牌变量、写入 favicon、暗色 logo 走 `prefers-color-scheme`；per-client CSS 经 `?client_id=` 覆盖且 `POST /v1/clients` 现可设置（此前该字段被静默丢弃）。**注入边界**：`validate_custom_css` 拒绝 `@import` / `url(` / `@font-face` / `expression(` / `javascript:` / `-moz-binding` / `behavior:` / `</style`，理由写明「登录页 URL 携带 interaction id 与 code，`url()` 即外泄原语」；DCR 匿名注册者不得设置 CSS。F33 tier1–2 10/10 通过 | P1 | 租户品牌生效；负向：CSS 注入边界。**已关闭** |
+| R8-06 | 托管页前端多语言字典 | **已实现**：`spec/i18n/{en,zh-CN}.json` 各 303 键，服务端 `include_str!` 内嵌，`GET /t/{tenant}/sign-in-copy` 以「内置表打底 + 租户覆盖叠加」返回；`?lang=zh` / `zh-Hans-CN` / 裸 `zh` 均归一到 `zh-cn`，`zh-hant` 永不被简体表应答；缺词回落内置表故不露 key。`bun scripts/i18n-check.ts` 守卫 en.json 与 UI 内联字典的一致性并接入 `web.yml` | P1 | zh-cn 完整字典；负向：缺词回落 en 且不露 key。**已关闭** |
 | R8-07 | 文档站（接入指南、协议参考、agent 教程） | M2 计划，无 | P1 | 新开发者按文档自助走通 R1-01 全流程 |
 | R8-08 | wasm 版 core（edge/浏览器验签） | M2 计划，无 | P2 | 与 napi 版差分一致 |
 | R8-09 | OpenAPI 响应 schema 全量覆盖 | 133 路径已全，响应 schema 增量中（roadmap 批次 F/I 自认） | P2 | 漂移校验覆盖全部操作 |
