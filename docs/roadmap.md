@@ -1519,6 +1519,44 @@ the administrator pasted it, so metadata signing is not verified.
     signature check, because the mock's secret was scoped to the whole receiver rather than to the
     point the test declared it for.
 
+- **CIBA backchannel approvals (R6-02)**: an agent asks a *human* to approve something, out of band,
+  and that human's already-signed-in browser is the approving device. No short code, no second screen
+  — that is the difference from the device flow, and it is why the account centre owns the approval.
+
+  **The request is bound to one account at creation.** `login_hint` names the human; the row stores
+  that account and the approval handler matches against it. Without the binding, whoever learned an
+  `auth_req_id` could approve, and "a human in the loop" would mean "any human who saw the string".
+  An unknown hint answers a plain `400` rather than a distinguishable message, so `bc-authorize` does
+  not become an account enumerator.
+
+  **One approval mints one token.** The row moves `approved → consumed` inside the polling
+  transaction, so a replay finds `consumed` and gets `invalid_grant`. **Polling costs something**: a
+  `pending` request polled faster than the advertised `interval` answers `slow_down`, so the endpoint
+  cannot be turned into a busy-loop against the database.
+
+  Error codes stay distinct because they mean different things to the caller: keep polling
+  (`authorization_pending`), back off (`slow_down`), stop — the human said no (`access_denied`), the
+  window closed (`expired_token`), or stop — this handle is not usable (`invalid_grant`, one answer
+  for unknown/wrong-client/consumed so it cannot be probed).
+
+  Two smaller decisions with reasons. `requested_expiry` is **clamped** to 600 s rather than refused:
+  a client asking for longer gets the ceiling, and the response carries the true `expires_in`, so the
+  agent is never misled about the time it actually has. And `binding_message` is bounded at 140
+  characters **counted as characters, not bytes** — a 140-character Chinese message is 420 bytes and
+  must be accepted; the bound exists because a paragraph is not something a person can meaningfully
+  consent to on a small screen at a glance.
+
+  The approving page is `/account/approvals`: `GET` lists what is pending for the session account,
+  `POST /{id}` decides. Both self-scoped, and a request belonging to somebody else answers the same
+  `404` as one that does not exist.
+
+  Verified end to end on HK, 10/10: discovery advertises the endpoint and both new grant types;
+  `bc-authorize` → `200` with `expires_in=120`; polling before a decision → `authorization_pending`;
+  polling again immediately → `slow_down`; the approver sees exactly one pending item with its
+  binding message; approval without a cookie → `401`; approval → `200`; the next poll issues a token
+  with an `id_token`; replay → `invalid_grant`; a denied request → `access_denied`; unknown and
+  missing `login_hint` → `400`.
+
 - **Multi-hop token exchange (R6-01)**: `grant_type=urn:ietf:params:oauth:grant-type:token-exchange`
   exchanges a delegated token for a narrower one, one link deeper — root (depth 1) plus two exchanges
   reaches the cap of 3, and the next hop is refused.
@@ -1800,7 +1838,8 @@ the administrator pasted it, so metadata signing is not verified.
   than a state. Each was checked against the code before the row changed — `hooks.rs` for R8-03, the
   34 `dead_letter`/`replay` references in `webhooks.rs` for R8-04, and `audit-filters.test.ts`'s
   four-tier assertion for R7-01 — rather than inferred from the commit log. With R2-05, R8-07, R8-09
-  and R10-02, R6-03 and R6-01 closed in this batch, and R10-01 partial, the table stands at 30/77 implemented.
+  and R10-02, R6-03, R6-01 and R6-02 closed in this batch, and R10-01 partial, the table stands at
+  31/77 implemented.
 
 ## Not in these batches
 

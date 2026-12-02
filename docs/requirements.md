@@ -4,7 +4,7 @@
 > **证据基线**：本文所有"现状"结论来自 2026-11-27 的代码盘点，关键论断经直接 grep 仲裁；文中 `file:line` 均为实测。文档与代码冲突时以代码为准，漂移本身列为需求（R13 域）。
 > **文档关系**：`docs/architecture.md` 是 M0–M4 权威计划；`docs/roadmap.md` 是 M0 后硬化记录（批次 A–M、角色模型、控制台、SAML SP 均已完成）。本文回答：距离"完整的通用统一认证基座"还缺什么、按什么顺序补。
 >
-> **计数口径**：状态列写「已实现」或「已关闭」的行计入完成数；写「部分实现」的行不计入，即使其验收列已满足。当前 **30/77 已实现**，1 行部分实现（R10-01）。用两种措辞是因为早期批次用「已实现」、后期批次用「已关闭」；两种都表示该行的工作已交付并验证，不是状态强弱之分。
+> **计数口径**：状态列写「已实现」或「已关闭」的行计入完成数；写「部分实现」的行不计入，即使其验收列已满足。当前 **31/77 已实现**，1 行部分实现（R10-01）。用两种措辞是因为早期批次用「已实现」、后期批次用「已关闭」；两种都表示该行的工作已交付并验证，不是状态强弱之分。
 
 ---
 
@@ -152,7 +152,7 @@
 | 编号 | 需求 | 现状与证据 | 优先级 | 验收要点 |
 |---|---|---|---|---|
 | R6-01 | RFC 8693 多跳 token exchange + 深度上限 | **已实现**：`grant_type=urn:ietf:params:oauth:grant-type:token-exchange` + `subject_token`/`subject_token_type`（仅接受 `access_token`）。`monaca_agent::extend_delegation` 是唯一权威：scope ⊆ 父、`aud` 完全相同、`exp` 不变长；`MAX_DELEGATION_DEPTH = 3`（根 1 + 两跳）。**深度从 subject_token 自身的 `act` 链读出**，绝不用调用方上报的数字——否则想多跳的客户端只要报个小数字。超深度以 `invalid_grant` 拒绝（`delegation depth 4 exceeds the cap of 3`）而**不截断**：截断会铸出一枚 `act` 声称了没做这次调用的 agent 的令牌，那是审计链唯一不能说的谎。**相对父级而非根**：早先跳放弃的 scope 之后被拒是合法的。新链把本次调用方放在最外层（`act = {sub: 调用方, act: 旧链}`），故每跳恰好加一环，结构与计数器不会各说各话。审计 `agent.token.exchanged`，带 `depth`/`parent_jti` 可仅凭日志复原链。**发现真实缺陷**：`agent_token` 原先硬拒非 `client_credentials`，而 agent 恰恰是该功能的目标调用方——功能对目标用户不可达，已放行。验证：根(1)→2→3，第 4 跳被拒；扩权 `invalid_scope` 并点名；无 `act`、错类型、垃圾令牌、缺字段均拒 | P1 | 嵌套 act 链、每跳单调收窄（proptest）；负向：超深度/扩权被拒。**已关闭**（用确定性枚举代替 proptest，覆盖 25 种 scope 关系组合×2 跳） |
-| R6-02 | CIBA 人在回路审批 | 仅注释。M3 计划 | P1 | agent 发起→用户设备批准→token；负向：拒绝/超时/重放 |
+| R6-02 | CIBA 人在回路审批 | **已实现**：`POST /t/{tenant}/oauth2/bc-authorize`（client 认证）+ `grant_type=urn:openid:params:grant-type:ciba` 轮询。**请求在创建时即绑定到一个账号**（`login_hint` → `ciba_requests.account_id`），审批处理会比对会话账号——没有这个绑定，谁拿到 `auth_req_id` 谁就能批，"人在回路"会退化成"任何看见这串字符的人"。**一次批准只铸一枚令牌**：`approved → consumed` 在轮询事务内完成，重放得到 `invalid_grant`。**轮询有代价**：快于广告间隔即 `slow_down`，端点不能被当忙循环刷。错误码保持区分：`authorization_pending` / `slow_down` / `access_denied` / `expired_token` / `invalid_grant`（未知、错 client、已消费共用同一答案，避免探测）。`requested_expiry` **钳制**到 600s 而非拒绝，响应回真实 `expires_in`；默认 120s。`binding_message` 限 **140 字符且按字符计**（140 个汉字是 420 字节，必须接受）——小屏一眼扫过的提示，长段落不是人能有效同意的对象。审计 `ciba.requested`/`ciba.approved`/`ciba.denied`/`ciba.token.issued`；`requested` 只带 request row id，**不带密钥** | P1 | agent 发起→用户设备批准→token；负向：拒绝/超时/重放。**已关闭**。验证 10/10：待决 400、连刷 slow_down、无会话 401、批准出令牌（含 id_token）、重放拒、拒绝后 access_denied、未知/缺失 hint 均 400 |
 | R6-03 | 用户自助 grant 同意页（替代管理员代发） | **已实现**：托管页已交付（`apps/auth-ui` 账号中心的「Agent 授权」区块：列出、审批、撤回，含中英 i18n 与 9 个 API 测试）。`POST /t/{tenant}/account/agent-grants`（会话 cookie，**无 `account_id`**，委托人只来自会话）、`GET`（列出本账号委托的全部 grant，含已撤销/已过期）、`DELETE /{grant}`（撤回，非本人为 `404`，与"不存在"不可区分）。**关键不变量**：grant 只能是「组织定义的 scope」与「账号持有的 scope」的**交集**——`owner`/`admin` 持有组织定义的全部 scope，`member` 持有其 `member_roles` 的并集，**组织未定义任何 scope 则谁也委托不了**（须先定义承载它的角色）。超出即 `403 MONACA_INSUFFICIENT_SCOPE` 并列出全部越界项，不静默收窄。刻意**不**把管理权限当作可委托 scope——那是两个系统，让 rank 顶替 resource scope 恰好打开了要关上的提权通道（验证时业主确实批准出了 `tools:admin`，已修正）。审计用独立的 `grant.approved`（区别于管理员的 `grant.created`），撤回记 `"by":"account"`。| P1 | 用户在托管页审批 grant；负向：未批准 agent 换不到 token。**已关闭**。页面刻意不在本地复刻 scope 策略——服务端 403 会点名越界项，页面直接展示服务端的说明，避免同一规则两份实现而页面那份是错的 |
 | R6-04 | grant 吊销集推送到验证端（SSE） | M3 计划；现状短 TTL+每请求查库 | P2 | 吊销→验证端秒级失效；负向：断线重连补推 |
 | R6-05 | MCP 网关模块（按工具配 Cedar 策略、逐次调用审计） | M3 计划；现状 demo 模块+固定 scope | P2 | 工具级策略生效；负向：策略拒绝写审计 |
