@@ -1519,7 +1519,50 @@ the administrator pasted it, so metadata signing is not verified.
     signature check, because the mock's secret was scoped to the whole receiver rather than to the
     point the test declared it for.
 
-- **Self-service agent grants (R6-03, API only)**: a grant used to require a tenant administrator, so
+- **Multi-hop token exchange (R6-01)**: `grant_type=urn:ietf:params:oauth:grant-type:token-exchange`
+  exchanges a delegated token for a narrower one, one link deeper — root (depth 1) plus two exchanges
+  reaches the cap of 3, and the next hop is refused.
+
+  **Each hop narrows against its immediate parent**, not against the root: scope ⊆ parent, `aud`
+  byte-identical, `exp` not later. That distinction is not pedantry — it is the difference between
+  "this hop tried to widen" and "this hop asked for something the chain gave up two steps ago", and
+  the two want different fixes. The property test asserted against the root at first, failed, and was
+  right to fail: the refusal is relative to the parent, and the test now says so.
+
+  **The cap refuses; it does not truncate.** A truncated chain would mint a token whose `act` names
+  an agent that did not make the call — the one lie an audit trail must never tell. The refusal is
+  `invalid_grant` with `delegation depth 4 exceeds the cap of 3`, so the numbers are in the message an
+  operator reads.
+
+  **Depth is read from the subject token's own `act` chain**, never from a caller-supplied number. A
+  client-chosen depth is advisory at best; a client wanting more hops would simply send a smaller n.
+
+  **The subject token must be genuinely this tenant's and still live** — verified against the
+  tenant's keys, same `iss`, `jti` not revoked — and a token with **no `act`** is refused, because it
+  is not a delegated token and accepting it would let a plain user token become one that claims an
+  agent acted. The new chain puts the current caller on top and pushes the previous chain down
+  (`act = {sub: caller, act: previous}`), so each hop adds exactly one link and the structure cannot
+  disagree with the counter. Audited as `agent.token.exchanged` carrying `depth` and `parent_jti`,
+  which is what lets an operator reassemble a chain from the log alone.
+
+  **A real defect surfaced here.** `agent_token` refused every grant type except
+  `client_credentials` — which meant the agents, the exact principals that need to hand a narrower
+  token to a sub-agent, could not exchange at all. The feature was implemented, wired, unit-tested
+  and completely unreachable for its intended caller. Nothing in the code review showed it; the
+  end-to-end run did, on the first attempt, with `unauthorized_client: an agent may only use
+  client_credentials`. The gate now admits `token-exchange` and still refuses everything else.
+
+  Verified end to end on the HK `MONACA_ENV=ci` instance with a real ES256 assertion:
+  root `act_depth=1` → exchange → `2` → exchange → `3` → next hop `400 delegation depth 4 exceeds
+  the cap of 3`; widening after narrowing `400 invalid_scope` naming `tools:write`; a plain admin
+  token `400 subject_token is not a delegated token (no \`act\`)`; wrong `subject_token_type`,
+  garbage token and missing `subject_token` all `400`.
+
+  Property coverage is deterministic enumeration rather than `proptest` (not a dependency of this
+  workspace): 25 scope-relation combinations × 2 hops, asserting at every hop that the chain never
+  produces a scope its parent lacked.
+
+- **Self-service agent grants (R6-03)**: a grant used to require a tenant administrator, so
   every agent delegation needed somebody with management credentials. The account centre now offers
   it to the account itself: `GET`/`POST /t/{tenant}/account/agent-grants` and
   `DELETE …/{grant}`, on the session cookie.
@@ -1757,7 +1800,7 @@ the administrator pasted it, so metadata signing is not verified.
   than a state. Each was checked against the code before the row changed — `hooks.rs` for R8-03, the
   34 `dead_letter`/`replay` references in `webhooks.rs` for R8-04, and `audit-filters.test.ts`'s
   four-tier assertion for R7-01 — rather than inferred from the commit log. With R2-05, R8-07, R8-09
-  and R10-02 and R6-03 closed in this batch, and R10-01 partial, the table stands at 29/77 implemented.
+  and R10-02, R6-03 and R6-01 closed in this batch, and R10-01 partial, the table stands at 30/77 implemented.
 
 ## Not in these batches
 
