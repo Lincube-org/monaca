@@ -7053,14 +7053,30 @@ impl Store {
         expires_at: OffsetDateTime,
     ) -> Result<(), StoreError> {
         let pool = self.tenant_pool(&tenant.db_name).await?;
-        sqlx::query(
+        let mut tx = pool.begin().await?;
+        let inserted = sqlx::query(
             "INSERT INTO tenant.revoked_access_tokens (jti, expires_at) VALUES ($1,$2)
              ON CONFLICT (jti) DO NOTHING",
         )
         .bind(jti)
         .bind(expires_at)
-        .execute(&pool)
+        .execute(&mut *tx)
         .await?;
+        // Published only for a *new* revocation, so a repeated RFC 7009 call does not make every
+        // verifier re-process the same `jti`.
+        if inserted.rows_affected() > 0 {
+            // `expires_at` comes from the token itself here, which is exact: the verifier can drop
+            // the entry the moment the token would have died anyway.
+            sqlx::query(
+                "INSERT INTO tenant.revocation_log (kind, target, expires_at)
+                 VALUES ('token', $1, $2)",
+            )
+            .bind(jti)
+            .bind(expires_at)
+            .execute(&mut *tx)
+            .await?;
+        }
+        tx.commit().await?;
         Ok(())
     }
 

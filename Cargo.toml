@@ -35,10 +35,6 @@ axum = { version = "0.8.9", default-features = false, features = [
     "tracing",
     "http2",
     "macros",
-    # `sse` is what lets a verifier subscribe to the revocation log (R6-04) with the framing the spec
-    # requires — `id:`, `event:` and `data:` lines, and the newline rules a hand-rolled body would
-    # eventually get wrong.
-    "sse",
 ] }
 tokio = { version = "1.53.3", features = ["rt-multi-thread", "macros", "net", "signal", "time", "sync", "fs", "process"] }
 tower = { version = "0.5.3", features = ["util", "limit", "timeout"] }
