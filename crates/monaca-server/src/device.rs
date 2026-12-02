@@ -6,10 +6,10 @@
 
 use std::sync::Arc;
 
+use axum::Json;
 use axum::extract::{Form, Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
-use axum::Json;
 use monaca_crypto::{generate_challenge, hash_secret};
 use serde::Deserialize;
 use serde_json::json;
@@ -18,7 +18,7 @@ use uuid::Uuid;
 
 use crate::account::signed_in_account;
 use crate::client_ip::ClientIp;
-use crate::error::{kinds, ApiError};
+use crate::error::{ApiError, kinds};
 use crate::protocol::{authenticate_client, basic_auth};
 use crate::session;
 use crate::state::AppState;
@@ -56,8 +56,19 @@ pub async fn device_authorization(
     let client_id = basic
         .as_ref()
         .map(|(id, _)| id.clone())
-        .or_else(|| form.client_id.as_deref().map(str::trim).filter(|id| !id.is_empty()).map(str::to_owned))
-        .ok_or_else(|| ApiError::token(monaca_oidc::TokenErrorCode::InvalidClient, "client_id is required"))?;
+        .or_else(|| {
+            form.client_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|id| !id.is_empty())
+                .map(str::to_owned)
+        })
+        .ok_or_else(|| {
+            ApiError::token(
+                monaca_oidc::TokenErrorCode::InvalidClient,
+                "client_id is required",
+            )
+        })?;
     let client = state
         .store
         .client_by_client_id(&tenant, &client_id)

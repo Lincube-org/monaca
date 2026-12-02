@@ -1281,7 +1281,10 @@ pub fn management_routes() -> Router<Arc<AppState>> {
             delete(crate::management::revoke_grant),
         )
         .route("/v1/audit", get(crate::management::list_tenant_audit))
-        .route("/v1/audit/export", get(crate::audit_export::export_tenant_audit))
+        .route(
+            "/v1/audit/export",
+            get(crate::audit_export::export_tenant_audit),
+        )
         .route(
             "/v1/api-keys",
             get(crate::api_keys::list_api_keys).post(crate::api_keys::create_api_key),
@@ -1666,7 +1669,10 @@ mod tests {
     #[test]
     fn the_documented_response_schema_coverage_never_regresses() {
         let (with_schema, total) = operations_with_response_schema();
-        assert!(total > 0, "the document must describe at least one operation");
+        assert!(
+            total > 0,
+            "the document must describe at least one operation"
+        );
         // The floor tracks the operations that already carry a schema; raising it is the point of
         // R8-09. It is measured over the **whole** published surface (generated + overlay), so an
         // overlay-only operation counts against it — that is what makes it a floor and not a

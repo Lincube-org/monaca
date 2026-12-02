@@ -205,8 +205,12 @@ fn validate_route(
     match channel {
         EMAIL => {
             if crate::china_messaging::owns(provider) {
-                crate::china_messaging::validate_endpoint(provider, endpoint, state.config.production)
-                    .map_err(|why| ApiError::problem(kinds::INVALID_REQUEST, why))?;
+                crate::china_messaging::validate_endpoint(
+                    provider,
+                    endpoint,
+                    state.config.production,
+                )
+                .map_err(|why| ApiError::problem(kinds::INVALID_REQUEST, why))?;
             } else if !matches!(provider, "http" | "smtp") {
                 return Err(ApiError::problem(
                     kinds::INVALID_REQUEST,
@@ -232,8 +236,12 @@ fn validate_route(
         }
         SMS => {
             if crate::china_messaging::owns(provider) {
-                crate::china_messaging::validate_endpoint(provider, endpoint, state.config.production)
-                    .map_err(|why| ApiError::problem(kinds::INVALID_REQUEST, why))?;
+                crate::china_messaging::validate_endpoint(
+                    provider,
+                    endpoint,
+                    state.config.production,
+                )
+                .map_err(|why| ApiError::problem(kinds::INVALID_REQUEST, why))?;
             } else if !matches!(provider, "http" | "twilio") {
                 return Err(ApiError::problem(
                     kinds::INVALID_REQUEST,

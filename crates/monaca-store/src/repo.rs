@@ -739,7 +739,8 @@ pub struct MessageTemplateRow {
 
 /// The tenant's outbound route for one channel in `tenant.delivery_connector` (§6.3).
 #[derive(Debug, Clone, FromRow)]
-pub struct DeliveryConnectorRow {    /// `email` or `sms`.
+pub struct DeliveryConnectorRow {
+    /// `email` or `sms`.
     pub channel: String,
     /// The delivery mechanism: `http`, `smtp` (email) or `twilio` (sms).
     pub provider: String,
@@ -869,7 +870,8 @@ pub struct HookRow {
 
 /// One claimable outbox mail row (§6.3).
 #[derive(Debug, Clone, FromRow)]
-pub struct OutboxMailRow {    /// `outbox.id`, also sent to the provider so a retry can be de-duplicated.
+pub struct OutboxMailRow {
+    /// `outbox.id`, also sent to the provider so a retry can be de-duplicated.
     pub id: Uuid,
     /// The rendered mail payload.
     pub payload: Value,
@@ -5437,10 +5439,9 @@ impl Store {
         .fetch_one(&mut *tx)
         .await?;
         if let Some(max_clients) = quota.0 {
-            let (used,): (i64,) =
-                sqlx::query_as("SELECT count(*) FROM tenant.clients")
-                    .fetch_one(&mut *tx)
-                    .await?;
+            let (used,): (i64,) = sqlx::query_as("SELECT count(*) FROM tenant.clients")
+                .fetch_one(&mut *tx)
+                .await?;
             if used >= max_clients {
                 tx.rollback().await?;
                 return Err(StoreError::QuotaExceeded);
@@ -5637,9 +5638,9 @@ impl Store {
                 Ok(DevicePoll::Consumed)
             }
             "pending" => {
-                let too_soon = row.last_polled_at.is_some_and(|last| {
-                    last + Duration::seconds(row.interval_secs as i64) > now
-                });
+                let too_soon = row
+                    .last_polled_at
+                    .is_some_and(|last| last + Duration::seconds(row.interval_secs as i64) > now);
                 if too_soon {
                     tx.rollback().await?;
                     return Ok(DevicePoll::SlowDown);
@@ -7648,7 +7649,8 @@ impl Store {
 
     /// Revoke a key. Returns whether a live key was revoked, so a second call is a 404 rather than
     /// a silent success.
-    pub async fn revoke_api_key(        &self,
+    pub async fn revoke_api_key(
+        &self,
         tenant: &TenantRow,
         key_id: &str,
     ) -> Result<bool, StoreError> {

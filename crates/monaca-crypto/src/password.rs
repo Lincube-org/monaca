@@ -239,10 +239,15 @@ mod tests {
             "the breached table must carry a real corpus, got {}",
             breached_table_size()
         );
-        for line in BREACHED_SHA256.lines().map(str::trim).filter(|l| !l.is_empty()) {
+        for line in BREACHED_SHA256
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty())
+        {
             assert_eq!(line.len(), 64, "not a sha256 hex: {line}");
             assert!(
-                line.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()),
+                line.bytes()
+                    .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()),
                 "not lowercase hex: {line}"
             );
         }
@@ -250,8 +255,13 @@ mod tests {
 
     #[test]
     fn common_breached_passwords_are_caught() {
-        for password in ["password", "123456", "qwerty", "letmein", "iloveyou", "monkey"] {
-            assert!(is_breached_password(password), "{password} should be breached");
+        for password in [
+            "password", "123456", "qwerty", "letmein", "iloveyou", "monkey",
+        ] {
+            assert!(
+                is_breached_password(password),
+                "{password} should be breached"
+            );
         }
     }
 

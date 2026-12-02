@@ -2045,7 +2045,13 @@ pub(crate) fn validate_custom_css(css: &str) -> Result<(), ApiError> {
             "custom_css must not declare @font-face; the built-in font stack is used",
         ));
     }
-    for token in ["expression(", "javascript:", "-moz-binding", "behavior:", "</style"] {
+    for token in [
+        "expression(",
+        "javascript:",
+        "-moz-binding",
+        "behavior:",
+        "</style",
+    ] {
         if let Some(at) = lowered.find(token) {
             return Err(css_refused(
                 "custom_css must not contain script-bearing constructs",
@@ -3550,10 +3556,7 @@ pub async fn update_usage(
     Ok(Json(usage_view(summary)))
 }
 
-fn normalise_cap(
-    value: Option<Option<i64>>,
-    field: &str,
-) -> Result<Option<Option<i64>>, ApiError> {
+fn normalise_cap(value: Option<Option<i64>>, field: &str) -> Result<Option<Option<i64>>, ApiError> {
     match value {
         None => Ok(None),
         Some(None) => Ok(Some(None)),
@@ -4308,7 +4311,9 @@ mod tests {
             let err = validate_custom_css(css).expect_err(css);
             let detail = format!("{err:?}");
             assert!(
-                detail.contains("url()") || detail.contains("@import") || detail.contains("@font-face"),
+                detail.contains("url()")
+                    || detail.contains("@import")
+                    || detail.contains("@font-face"),
                 "unexpected detail for {css}: {detail}"
             );
         }

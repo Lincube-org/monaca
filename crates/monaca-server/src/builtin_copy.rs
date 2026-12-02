@@ -89,7 +89,10 @@ mod tests {
             let table = builtin(language).expect(language);
             for (key, value) in table {
                 assert!(!value.trim().is_empty(), "{language}/{key} is empty");
-                assert_ne!(value, key, "{language}/{key} leaks its raw key as the value");
+                assert_ne!(
+                    value, key,
+                    "{language}/{key} leaks its raw key as the value"
+                );
                 assert!(
                     !value.contains("{{"),
                     "{language}/{key} leaks a template placeholder"
@@ -103,7 +106,11 @@ mod tests {
         // A copy-paste of the English table would pass every check above and still be untranslated.
         let translated = ZH_CN
             .values()
-            .filter(|value| value.chars().any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c)))
+            .filter(|value| {
+                value
+                    .chars()
+                    .any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c))
+            })
             .count();
         let total = ZH_CN.len();
         assert!(

@@ -358,7 +358,10 @@ pub(crate) fn negotiate_language(header: &str, configured: &[String]) -> Option<
 fn simplified_chinese_match(tag: &str, configured: &[&String]) -> Option<String> {
     if tag == "zh" {
         for candidate in ["zh-cn", "zh-hant"] {
-            if let Some(hit) = configured.iter().find(|language| language.as_str() == candidate) {
+            if let Some(hit) = configured
+                .iter()
+                .find(|language| language.as_str() == candidate)
+            {
                 return Some((*hit).clone());
             }
         }
@@ -519,10 +522,7 @@ mod tests {
             Some("zh-hant")
         );
         // With only the simplified table configured, `zh-hant` is not answered by it at all.
-        assert_eq!(
-            negotiate_language("zh-Hant", &["zh-cn".to_string()]),
-            None
-        );
+        assert_eq!(negotiate_language("zh-Hant", &["zh-cn".to_string()]), None);
         // A bare `zh` where only `zh-cn` exists falls to the simplified rule.
         assert_eq!(
             negotiate_language("zh", &["zh-cn".to_string()]).as_deref(),

@@ -286,7 +286,10 @@ async fn call(
         );
 
         request = request
-            .header(axum::http::header::AUTHORIZATION, format!("Bearer {secret}"))
+            .header(
+                axum::http::header::AUTHORIZATION,
+                format!("Bearer {secret}"),
+            )
             .header(SECRET_HEADER, secret)
             .header(SIGNATURE_HEADER, signature(secret, payload));
     }
@@ -297,7 +300,10 @@ async fn call(
             (
                 HookDecision::Deny {
                     code: None,
-                    message: format!("the {} hook could not be reached: {reason}", hook.hook_point),
+                    message: format!(
+                        "the {} hook could not be reached: {reason}",
+                        hook.hook_point
+                    ),
                 },
                 Enrichment::default(),
             )
@@ -457,7 +463,8 @@ pub async fn create_hook(
     // forge, and an operator who does not need it can ignore the returned value. It is hex rather
     // than raw bytes because it travels in a header, and a header value must be printable ASCII.
     let secret = hex(&generate_challenge());
-    let sealed = seal(&state.tenant_dek(&tenant)?, secret.as_bytes()).map_err(ApiError::internal)?;
+    let sealed =
+        seal(&state.tenant_dek(&tenant)?, secret.as_bytes()).map_err(ApiError::internal)?;
 
     let row = state
         .store
@@ -536,8 +543,15 @@ pub async fn update_hook(
         ));
     }
     let url = body.url.as_deref().map(check_endpoint).transpose()?;
-    let timeout_ms = body.timeout_ms.map(|value| check_timeout(Some(value))).transpose()?;
-    let fail_policy = body.fail_policy.as_deref().map(|value| check_policy(Some(value))).transpose()?;
+    let timeout_ms = body
+        .timeout_ms
+        .map(|value| check_timeout(Some(value)))
+        .transpose()?;
+    let fail_policy = body
+        .fail_policy
+        .as_deref()
+        .map(|value| check_policy(Some(value)))
+        .transpose()?;
 
     let row = state
         .store
@@ -645,8 +659,7 @@ fn parse_hook_id(raw: &str) -> Result<Uuid, ApiError> {
     if let Ok(id) = HookId::parse(raw) {
         return Ok(id.uuid());
     }
-    Uuid::parse_str(raw)
-        .map_err(|_| ApiError::problem(kinds::INVALID_REQUEST, "not a hook id"))
+    Uuid::parse_str(raw).map_err(|_| ApiError::problem(kinds::INVALID_REQUEST, "not a hook id"))
 }
 
 /// Lowercase hex, so a random secret is safe to put in a header.

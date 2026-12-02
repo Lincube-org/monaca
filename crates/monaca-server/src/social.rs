@@ -1150,11 +1150,7 @@ async fn resolve_sign_in_account(
     let Some(email) = user
         .synthetic_email
         .as_deref()
-        .or_else(|| {
-            user.email
-                .as_deref()
-                .filter(|_| user.email_verified)
-        })
+        .or_else(|| user.email.as_deref().filter(|_| user.email_verified))
         .map(crate::protocol::normalise_email)
         .transpose()?
     else {

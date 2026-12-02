@@ -177,7 +177,10 @@ pub async fn principal_from_key(
     let tenant = tenant_for_key(state, headers, key_id).await?;
 
     let Some(found) = state.store.api_key_by_id(&tenant, key_id).await? else {
-        return Err(ApiError::problem(kinds::UNAUTHORIZED, "the token is malformed"));
+        return Err(ApiError::problem(
+            kinds::UNAUTHORIZED,
+            "the token is malformed",
+        ));
     };
     let row = found.key();
 
@@ -186,7 +189,10 @@ pub async fn principal_from_key(
         monaca_crypto::hash_secret(secret).as_bytes(),
         found.secret_hash.as_bytes(),
     ) {
-        return Err(ApiError::problem(kinds::UNAUTHORIZED, "the token is malformed"));
+        return Err(ApiError::problem(
+            kinds::UNAUTHORIZED,
+            "the token is malformed",
+        ));
     }
 
     let now = state.now();
@@ -212,7 +218,10 @@ pub async fn principal_from_key(
     // own `access` is a ceiling.
     let (effective, owner_uuid, account_id) = match state
         .store
-        .account_by_id(&tenant, AccountId::from_uuid(row.account_id.unwrap_or_else(uuid::Uuid::nil)))
+        .account_by_id(
+            &tenant,
+            AccountId::from_uuid(row.account_id.unwrap_or_else(uuid::Uuid::nil)),
+        )
         .await?
     {
         Some(owner) if row.account_id.is_some() => {
@@ -314,18 +323,16 @@ async fn tenant_for_key(
     // The common single-tenant deployment resolves on the first probe; a multi-tenant one stops at
     // the tenant that actually holds the row.
     for tenant in candidates.by_ref() {
-        if state
-            .store
-            .api_key_by_id(&tenant, key_id)
-            .await?
-            .is_some()
-        {
+        if state.store.api_key_by_id(&tenant, key_id).await?.is_some() {
             return Ok(tenant);
         }
     }
     // No tenant holds the id. The answer must not distinguish "wrong tenant" from "wrong secret",
     // so it is the same 401 the comparison would produce.
-    Err(ApiError::problem(kinds::UNAUTHORIZED, "the token is malformed"))
+    Err(ApiError::problem(
+        kinds::UNAUTHORIZED,
+        "the token is malformed",
+    ))
 }
 
 /// Scopes every account holds by virtue of being signed in, so a key naming one is never stale.
@@ -457,16 +464,13 @@ pub async fn create_api_key(
     let now = state.now();
     let expires_at = match body.expires_at.as_deref() {
         Some(raw) => Some(
-            OffsetDateTime::parse(
-                raw.trim(),
-                &time::format_description::well_known::Rfc3339,
-            )
-            .map_err(|_| {
-                ApiError::problem(
-                    kinds::INVALID_REQUEST,
-                    "expires_at must be an RFC 3339 timestamp",
-                )
-            })?,
+            OffsetDateTime::parse(raw.trim(), &time::format_description::well_known::Rfc3339)
+                .map_err(|_| {
+                    ApiError::problem(
+                        kinds::INVALID_REQUEST,
+                        "expires_at must be an RFC 3339 timestamp",
+                    )
+                })?,
         ),
         None => match body.expires_in_days {
             None => None,
@@ -702,7 +706,10 @@ mod tests {
     #[test]
     fn two_keys_never_collide() {
         assert_ne!(generate_key_id(), generate_key_id());
-        assert_ne!(GeneratedSecret::draw().secret, GeneratedSecret::draw().secret);
+        assert_ne!(
+            GeneratedSecret::draw().secret,
+            GeneratedSecret::draw().secret
+        );
     }
 
     #[test]
@@ -712,9 +719,17 @@ mod tests {
         assert!(parse_credential("").is_none());
         assert!(parse_credential("mon_").is_none());
         assert!(parse_credential("mon_short_abc").is_none());
-        let bad = format!("mon_{}_{}", "a".repeat(KEY_ID_LEN), "z".repeat(SECRET_BYTES * 2));
+        let bad = format!(
+            "mon_{}_{}",
+            "a".repeat(KEY_ID_LEN),
+            "z".repeat(SECRET_BYTES * 2)
+        );
         assert!(parse_credential(&bad).is_none());
-        let bad_id = format!("mon_{}_{}", "A".repeat(KEY_ID_LEN), "a".repeat(SECRET_BYTES * 2));
+        let bad_id = format!(
+            "mon_{}_{}",
+            "A".repeat(KEY_ID_LEN),
+            "a".repeat(SECRET_BYTES * 2)
+        );
         assert!(parse_credential(&bad_id).is_none());
     }
 

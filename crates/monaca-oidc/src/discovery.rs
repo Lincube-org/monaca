@@ -86,11 +86,26 @@ impl DiscoveryDocument {
         // The phone claims and scope are advertised only when the tenant can produce them
         // (ADR-0005 §6), so a client never negotiates for a claim that would never arrive.
         let mut claims = vec![
-            "iss", "sub", "aud", "exp", "iat", "auth_time", "nonce", "tid", "org", "email",
-            "email_verified", "name",
+            "iss",
+            "sub",
+            "aud",
+            "exp",
+            "iat",
+            "auth_time",
+            "nonce",
+            "tid",
+            "org",
+            "email",
+            "email_verified",
+            "name",
         ];
         let mut scopes = vec![
-            "openid", "profile", "email", "offline_access", "tools:read", "tools:write",
+            "openid",
+            "profile",
+            "email",
+            "offline_access",
+            "tools:read",
+            "tools:write",
             "monaca:admin",
         ];
         if self.phone_enabled {

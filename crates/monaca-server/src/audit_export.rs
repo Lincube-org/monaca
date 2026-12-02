@@ -127,12 +127,19 @@ async fn render_export(
         None
     };
 
-    let stored: Vec<monaca_audit::StoredEvent> = rows.iter().map(|row| row.stored_event()).collect();
+    let stored: Vec<monaca_audit::StoredEvent> =
+        rows.iter().map(|row| row.stored_event()).collect();
     let integrity = verify_range(&stored, anchor);
 
     let mut body = String::new();
     body.push_str(&manifest_json(
-        chain, from, to, rows.len(), &head, &integrity, None,
+        chain,
+        from,
+        to,
+        rows.len(),
+        &head,
+        &integrity,
+        None,
     ));
     body.push('\n');
 
@@ -148,14 +155,16 @@ async fn render_export(
         body.push('\n');
         last_seq = Some(row.seq);
     }
-    body.push_str(&json!({
-        "kind": "trailer",
-        "records": rows.len(),
-        "first_seq": rows.first().map(|row| row.seq),
-        "last_seq": last_seq,
-        "records_sha256": hex::encode(records.finalize()),
-    })
-    .to_string());
+    body.push_str(
+        &json!({
+            "kind": "trailer",
+            "records": rows.len(),
+            "first_seq": rows.first().map(|row| row.seq),
+            "last_seq": last_seq,
+            "records_sha256": hex::encode(records.finalize()),
+        })
+        .to_string(),
+    );
     body.push('\n');
 
     let mut response = (StatusCode::OK, body).into_response();
@@ -164,10 +173,9 @@ async fn render_export(
         HeaderValue::from_static("application/x-ndjson"),
     );
     // An export of audit data should never be cached by anything in between.
-    response.headers_mut().insert(
-        header::CACHE_CONTROL,
-        HeaderValue::from_static("no-store"),
-    );
+    response
+        .headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     Ok(response)
 }
 
@@ -234,7 +242,7 @@ mod tests {
     /// a 26-character base32 suffix, so a hand-written `evt_<uuid>` is rejected — which is exactly
     /// what a first draft of this test did, and the parser was right to refuse it.
     fn fixture_event() -> AuditEvent {
-        use monaca_types::{AccountId, EventId, TenantId};
+        use monaca_types::{AccountId, EventId, TenantId, TypedId};
         use time::OffsetDateTime;
 
         AuditEvent {
@@ -250,7 +258,8 @@ mod tests {
                 subject_type: monaca_audit::AuditActorType::Account,
                 id: Some(
                     AccountId::from_uuid(
-                        uuid::Uuid::parse_str("01890a5d-ac96-774b-bcce-b302099a8058").expect("uuid"),
+                        uuid::Uuid::parse_str("01890a5d-ac96-774b-bcce-b302099a8058")
+                            .expect("uuid"),
                     )
                     .to_typed_string(),
                 ),

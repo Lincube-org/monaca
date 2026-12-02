@@ -62,9 +62,8 @@ pub async fn deliver(
         // The China providers sign their requests, so they need the credential; a missing one is
         // a configuration error rather than a transport failure.
         (_, provider) if crate::china_messaging::owns(provider) => {
-            let secret = secret.ok_or_else(|| {
-                format!("the {provider} connector has no credential")
-            })?;
+            let secret =
+                secret.ok_or_else(|| format!("the {provider} connector has no credential"))?;
             crate::china_messaging::deliver(state, tenant, connector, secret, row).await
         }
         (channel, provider) => Err(format!("unsupported {channel} provider `{provider}`")),

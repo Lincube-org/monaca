@@ -27,9 +27,7 @@ use serde_json::{Value, json};
 use crate::client_ip::ClientIp;
 use crate::delivery::SMS;
 use crate::error::{ApiError, kinds};
-use crate::protocol::{
-    finish_sign_in, request_verification_on, take_verification_code,
-};
+use crate::protocol::{finish_sign_in, request_verification_on, take_verification_code};
 use crate::state::AppState;
 
 /// The `verification_codes.purpose` a phone sign-in code is minted under. Separate from
@@ -275,7 +273,14 @@ pub async fn bind_verified_phone(
     // `POST /verification/sms` proves possession of a number without addressing any account, which
     // is exactly what "attach this number to me" needs. A `phone_sign_in` code would be a code
     // minted for a different intent.
-    take_verification_code(&state, &tenant, PURPOSE_SMS_VERIFICATION, &phone, &body.code).await?;
+    take_verification_code(
+        &state,
+        &tenant,
+        PURPOSE_SMS_VERIFICATION,
+        &phone,
+        &body.code,
+    )
+    .await?;
 
     state
         .store
@@ -352,9 +357,10 @@ async fn create_phone_account(
         )
         .await
         .map_err(|err| match err {
-            monaca_store::StoreError::QuotaExceeded => {
-                ApiError::problem(kinds::QUOTA_EXCEEDED, "the tenant's account quota is exhausted")
-            }
+            monaca_store::StoreError::QuotaExceeded => ApiError::problem(
+                kinds::QUOTA_EXCEEDED,
+                "the tenant's account quota is exhausted",
+            ),
             other => ApiError::from(other),
         })?;
     state
@@ -387,7 +393,10 @@ mod tests {
 
     #[test]
     fn a_plus_number_is_kept_as_is() {
-        assert_eq!(normalise("+8613800138000").expect("valid"), "+8613800138000");
+        assert_eq!(
+            normalise("+8613800138000").expect("valid"),
+            "+8613800138000"
+        );
         assert_eq!(normalise("+15551234567").expect("valid"), "+15551234567");
     }
 
@@ -405,7 +414,10 @@ mod tests {
             normalise("+86 (138) 0013.8000").expect("mixed"),
             "+8613800138000"
         );
-        assert_eq!(normalise("  +8613800138000  ").expect("trim"), "+8613800138000");
+        assert_eq!(
+            normalise("  +8613800138000  ").expect("trim"),
+            "+8613800138000"
+        );
     }
 
     #[test]
@@ -428,10 +440,16 @@ mod tests {
         assert!(normalise("").is_err());
         assert!(normalise("+").is_err());
         assert!(normalise("+12345").is_err(), "too short for a calling code");
-        assert!(normalise("+1234567890123456").is_err(), "16 digits exceeds E.164");
+        assert!(
+            normalise("+1234567890123456").is_err(),
+            "16 digits exceeds E.164"
+        );
         assert!(normalise("+86abc").is_err());
         assert!(normalise("+8613800138000x").is_err());
-        assert!(normalise("+0 8613800138000").is_err(), "no calling code starts with 0");
+        assert!(
+            normalise("+0 8613800138000").is_err(),
+            "no calling code starts with 0"
+        );
     }
 
     #[test]

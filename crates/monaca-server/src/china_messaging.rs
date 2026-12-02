@@ -62,7 +62,11 @@ fn tencent_version(provider: &str) -> &'static str {
 
 /// The TC3 credential scope service name.
 fn tencent_service(provider: &str) -> &'static str {
-    if provider == "tencent_ses" { "ses" } else { "sms" }
+    if provider == "tencent_ses" {
+        "ses"
+    } else {
+        "sms"
+    }
 }
 
 /// Validate an endpoint. Production pins the documented host; dev/CI may use any http(s) URL so
@@ -76,7 +80,9 @@ pub fn validate_endpoint(provider: &str, endpoint: &str, production: bool) -> Re
     let host = host_header(&url)?;
     if production {
         if url.scheme() != "https" {
-            return Err(format!("the {provider} endpoint must be https in production"));
+            return Err(format!(
+                "the {provider} endpoint must be https in production"
+            ));
         }
         if host != expected {
             return Err(format!(
@@ -114,9 +120,7 @@ pub fn validate_secret_shape(provider: &str, secret: &str) -> Result<(), String>
         }
         "tencent_ses" => {
             if parts.len() < 2 || parts[0].is_empty() || parts[1].is_empty() {
-                return Err(
-                    "the tencent_ses secret must be `secret_id:secret_key`".to_owned()
-                );
+                return Err("the tencent_ses secret must be `secret_id:secret_key`".to_owned());
             }
         }
         other => return Err(format!("`{other}` is not a China messaging provider")),
@@ -276,7 +280,10 @@ fn aliyun_authorization(
         signed_headers,
         body_hash
     );
-    let string_to_sign = format!("ACS3-HMAC-SHA256\n{}", sha256_hex(canonical_request.as_bytes()));
+    let string_to_sign = format!(
+        "ACS3-HMAC-SHA256\n{}",
+        sha256_hex(canonical_request.as_bytes())
+    );
     let signature = hex::encode(hmac_sha256(
         access_key_secret.as_bytes(),
         string_to_sign.as_bytes(),
@@ -406,7 +413,10 @@ async fn aliyun_sms(
     let mut request = state
         .http
         .post(url.as_str())
-        .header(reqwest::header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .header(
+            reqwest::header::CONTENT_TYPE,
+            "application/x-www-form-urlencoded",
+        )
         .header(reqwest::header::AUTHORIZATION, authorization)
         .body(body);
     for (name, value) in &headers {
@@ -472,7 +482,10 @@ async fn aliyun_dm(
     let mut request = state
         .http
         .post(url.as_str())
-        .header(reqwest::header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .header(
+            reqwest::header::CONTENT_TYPE,
+            "application/x-www-form-urlencoded",
+        )
         .header(reqwest::header::AUTHORIZATION, authorization)
         .body(body);
     for (name, value) in &headers {
@@ -560,7 +573,15 @@ async fn tencent_ses(
             "Text": data_encoding::BASE64.encode(body_text.as_bytes()),
         },
     });
-    send_tencent(state, connector, secret_id, secret_key, "SendEmail", &payload).await
+    send_tencent(
+        state,
+        connector,
+        secret_id,
+        secret_key,
+        "SendEmail",
+        &payload,
+    )
+    .await
 }
 
 async fn send_tencent(
@@ -588,20 +609,18 @@ async fn send_tencent(
         ("x-tc-version", version.to_owned()),
     ];
     let authorization = tencent_authorization(
-        "POST",
-        &url,
-        &headers,
-        &body,
-        secret_id,
-        secret_key,
-        service,
-        timestamp,
+        "POST", &url, &headers, &body, secret_id, secret_key, service, timestamp,
     );
 
-    let mut request = state
+    // No `mut`: `timeout` consumes the builder, so nothing is reassigned. The two sibling senders
+    // above do need it — they fold extra headers back into the builder in a loop.
+    let request = state
         .http
         .post(url.as_str())
-        .header(reqwest::header::CONTENT_TYPE, "application/json; charset=utf-8")
+        .header(
+            reqwest::header::CONTENT_TYPE,
+            "application/json; charset=utf-8",
+        )
         .header(reqwest::header::AUTHORIZATION, authorization)
         .header("x-tc-action", action)
         .header("x-tc-timestamp", timestamp.to_string())
@@ -677,7 +696,10 @@ mod tests {
         assert_eq!(host_header(&default).unwrap(), "dysmsapi.aliyuncs.com");
         let explicit_https =
             reqwest::Url::parse("https://dysmsapi.aliyuncs.com:443/path").expect("literal URL");
-        assert_eq!(host_header(&explicit_https).unwrap(), "dysmsapi.aliyuncs.com");
+        assert_eq!(
+            host_header(&explicit_https).unwrap(),
+            "dysmsapi.aliyuncs.com"
+        );
         let local = reqwest::Url::parse("http://127.0.0.1:38520").expect("literal URL");
         assert_eq!(host_header(&local).unwrap(), "127.0.0.1:38520");
         let plain_http = reqwest::Url::parse("http://127.0.0.1").expect("literal URL");

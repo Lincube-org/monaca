@@ -17,7 +17,9 @@ use monaca_oidc::{
     AccessTokenClaims, AuthorizeParams, DiscoveryDocument, DpopProof, GrantType, IdTokenClaims,
     Interaction, TokenErrorCode, TokenForm, TokenRequest, at_hash, scope_subset, verify_pkce_s256,
 };
-use monaca_store::{AccountRow, DevicePoll, OrgRow, PasskeyRow, SignInExperienceRow, TenantRow, topics};
+use monaca_store::{
+    AccountRow, DevicePoll, OrgRow, PasskeyRow, SignInExperienceRow, TenantRow, topics,
+};
 use monaca_types::{
     AccountId, AgentId, ClientId, EventId, GrantId, InteractionId, OrgId, OrgInvitationId, TypedId,
 };
@@ -740,8 +742,23 @@ pub async fn sign_in(
 /// hook explicitly allowed, and the audit row already records that the hook ran.
 fn merge_enrichment(target: &mut Value, claims: &serde_json::Map<String, Value>) {
     const RESERVED: &[&str] = &[
-        "iss", "sub", "aud", "exp", "iat", "nbf", "jti", "scope", "tid", "org", "nonce", "at_hash",
-        "azp", "act", "cnf", "sid", "auth_time",
+        "iss",
+        "sub",
+        "aud",
+        "exp",
+        "iat",
+        "nbf",
+        "jti",
+        "scope",
+        "tid",
+        "org",
+        "nonce",
+        "at_hash",
+        "azp",
+        "act",
+        "cnf",
+        "sid",
+        "auth_time",
     ];
     let Some(object) = target.as_object_mut() else {
         return;
@@ -1319,9 +1336,7 @@ pub(crate) fn check_password(
             ),
         ));
     }
-    if experience.password_reject_breached
-        && monaca_crypto::is_breached_password(password)
-    {
+    if experience.password_reject_breached && monaca_crypto::is_breached_password(password) {
         // The message names the class of problem without naming the entry: telling the user which
         // list matched would turn the check into an oracle for "is this exact password breached",
         // which is a fine question to ask a public list and a bad one to ask this tenant's server.
@@ -1545,7 +1560,15 @@ pub(crate) async fn request_verification(
     email: &str,
     user_locale: Option<&str>,
 ) -> Result<Json<Value>, ApiError> {
-    request_verification_on(state, tenant, purpose, email, user_locale, crate::delivery::EMAIL).await
+    request_verification_on(
+        state,
+        tenant,
+        purpose,
+        email,
+        user_locale,
+        crate::delivery::EMAIL,
+    )
+    .await
 }
 
 /// [`request_verification`] on a named channel.
@@ -3971,10 +3994,7 @@ async fn authorization_code_grant(
         };
         let mut id_json = id_claims.to_json();
         merge_enrichment(&mut id_json, &enrichment.id_token_claims);
-        Some(
-            key.sign("JWT", &id_json)
-                .map_err(ApiError::internal)?,
-        )
+        Some(key.sign("JWT", &id_json).map_err(ApiError::internal)?)
     } else {
         None
     };
