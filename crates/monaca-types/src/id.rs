@@ -435,7 +435,8 @@ mod tests {
     fn every_typed_id_the_server_emits_parses_back() {
         fn round_trip<T>(name: &str)
         where
-            T: TypedId + std::fmt::Display + std::fmt::Debug,
+            T: TypedId + std::fmt::Display + std::fmt::Debug + std::str::FromStr,
+            <T as std::str::FromStr>::Err: std::fmt::Debug,
         {
             let id = <T as TypedId>::from_uuid(Uuid::now_v7());
             let text = id.to_typed_string();
