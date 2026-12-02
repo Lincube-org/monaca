@@ -43,6 +43,7 @@ mod orgs;
 mod passkey;
 mod phone;
 mod protocol;
+mod revocations;
 mod rate_limit;
 mod resources;
 mod rewrap;

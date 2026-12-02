@@ -35,9 +35,14 @@ axum = { version = "0.8.9", default-features = false, features = [
     "tracing",
     "http2",
     "macros",
+    # `sse` is what lets a verifier subscribe to the revocation log (R6-04) with the framing the spec
+    # requires — `id:`, `event:` and `data:` lines, and the newline rules a hand-rolled body would
+    # eventually get wrong.
+    "sse",
 ] }
 tokio = { version = "1.53.3", features = ["rt-multi-thread", "macros", "net", "signal", "time", "sync", "fs", "process"] }
 tower = { version = "0.5.3", features = ["util", "limit", "timeout"] }
+tokio-stream = { version = "0.1.17", default-features = false }
 tower-http = { version = "0.7.1", features = ["trace", "cors", "limit", "timeout", "request-id", "sensitive-headers", "util"] }
 hyper = { version = "1.12.0", features = ["server", "http1", "http2"] }
 # The social connector flow is the one place the server calls out: an OAuth2 token exchange and a

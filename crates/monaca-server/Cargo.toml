@@ -23,6 +23,7 @@ monaca-agent = { workspace = true }
 monaca-policy = { workspace = true }
 axum = { workspace = true }
 tokio = { workspace = true }
+tokio-stream = { workspace = true }
 reqwest = { workspace = true }
 lettre = { workspace = true }
 tower = { workspace = true }

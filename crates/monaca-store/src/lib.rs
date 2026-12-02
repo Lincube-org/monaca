@@ -44,7 +44,7 @@ pub use repo::{
     CibaPoll, CibaRequestRow, ConsentRow, DcrPolicyRow, DeliveryConnectorRow, DeviceAuthorizationRow,
     DevicePoll, GrantRow,
     HookRow, LoginFailureRow, MessageTemplateRow, OrgInvitationRow, OrgRoleRow, OutboxMailRow,
-    ParRow, PasskeyRow, RateLimitRow, RefreshRow, RoleRow, SamlBindingRow, SamlConnectorRow,
+    ParRow, PasskeyRow, RateLimitRow, RefreshRow, RevocationRow, RoleRow, SamlBindingRow, SamlConnectorRow,
     SamlStateRow, SessionRow, SignInExperienceRow, SignInGuardrailsPatch, SignInPhraseRow,
     SigningKeyDetailRow, SigningKeyMetaRow, SigningKeyRow, SocialConnectorRow, SocialIdentityRow,
     SocialStateRow, SsoConnectorRow, SsoStateRow, TrustedDeviceRow, UsageSummaryRow,

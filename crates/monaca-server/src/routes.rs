@@ -1537,6 +1537,12 @@ pub fn internal_routes(production: bool) -> Router<Arc<AppState>> {
             "/internal/tenants/{slug}/issuer",
             get(crate::internal::tenant_issuer),
         )
+        // R6-04: the revocation log as Server-Sent Events. A verifier that misses events resumes
+        // with `Last-Event-ID`, so a disconnect is not a silent gap in what it knows.
+        .route(
+            "/internal/tenants/{slug}/revocations",
+            get(crate::revocations::stream_revocations),
+        )
         .route("/internal/health", get(crate::internal::health));
     if production {
         routes

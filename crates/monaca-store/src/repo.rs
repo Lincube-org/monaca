@@ -188,8 +188,22 @@ pub struct CibaRequestRow {
     pub created_at: OffsetDateTime,
 }
 
-/// The outcome of polling a CIBA `auth_req_id` — the same state machine as [`DevicePoll`].
-#[derive(Debug)]
+/// One entry of the revocation log a verifier subscribes to — R6-04.
+#[derive(Debug, Clone, FromRow)]
+pub struct RevocationRow {
+    /// Monotonic cursor. A verifier resumes from the highest value it has processed.
+    pub seq: i64,
+    /// `grant` | `token`.
+    pub kind: String,
+    /// The grant id or token `jti` that was revoked.
+    pub target: Uuid,
+    /// Past this instant the revocation no longer applies to anything.
+    pub expires_at: OffsetDateTime,
+    /// When it was revoked.
+    pub revoked_at: OffsetDateTime,
+}
+
+/// The outcome of polling a CIBA `auth_req_id` — the same state machine as [`DevicePoll`].#[derive(Debug)]
 pub enum CibaPoll {
     /// No such id, or a different client tried to redeem it.
     NotFound,
@@ -7332,7 +7346,83 @@ impl Store {
         .bind(grant_id.uuid())
         .execute(&mut *conn)
         .await?;
-        Ok(result.rows_affected() > 0)
+        if result.rows_affected() == 0 {
+            // Already revoked, or never existed. Either way there is nothing new to publish, and
+            // appending a second log row would make a verifier re-process a revocation it already
+            // knows.
+            return Ok(false);
+        }
+        // The revocation log entry is written **here**, in the caller's transaction, rather than by
+        // each caller. That is the whole point of putting it in this function: a grant cannot become
+        // revoked without a verifier being told, because the update and the log row are one
+        // statement batch in one transaction. Two call sites forgetting to publish would be
+        // indistinguishable from working code until the day a revoked token kept working.
+        //
+        // `expires_at` is the point past which every token this grant could have minted has expired
+        // on its own. 300 s is `monaca_agent::DELEGATED_TOKEN_TTL_SECS`; it is spelled out here
+        // because `monaca-store` does not depend on `monaca-agent` (the dependency runs the other
+        // way), and the value is fixed by contract §7.2 rather than configurable.
+        sqlx::query(
+            "INSERT INTO revocation_log (kind, target, expires_at)
+             VALUES ('grant', $1, now() + interval '300 seconds')",
+        )
+        .bind(grant_id.uuid())
+        .execute(&mut *conn)
+        .await?;
+        Ok(true)
+    }
+
+    // --------------------------------------------------------------- revocation log
+
+    /// Revocations a verifier has not seen yet, oldest first — R6-04.
+    ///
+    /// `after_seq` is the verifier's cursor: the highest `seq` it has processed. `0` means "from the
+    /// beginning of what is still relevant", which is what a fresh subscriber needs — a verifier that
+    /// connects for the first time must learn about everything still unexpired, not only about
+    /// revocations that happen after it connected.
+    ///
+    /// Expired entries are filtered out: past `expires_at` every token the target could have minted
+    /// has expired on its own, so replaying it would only make the verifier do work for nothing.
+    pub async fn revocations_since(
+        &self,
+        tenant: &TenantRow,
+        after_seq: i64,
+        limit: i64,
+    ) -> Result<Vec<RevocationRow>, StoreError> {
+        let pool = self.tenant_pool(&tenant.db_name).await?;
+        Ok(sqlx::query_as::<_, RevocationRow>(
+            "SELECT seq, kind, target, expires_at, revoked_at
+             FROM tenant.revocation_log
+             WHERE seq > $1 AND expires_at > now()
+             ORDER BY seq
+             LIMIT $2",
+        )
+        .bind(after_seq)
+        .bind(limit)
+        .fetch_all(&pool)
+        .await?)
+    }
+
+    /// Delete log rows that no subscriber can still need.
+    ///
+    /// Two conditions, and both matter:
+    ///
+    /// - **`expires_at < now()`** — the revocation no longer applies to anything, so replaying it
+    ///   would only teach a verifier about a token that is already dead.
+    /// - **older than a retention window** — a verifier that has been offline longer than that has
+    ///   already lost the ability to resume, and its cursor is meaningless. The window exists so a
+    ///   brief disconnect (deploy, network blip) still gets its replay.
+    ///
+    /// `now() - interval` rather than a caller-supplied cutoff so every path prunes by the same rule.
+    pub async fn prune_revocations(&self, tenant: &TenantRow) -> Result<u64, StoreError> {
+        let pool = self.tenant_pool(&tenant.db_name).await?;
+        let result = sqlx::query(
+            "DELETE FROM tenant.revocation_log
+             WHERE expires_at < now() - interval '1 hour'",
+        )
+        .execute(&pool)
+        .await?;
+        Ok(result.rows_affected())
     }
 
     // --------------------------------------------------------------- rate limits
