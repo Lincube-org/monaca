@@ -3827,6 +3827,9 @@ pub async fn token(
         GrantType::DeviceCode => {
             device_code_grant(state, tenant, request, client, &endpoint, dpop).await
         }
+        GrantType::TokenExchange => {
+            token_exchange_grant(state, tenant, request, client, &endpoint, dpop).await
+        }
     }
 }
 
@@ -4681,6 +4684,231 @@ async fn agent_token(
         "token_type": "Bearer",
         "expires_in": monaca_agent::DELEGATED_TOKEN_TTL_SECS,
         "scope": narrowed.scopes,
+    }))
+    .into_response())
+}
+
+/// `grant_type=urn:ietf:params:oauth:grant-type:token-exchange` — RFC 8693 multi-hop (R6-01).///
+/// A delegated token is exchanged for a narrower one, producing a chain one link longer. Three
+/// properties are the whole point, and each is enforced rather than assumed:
+///
+/// 1. **Every hop narrows.** `extend_delegation` is the single authority on what a child may ask for
+///    (scope ⊆ parent, `aud` identical, `exp` not later), so a widening request is refused instead of
+///    being clamped.
+/// 2. **The chain is capped** at [`monaca_agent::MAX_DELEGATION_DEPTH`], and a chain at the cap is
+///    refused rather than truncated. Truncating would produce a token whose `act` names an agent that
+///    did not make the call — the one lie an audit trail must never tell.
+/// 3. **The subject token must genuinely be ours and still live**: verified against this tenant's
+///    keys, same `iss`, not revoked, not expired.
+///
+/// The depth is read from the subject token's own `act` chain, not from a counter the caller sends.
+/// A client-supplied depth would be advisory at best; a client that wants more hops would simply
+/// send a smaller number.
+/// How many links an `act` chain holds, walking `act.act` iteratively.
+///
+/// Iterative rather than recursive so a hostile token cannot exhaust the stack before the cap
+/// rejects it; `0` means the value is not a chain at all (no `sub` where one is required).
+fn act_depth(act: &Value) -> usize {
+    let mut depth = 0usize;
+    let mut current = Some(act);
+    while let Some(link) = current {
+        if link.get("sub").and_then(Value::as_str).is_none() {
+            return 0;
+        }
+        depth += 1;
+        current = link.get("act");
+    }
+    depth
+}
+
+/// `grant_type=urn:ietf:params:oauth:grant-type:token-exchange` — RFC 8693 multi-hop (R6-01).
+async fn token_exchange_grant(
+    state: Arc<AppState>,
+    tenant: TenantRow,
+    request: TokenRequest,
+    client: monaca_store::ClientRow,
+    _endpoint: &str,
+    _dpop: Option<DpopProof>,
+) -> Result<Response, ApiError> {
+    let raw = request
+        .subject_token
+        .as_deref()
+        .ok_or_else(|| ApiError::token(TokenErrorCode::InvalidRequest, "subject_token is required"))?;
+
+    // Verify before trusting any field: the chain, scopes and expiry all come out of this document.
+    let jwks = state.jwks(&tenant).await?;
+    let claims = monaca_crypto::verify_jws(raw, &jwks, "at+jwt").map_err(|err| {
+        ApiError::token(
+            TokenErrorCode::InvalidGrant,
+            format!("subject_token is not a token this tenant issued: {err}"),
+        )
+    })?;
+    if claims.get("iss").and_then(Value::as_str) != Some(tenant.issuer.as_str()) {
+        return Err(ApiError::token(
+            TokenErrorCode::InvalidGrant,
+            "subject_token was issued by another tenant",
+        ));
+    }
+    let jti = claims
+        .get("jti")
+        .and_then(Value::as_str)
+        .and_then(|raw| Uuid::parse_str(raw).ok())
+        .ok_or_else(|| {
+            ApiError::token(TokenErrorCode::InvalidGrant, "subject_token has no usable `jti`")
+        })?;
+    if state.store.access_token_revoked(&tenant, jti).await? {
+        return Err(ApiError::token(
+            TokenErrorCode::InvalidGrant,
+            "subject_token was revoked",
+        ));
+    }
+
+    // A token without `act` is not a delegated token, so there is no delegation to extend. Allowing
+    // it would let a plain user token be exchanged into one that claims an agent acted — the chain
+    // would begin at a hop that never happened.
+    let parent_act = claims.get("act").cloned().ok_or_else(|| {
+        ApiError::token(
+            TokenErrorCode::InvalidGrant,
+            "subject_token is not a delegated token (no `act`)",
+        )
+    })?;
+    let current_depth = act_depth(&parent_act);
+    if current_depth == 0 {
+        return Err(ApiError::token(
+            TokenErrorCode::InvalidGrant,
+            "subject_token has a malformed `act`",
+        ));
+    }
+
+    let parent_scopes: Vec<String> = claims
+        .get("scope")
+        .and_then(Value::as_array)
+        .map(|values| {
+            values
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default();
+    let parent_aud = claims
+        .get("aud")
+        .and_then(Value::as_str)
+        .ok_or_else(|| {
+            ApiError::token(TokenErrorCode::InvalidGrant, "subject_token has no `aud`")
+        })?
+        .to_owned();
+    let parent_exp = claims.get("exp").and_then(Value::as_i64).and_then(|secs| {
+        OffsetDateTime::from_unix_timestamp(secs).ok()
+    });
+
+    let parent = Permission {
+        scopes: parent_scopes.clone(),
+        resource: parent_aud.clone(),
+        expires_at: parent_exp,
+    };
+    // Absent `scope` inherits the parent's set (RFC 8693 §3 leaves narrowing optional); present
+    // means "at most these".
+    let requested = request.scope.clone().unwrap_or_else(|| parent_scopes.clone());
+    let child_expiry = {
+        let ttl = state.now() + Duration::seconds(monaca_agent::DELEGATED_TOKEN_TTL_SECS);
+        match parent_exp {
+            Some(parent_exp) if parent_exp < ttl => parent_exp,
+            _ => ttl,
+        }
+    };
+    let child = Permission {
+        scopes: requested,
+        // `aud` must not move: the child stays for the same resource.
+        resource: parent_aud.clone(),
+        expires_at: Some(child_expiry),
+    };
+
+    let hop = monaca_agent::extend_delegation(&parent, current_depth, &child).map_err(|err| {
+        match &err {
+            monaca_agent::AttenuationError::DepthExceeded { .. } => {
+                // A depth refusal is about the chain, not the requested scopes; `invalid_grant`
+                // says so, and the message carries the numbers an operator needs.
+                ApiError::token(TokenErrorCode::InvalidGrant, err.to_string())
+            }
+            _ => ApiError::token(TokenErrorCode::InvalidScope, err.to_string()),
+        }
+    })?;
+
+    // The new chain puts **this** caller on top and pushes the previous chain one level down:
+    // `act` = { sub: <this client>, act: <the subject token's actor chain> }. Each hop therefore adds
+    // exactly one link, which is what makes the depth counter and the token's own structure agree.
+    let new_act = json!({
+        "sub": client.client_id,
+        "act": parent_act,
+    });
+    // `sub` stays the delegating account; only the actor chain grows.
+    let subject = claims
+        .get("sub")
+        .and_then(Value::as_str)
+        .ok_or_else(|| ApiError::token(TokenErrorCode::InvalidGrant, "subject_token has no `sub`"))?
+        .to_owned();
+    let org_claim = claims.get("org").and_then(Value::as_str).map(str::to_owned);
+
+    let now = state.now();
+    let key = state.signing_key(&tenant).await?;
+    let exchanged = AccessTokenClaims {
+        iss: tenant.issuer.clone(),
+        sub: subject,
+        aud: hop.permission.resource.clone(),
+        tid: tenant.tenant_id().to_typed_string(),
+        org: org_claim.unwrap_or_default(),
+        scope: hop.permission.scopes.clone(),
+        jti: Uuid::now_v7().to_string(),
+        iat: now.unix_timestamp(),
+        exp: child_expiry.unix_timestamp(),
+        act: Some(new_act),
+        grant_id: claims
+            .get("grant_id")
+            .and_then(Value::as_str)
+            .map(str::to_owned),
+        cnf: None,
+        sid: None,
+    };
+    let access_token = key
+        .sign("at+jwt", &exchanged.to_json())
+        .map_err(ApiError::internal)?;
+
+    let event = AuditEvent {
+        id: EventId::new(),
+        at: now,
+        action: "agent.token.exchanged".into(),
+        actor_chain: vec![AuditActor {
+            actor_type: AuditActorType::Client,
+            id: client.client_id.clone(),
+        }],
+        subject: AuditSubject {
+            subject_type: AuditActorType::Grant,
+            id: exchanged.grant_id.clone(),
+        },
+        decision: AuditDecision::Allow,
+        grant_id: exchanged
+            .grant_id
+            .as_deref()
+            .and_then(|raw| GrantId::parse(raw).ok()),
+        jti: Uuid::parse_str(&exchanged.jti).ok(),
+        payload: json!({
+            "depth": hop.depth,
+            "scope": hop.permission.scopes,
+            "aud": hop.permission.resource,
+            "parent_jti": jti.to_string(),
+        }),
+    };
+    if let Err(err) = state.audit_tenant(&tenant, &event).await {
+        tracing::warn!(%err, "could not append token.exchanged audit event");
+    }
+
+    Ok(Json(json!({
+        "access_token": access_token,
+        "issued_token_type": "urn:ietf:params:oauth:token-type:access_token",
+        "token_type": "Bearer",
+        "expires_in": monaca_agent::DELEGATED_TOKEN_TTL_SECS,
+        "scope": hop.permission.scopes,
     }))
     .into_response())
 }

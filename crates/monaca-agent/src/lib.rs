@@ -20,6 +20,17 @@
 /// The fixed TTL of an agent-delegated token, in seconds — §7.2.
 pub const DELEGATED_TOKEN_TTL_SECS: i64 = 300;
 
+/// How many `act` links a delegation chain may reach — plan §5, §7.2.
+///
+/// Three hops is the contract's value: an account delegating to an agent, that agent handing a
+/// narrower token to a sub-agent, and one further step. Each hop costs a fresh, separately auditable
+/// token, so the cap is about keeping a chain a human can read back, not about performance.
+///
+/// A chain is **refused** at the cap rather than silently truncated: a truncated chain would tell a
+/// relying party that the actor is `agt_a` when in truth `agt_b` invoked through it, which is the
+/// one lie an audit trail must never tell.
+pub const MAX_DELEGATION_DEPTH: usize = 3;
+
 /// What a hop is allowed to do: the narrowing triple of §7.2.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Permission {
@@ -106,6 +117,44 @@ pub fn attenuate(parent: &Permission, child: &Permission) -> Result<Permission, 
         resource: parent.resource.clone(),
         expires_at,
     })
+}
+
+/// One hop of a delegation chain: the narrowed permission plus the chain depth it produces.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Delegation {
+    /// What the new token may do.
+    pub permission: Permission,
+    /// How many `act` links the chain now holds, this hop included.
+    pub depth: usize,
+}
+
+/// Narrow `parent` to `child` and advance the chain by one hop — RFC 8693 multi-hop (R6-01).
+///
+/// This is [`attenuate`] plus the two things a chain adds:
+///
+/// - **the depth cap**, checked *after* narrowing so a refusal reports the real reason (a widening
+///   request at the cap is a widening, not a depth problem); and
+/// - **the new depth**, so the caller never has to count links itself and cannot count them
+///   differently from the check.
+///
+/// `current_depth` is the depth of the token being exchanged: `0` for a grant's root token (nothing
+/// has been delegated yet), `n` for a token whose `act` chain holds `n` links. The caller reads it
+/// from the token it is exchanging rather than tracking it separately, because two counters that can
+/// drift is how a cap becomes advisory.
+pub fn extend_delegation(
+    parent: &Permission,
+    current_depth: usize,
+    child: &Permission,
+) -> Result<Delegation, AttenuationError> {
+    let permission = attenuate(parent, child)?;
+    let depth = current_depth.saturating_add(1);
+    if depth > MAX_DELEGATION_DEPTH {
+        return Err(AttenuationError::DepthExceeded {
+            depth,
+            cap: MAX_DELEGATION_DEPTH,
+        });
+    }
+    Ok(Delegation { permission, depth })
 }
 
 #[cfg(test)]
@@ -248,5 +297,99 @@ mod tests {
     fn depth_is_capped() {
         let err = AttenuationError::DepthExceeded { depth: 4, cap: 3 };
         assert!(err.to_string().contains("depth 4"));
+    }
+
+    #[test]
+    fn the_depth_cap_is_the_contract_value() {
+        assert_eq!(MAX_DELEGATION_DEPTH, 3);
+    }
+
+    #[test]
+    fn each_hop_advances_the_depth() {
+        let parent = permission(&["tools:read", "tools:write"], RESOURCE);
+        let child = permission(&["tools:read"], RESOURCE);
+        assert_eq!(extend_delegation(&parent, 0, &child).expect("hop").depth, 1);
+        assert_eq!(extend_delegation(&parent, 1, &child).expect("hop").depth, 2);
+        assert_eq!(extend_delegation(&parent, 2, &child).expect("hop").depth, 3);
+    }
+
+    #[test]
+    fn a_hop_past_the_cap_is_refused() {
+        let parent = permission(&["tools:read"], RESOURCE);
+        let child = permission(&["tools:read"], RESOURCE);
+        let err = extend_delegation(&parent, 3, &child).expect_err("must refuse");
+        assert_eq!(
+            err,
+            AttenuationError::DepthExceeded {
+                depth: 4,
+                cap: MAX_DELEGATION_DEPTH
+            }
+        );
+    }
+
+    /// A widening request at the cap reports the widening, not the depth.
+    ///
+    /// Both are refusals, so the status code is the same — but the message is what an operator reads
+    /// to decide whether to shrink the request or change the chain, and "depth 4 exceeds 3" would
+    /// send them to the wrong place.
+    #[test]
+    fn a_widening_at_the_cap_reports_the_widening() {
+        let parent = permission(&["tools:read"], RESOURCE);
+        let child = permission(&["tools:admin"], RESOURCE);
+        let err = extend_delegation(&parent, 3, &child).expect_err("must refuse");
+        assert_eq!(err, AttenuationError::ScopeNotHeld("tools:admin".to_owned()));
+    }
+
+    /// The property R6-01's acceptance names: a chain of hops never gains a scope.
+    ///
+    /// Deterministic enumeration rather than a random generator, so a failure is reproducible from
+    /// the test name alone. The scopes are chosen to make every interesting relation appear —
+    /// disjoint, subset, superset, equal, empty — and the chain is walked to the cap and one past it.
+    #[test]
+    fn no_chain_of_hops_can_widen_what_it_started_with() {
+        let root = permission(&["a", "b", "c"], RESOURCE);
+        let candidates: [&[&str]; 5] = [
+            &["a"],
+            &["a", "b"],
+            &["a", "b", "c", "d"], // superset: must be refused
+            &["d", "e"],           // disjoint: must be refused
+            &[],
+        ];
+
+        for first in candidates {
+            for second in candidates {
+                let mut current = root.clone();
+                let mut depth = 0usize;
+                let mut ok = true;
+                for requested in [first, second] {
+                    let child = permission(requested, RESOURCE);
+                    match extend_delegation(&current, depth, &child) {
+                        Ok(next) => {
+                            depth = next.depth;
+                            // The invariant, checked at every hop rather than only at the end.
+                            for scope in &next.permission.scopes {
+                                assert!(
+                                    root.scopes.contains(scope),
+                                    "hop {depth} produced `{scope}`, which the root never held"
+                                );
+                            }
+                            current = next.permission;
+                        }
+                        Err(AttenuationError::ScopeNotHeld(scope)) => {
+                            assert!(
+                                !root.scopes.contains(&scope),
+                                "refused `{scope}` even though the root holds it"
+                            );
+                            ok = false;
+                            break;
+                        }
+                        Err(other) => panic!("a narrowing request was refused: {other}"),
+                    }
+                }
+                if ok {
+                    assert!(depth <= MAX_DELEGATION_DEPTH);
+                }
+            }
+        }
     }
 }

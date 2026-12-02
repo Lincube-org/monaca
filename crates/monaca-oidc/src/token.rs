@@ -74,6 +74,8 @@ pub enum GrantType {
     ClientCredentials,
     /// `urn:ietf:params:oauth:grant-type:device_code` (RFC 8628).
     DeviceCode,
+    /// `urn:ietf:params:oauth:grant-type:token-exchange` (RFC 8693) — the multi-hop form (R6-01).
+    TokenExchange,
 }
 
 impl GrantType {
@@ -84,6 +86,7 @@ impl GrantType {
             GrantType::RefreshToken => "refresh_token",
             GrantType::ClientCredentials => "client_credentials",
             GrantType::DeviceCode => "urn:ietf:params:oauth:grant-type:device_code",
+            GrantType::TokenExchange => "urn:ietf:params:oauth:grant-type:token-exchange",
         }
     }
 
@@ -94,6 +97,7 @@ impl GrantType {
             "refresh_token" => Some(GrantType::RefreshToken),
             "client_credentials" => Some(GrantType::ClientCredentials),
             "urn:ietf:params:oauth:grant-type:device_code" => Some(GrantType::DeviceCode),
+            "urn:ietf:params:oauth:grant-type:token-exchange" => Some(GrantType::TokenExchange),
             _ => None,
         }
     }
@@ -118,6 +122,10 @@ pub struct TokenForm {
     pub refresh_token: Option<String>,
     /// RFC 8628 device code.
     pub device_code: Option<String>,
+    /// RFC 8693 subject token — the delegated token being narrowed (R6-01).
+    pub subject_token: Option<String>,
+    /// RFC 8693 `subject_token_type`; only `access_token` is accepted.
+    pub subject_token_type: Option<String>,
     /// Requested scope.
     pub scope: Option<String>,
     /// RFC 8707 resource.
@@ -149,6 +157,10 @@ pub struct TokenRequest {
     pub refresh_token: Option<String>,
     /// RFC 8628 device code.
     pub device_code: Option<String>,
+    /// RFC 8693 subject token, already parsed as a compact JWS (R6-01).
+    pub subject_token: Option<String>,
+    /// RFC 8693 `subject_token_type`, validated to `access_token` at parse time.
+    pub subject_token_type: Option<String>,
     /// Requested scopes, when the request narrowed them.
     pub scope: Option<Vec<String>>,
     /// RFC 8707 resource.
@@ -203,6 +215,8 @@ impl TokenRequest {
             code_verifier: non_empty(&form.code_verifier),
             refresh_token: non_empty(&form.refresh_token),
             device_code: non_empty(&form.device_code),
+            subject_token: non_empty(&form.subject_token),
+            subject_token_type: non_empty(&form.subject_token_type),
             scope: form.scope.as_deref().map(parse_scope),
             resource: non_empty(&form.resource),
             authorization_details,
@@ -227,6 +241,19 @@ impl TokenRequest {
             GrantType::DeviceCode => {
                 if request.device_code.is_none() {
                     return Err(TokenErrorCode::InvalidRequest);
+                }
+            }
+            GrantType::TokenExchange => {
+                if request.subject_token.is_none() {
+                    return Err(TokenErrorCode::InvalidRequest);
+                }
+                // RFC 8693 §2.1 lets a client omit the type only when it is unambiguous. This
+                // endpoint accepts exactly one type, so an absent or different one is refused rather
+                // than guessed — guessing would mean a future second type silently reinterprets
+                // requests that are already in flight.
+                match request.subject_token_type.as_deref() {
+                    Some("urn:ietf:params:oauth:token-type:access_token") => {}
+                    _ => return Err(TokenErrorCode::InvalidRequest),
                 }
             }
         }
