@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { Alert, AlertDescription, AlertTitle, Badge, Button, Input, Label, Skeleton } from "@monaca/ui";
-import { AlertCircle, KeyRound, Link2, Loader2, Mail, MonitorSmartphone, ShieldCheck, ShieldOff, User } from "lucide-vue-next";
+import { AlertCircle, Bot, KeyRound, Link2, Loader2, Mail, MonitorSmartphone, ShieldCheck, ShieldOff, User } from "lucide-vue-next";
 import { computed, nextTick, onMounted, ref } from "vue";
 import { useRoute } from "vue-router";
 
@@ -14,7 +14,9 @@ import {
   disableBackupCodes,
   disableTotp,
   generateBackupCodes,
+  approveAgentGrant,
   getAccount,
+  listAgentGrants,
   listAuthorizedApps,
   listPasskeys,
   listSessions,
@@ -31,9 +33,11 @@ import {
   unlinkSocial,
   verifyEmailChange,
   verifyTotp,
+  withdrawAgentGrant,
   type AccountPasskey,
   type AccountProfile,
   type AccountSession,
+  type AgentGrant,
   type AuthorizedApp,
   type TotpEnrollment,
   type TrustedDevice,
@@ -101,6 +105,20 @@ const authorizedApps = ref<AuthorizedApp[] | null>(null);
 const appsBusyId = ref<string | null>(null);
 const appsError = ref<string | null>(null);
 const appsNotice = ref<MessageKey | null>(null);
+
+/**
+ * Agent grants this account delegated — R6-03.
+ *
+ * The delegating account is always the signed-in one: neither the form nor the API has an account
+ * field, so the page cannot even express "approve for somebody else".
+ */
+const agentGrants = ref<AgentGrant[] | null>(null);
+const grantBusyId = ref<string | null>(null);
+const grantError = ref<string | null>(null);
+const grantNotice = ref<MessageKey | null>(null);
+const grantForm = ref({ agentId: "", scopes: "", resource: "" });
+const grantSubmitError = ref<string | null>(null);
+const grantSubmitting = ref(false);
 
 /** Irreversible deletion: a mailed code proves the address, then the account is gone. */
 const deletionStep = ref<"idle" | "sent">("idle");
@@ -223,6 +241,75 @@ async function loadAuthorizedApps(): Promise<void> {
   }
 }
 
+async function loadAgentGrants(): Promise<void> {
+  try {
+    agentGrants.value = (await listAgentGrants(tenant.value)).items;
+    grantError.value = null;
+  } catch (error) {
+    agentGrants.value = null;
+    grantError.value = messageOf(error);
+  }
+}
+
+/** A grant is usable while it is neither withdrawn nor past its expiry. */
+function grantIsActive(grant: AgentGrant): boolean {
+  if (grant.revoked_at !== null) return false;
+  return grant.expires_at === null || Date.parse(grant.expires_at) > Date.now();
+}
+
+/**
+ * Approve a grant.
+ *
+ * The scopes are parsed from a comma/space separated field and de-duplicated before sending; the
+ * server refuses anything the account does not hold with `403` and names the offending scopes, so the
+ * page shows the server's message instead of trying to predict the policy locally. Predicting it
+ * here would mean two implementations of the same rule, and the page's copy would be the wrong one.
+ */
+async function submitGrant(): Promise<void> {
+  grantSubmitError.value = null;
+  grantNotice.value = null;
+  const agentId = grantForm.value.agentId.trim();
+  const resource = grantForm.value.resource.trim();
+  const scopes = [
+    ...new Set(
+      grantForm.value.scopes
+        .split(/[\s,]+/)
+        .map((scope) => scope.trim())
+        .filter((scope) => scope !== ""),
+    ),
+  ];
+  if (agentId === "" || resource === "" || scopes.length === 0) {
+    grantSubmitError.value = t("account.grantsRequired");
+    return;
+  }
+  grantSubmitting.value = true;
+  try {
+    await approveAgentGrant(tenant.value, { agent_id: agentId, scopes, resource });
+    grantForm.value = { agentId: "", scopes: "", resource: "" };
+    await loadAgentGrants();
+    grantNotice.value = "account.grantsApproved";
+  } catch (error) {
+    grantSubmitError.value = messageOf(error);
+  } finally {
+    grantSubmitting.value = false;
+  }
+}
+
+async function withdrawGrant(grantId: string): Promise<void> {
+  grantBusyId.value = grantId;
+  grantError.value = null;
+  grantNotice.value = null;
+  try {
+    await withdrawAgentGrant(tenant.value, grantId);
+    await loadAgentGrants();
+    grantNotice.value = "account.grantsWithdrawn";
+  } catch (error) {
+    grantError.value = messageOf(error);
+  } finally {
+    grantBusyId.value = null;
+  }
+}
+
 async function load(): Promise<void> {
   loading.value = true;
   try {
@@ -264,6 +351,7 @@ async function load(): Promise<void> {
     await loadPasskeys();
     await loadTrustedDevices();
     await loadAuthorizedApps();
+    await loadAgentGrants();
   } catch (error) {
     account.value = null;
     loadError.value = error instanceof AccountError ? error : new AccountError(0, String(error));
@@ -1573,6 +1661,112 @@ async function removePasskey(passkey: AccountPasskey): Promise<void> {
             </p>
             <p v-else-if="appsNotice" role="status" class="text-[12.5px] leading-snug text-ink-muted">
               {{ t(appsNotice) }}
+            </p>
+          </div>
+
+          <!-- Agent grants: what this account delegated, and the form to delegate more. -->
+          <div class="flex flex-col gap-2 rounded-lg border border-rule bg-surface-muted px-3 py-3">
+            <div class="flex items-center gap-1.5">
+              <Bot class="size-3.5 text-ink-faint" aria-hidden="true" />
+              <h2 class="text-[13px] font-semibold text-ink">{{ t("account.grantsTitle") }}</h2>
+            </div>
+            <p class="text-[12.5px] leading-snug text-ink-muted">{{ t("account.grantsNote") }}</p>
+
+            <p
+              v-if="agentGrants !== null && agentGrants.length === 0"
+              class="text-[11.5px] leading-snug text-ink-faint"
+            >
+              {{ t("account.grantsEmpty") }}
+            </p>
+            <div v-else-if="agentGrants" class="flex flex-col gap-2">
+              <div
+                v-for="grant in agentGrants"
+                :key="grant.id"
+                class="flex items-start justify-between gap-2"
+              >
+                <div class="flex min-w-0 flex-col gap-0.5">
+                  <span class="text-[12.5px] text-ink">{{ grant.agent_id }}</span>
+                  <span class="text-[11px] text-ink-faint">
+                    {{ grant.scopes.join(", ") }} · {{ grant.resource }}
+                  </span>
+                  <span class="text-[11px] text-ink-faint">
+                    {{ t("account.grantsGranted", { when: formatDate(grant.created_at) }) }}
+                    <template v-if="grant.revoked_at !== null">
+                      · {{ t("account.grantsWithdrawnAt", { when: formatDate(grant.revoked_at) }) }}
+                    </template>
+                    <template v-else-if="!grantIsActive(grant)">
+                      · {{ t("account.grantsExpired") }}
+                    </template>
+                  </span>
+                </div>
+                <Button
+                  v-if="grantIsActive(grant)"
+                  type="button"
+                  variant="ghost"
+                  :disabled="grantBusyId !== null"
+                  :aria-busy="grantBusyId === grant.id"
+                  @click="withdrawGrant(grant.id)"
+                >
+                  {{
+                    grantBusyId === grant.id
+                      ? t("account.grantsWithdrawing")
+                      : t("account.grantsWithdraw")
+                  }}
+                </Button>
+              </div>
+            </div>
+
+            <form class="flex flex-col gap-1.5" @submit.prevent="submitGrant">
+              <label class="text-[12px] text-ink-muted" for="grant-agent">
+                {{ t("account.grantsAgentLabel") }}
+              </label>
+              <Input id="grant-agent" v-model="grantForm.agentId" placeholder="agt_…" />
+              <label class="text-[12px] text-ink-muted" for="grant-scopes">
+                {{ t("account.grantsScopesLabel") }}
+              </label>
+              <Input
+                id="grant-scopes"
+                v-model="grantForm.scopes"
+                :placeholder="t('account.grantsScopesPlaceholder')"
+              />
+              <label class="text-[12px] text-ink-muted" for="grant-resource">
+                {{ t("account.grantsResourceLabel") }}
+              </label>
+              <Input
+                id="grant-resource"
+                v-model="grantForm.resource"
+                placeholder="https://mcp.example.com/mcp/demo"
+              />
+              <p class="text-[11.5px] leading-snug text-ink-faint">
+                {{ t("account.grantsSubsetNote") }}
+              </p>
+              <div>
+                <Button type="submit" :disabled="grantSubmitting" :aria-busy="grantSubmitting">
+                  {{
+                    grantSubmitting ? t("account.grantsApproving") : t("account.grantsApprove")
+                  }}
+                </Button>
+              </div>
+            </form>
+
+            <p
+              v-if="grantSubmitError"
+              role="alert"
+              class="flex items-start gap-1.5 text-[12.5px] leading-snug text-deny"
+            >
+              <AlertCircle class="mt-px size-3.5 shrink-0" aria-hidden="true" />
+              {{ grantSubmitError }}
+            </p>
+            <p
+              v-if="grantError"
+              role="alert"
+              class="flex items-start gap-1.5 text-[12.5px] leading-snug text-deny"
+            >
+              <AlertCircle class="mt-px size-3.5 shrink-0" aria-hidden="true" />
+              {{ grantError }}
+            </p>
+            <p v-else-if="grantNotice" role="status" class="text-[12.5px] leading-snug text-ink-muted">
+              {{ t(grantNotice) }}
             </p>
           </div>
 

@@ -87,6 +87,33 @@ export interface AccountSession {
   user_agent: string | null;
 }
 
+/**
+ * One grant the account delegated to an agent — R6-03.
+ *
+ * There is no `account_id` here and none in the request: the delegating account is whatever the
+ * session cookie resolves to, so the page cannot even express "approve for somebody else".
+ */
+export interface AgentGrant {
+  id: string;
+  org: string;
+  agent_id: string;
+  scopes: string[];
+  resource: string;
+  expires_at: string | null;
+  /** Non-null once withdrawn; a withdrawn grant stays in the list as the account's own record. */
+  revoked_at: string | null;
+  created_at: string;
+}
+
+/** What the page asks for when approving a grant. */
+export interface ApproveAgentGrantBody {
+  agent_id: string;
+  scopes: string[];
+  resource: string;
+  /** RFC 3339, or null for a grant that does not expire on its own. */
+  expires_at?: string | null;
+}
+
 export class AccountError extends Error {
   readonly status: number;
 
@@ -320,5 +347,46 @@ export function confirmAccountDeletion(tenant: string, code: string): Promise<vo
   return call<void>(`${base(tenant)}/deletion/confirm`, {
     method: "POST",
     body: JSON.stringify({ code }),
+  });
+}
+
+/**
+ * The grants this account has delegated to agents — R6-03.
+ *
+ * `active: true` narrows to grants that could still mint a token. The default returns everything,
+ * withdrawn and expired included, because the page doubles as the account's record of what it once
+ * approved; a withdrawal that vanished would be indistinguishable from one that never happened.
+ */
+export function listAgentGrants(
+  tenant: string,
+  options?: { agent?: string; active?: boolean },
+): Promise<{ items: AgentGrant[]; next: null }> {
+  const query = new URLSearchParams();
+  if (options?.agent !== undefined) query.set("agent", options.agent);
+  if (options?.active !== undefined) query.set("active", String(options.active));
+  const suffix = query.toString() === "" ? "" : `?${query.toString()}`;
+  return call<{ items: AgentGrant[]; next: null }>(`${base(tenant)}/agent-grants${suffix}`);
+}
+
+/**
+ * Approve a grant for the signed-in account.
+ *
+ * A scope outside what the account holds is refused by the server with `403`; the page shows the
+ * server's message rather than guessing, because the message names the offending scopes.
+ */
+export function approveAgentGrant(
+  tenant: string,
+  body: ApproveAgentGrantBody,
+): Promise<AgentGrant> {
+  return call<AgentGrant>(`${base(tenant)}/agent-grants`, {
+    method: "POST",
+    body: JSON.stringify(body),
+  });
+}
+
+/** Withdraw a grant; the agent can no longer mint a token from it. */
+export function withdrawAgentGrant(tenant: string, grantId: string): Promise<void> {
+  return call<void>(`${base(tenant)}/agent-grants/${encodeURIComponent(grantId)}`, {
+    method: "DELETE",
   });
 }
