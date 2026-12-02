@@ -305,26 +305,28 @@ async fn call(
         }
     };
 
-    let response = match request.send().await {
-        Ok(response) => response,
-        Err(err) => {
-            return failure(if err.is_timeout() {
-                format!("timed out after {} ms", hook.timeout_ms)
-            } else {
-                err.to_string()
-            });
+    // The budget is enforced around the whole exchange, not just the socket: `RequestBuilder::timeout`
+    // bounds how long the client waits for the response, but a body that trickles can still exceed
+    // it, and a hook in the request path must be bounded end to end. `tokio::time::timeout` is what
+    // makes the deadline a property of the call rather than of one phase of it.
+    let exchange = async {
+        let response = request.send().await?;
+        let status = response.status();
+        let body: Value = response.json().await?;
+        Ok::<_, reqwest::Error>((status, body))
+    };
+
+    let (status, body) = match tokio::time::timeout(budget, exchange).await {
+        Ok(Ok(value)) => value,
+        Ok(Err(err)) => return failure(format!("the request failed: {err}")),
+        Err(_) => {
+            return failure(format!("timed out after {} ms", hook.timeout_ms));
         }
     };
 
-    let status = response.status();
     if !status.is_success() {
         return failure(format!("the endpoint answered {}", status.as_u16()));
     }
-
-    let body: Value = match response.json().await {
-        Ok(body) => body,
-        Err(err) => return failure(format!("the answer was not JSON: {err}")),
-    };
 
     // Both spellings are accepted because a receiver written against either is correct: `decision`
     // names the outcome, `allow` is the boolean form. `allow: false` wins if they disagree, which
