@@ -433,8 +433,11 @@ mod tests {
     /// per-type, not per-codec.
     #[test]
     fn every_typed_id_the_server_emits_parses_back() {
-        fn round_trip<T: TypedId + std::fmt::Display>(name: &str) {
-            let id = T::new();
+        fn round_trip<T>(name: &str)
+        where
+            T: TypedId + std::fmt::Display + std::fmt::Debug,
+        {
+            let id = <T as TypedId>::from_uuid(Uuid::now_v7());
             let text = id.to_typed_string();
             assert_eq!(T::parse(&text).expect(name), id, "{name} parse");
             assert_eq!(text.parse::<T>().expect(name), id, "{name} FromStr");
