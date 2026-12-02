@@ -53,6 +53,10 @@ pub const M0_ACTIONS: &[&str] = &[
     "agent.token.issued",
     "agent.token.denied",
     "agent.token.exchanged",
+    "ciba.requested",
+    "ciba.approved",
+    "ciba.denied",
+    "ciba.token.issued",
     "tool.invoked",
     "tool.denied",
     "interaction.sign_in.succeeded",
@@ -249,7 +253,7 @@ mod tests {
     #[test]
     fn the_action_list_matches_the_contract() {
         // §8.1's fixed M0 set, spelled out — adding one is a contract change.
-        assert_eq!(M0_ACTIONS.len(), 90);
+        assert_eq!(M0_ACTIONS.len(), 94);
         for action in [
             "account.created",
             "account.updated",
@@ -277,6 +281,10 @@ mod tests {
             "agent.token.issued",
             "agent.token.denied",
             "agent.token.exchanged",
+            "ciba.requested",
+            "ciba.approved",
+            "ciba.denied",
+            "ciba.token.issued",
             "tool.invoked",
             "tool.denied",
             "interaction.sign_in.succeeded",

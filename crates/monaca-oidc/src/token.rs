@@ -76,6 +76,8 @@ pub enum GrantType {
     DeviceCode,
     /// `urn:ietf:params:oauth:grant-type:token-exchange` (RFC 8693) — the multi-hop form (R6-01).
     TokenExchange,
+    /// `urn:openid:params:grant-type:ciba` — polling a backchannel approval (OpenID CIBA Core, R6-02).
+    Ciba,
 }
 
 impl GrantType {
@@ -87,6 +89,7 @@ impl GrantType {
             GrantType::ClientCredentials => "client_credentials",
             GrantType::DeviceCode => "urn:ietf:params:oauth:grant-type:device_code",
             GrantType::TokenExchange => "urn:ietf:params:oauth:grant-type:token-exchange",
+            GrantType::Ciba => "urn:openid:params:grant-type:ciba",
         }
     }
 
@@ -98,6 +101,7 @@ impl GrantType {
             "client_credentials" => Some(GrantType::ClientCredentials),
             "urn:ietf:params:oauth:grant-type:device_code" => Some(GrantType::DeviceCode),
             "urn:ietf:params:oauth:grant-type:token-exchange" => Some(GrantType::TokenExchange),
+            "urn:openid:params:grant-type:ciba" => Some(GrantType::Ciba),
             _ => None,
         }
     }
@@ -126,6 +130,14 @@ pub struct TokenForm {
     pub subject_token: Option<String>,
     /// RFC 8693 `subject_token_type`; only `access_token` is accepted.
     pub subject_token_type: Option<String>,
+    /// OpenID CIBA `auth_req_id` — the handle the backchannel request returned (R6-02).
+    pub auth_req_id: Option<String>,
+    /// CIBA `login_hint`: which account must approve. An email or an `acc_…` id.
+    pub login_hint: Option<String>,
+    /// CIBA `binding_message`: short text the human reads before deciding.
+    pub binding_message: Option<String>,
+    /// CIBA `requested_expiry`: how long the request stays open, in seconds.
+    pub requested_expiry: Option<String>,
     /// Requested scope.
     pub scope: Option<String>,
     /// RFC 8707 resource.
@@ -161,6 +173,8 @@ pub struct TokenRequest {
     pub subject_token: Option<String>,
     /// RFC 8693 `subject_token_type`, validated to `access_token` at parse time.
     pub subject_token_type: Option<String>,
+    /// CIBA `auth_req_id`, already validated as non-empty (R6-02).
+    pub auth_req_id: Option<String>,
     /// Requested scopes, when the request narrowed them.
     pub scope: Option<Vec<String>>,
     /// RFC 8707 resource.
@@ -217,6 +231,7 @@ impl TokenRequest {
             device_code: non_empty(&form.device_code),
             subject_token: non_empty(&form.subject_token),
             subject_token_type: non_empty(&form.subject_token_type),
+            auth_req_id: non_empty(&form.auth_req_id),
             scope: form.scope.as_deref().map(parse_scope),
             resource: non_empty(&form.resource),
             authorization_details,
@@ -254,6 +269,11 @@ impl TokenRequest {
                 match request.subject_token_type.as_deref() {
                     Some("urn:ietf:params:oauth:token-type:access_token") => {}
                     _ => return Err(TokenErrorCode::InvalidRequest),
+                }
+            }
+            GrantType::Ciba => {
+                if request.auth_req_id.is_none() {
+                    return Err(TokenErrorCode::InvalidRequest);
                 }
             }
         }

@@ -14,6 +14,7 @@ mod audit_export;
 mod bootstrap;
 mod builtin_copy;
 mod captcha;
+mod ciba;
 mod china_messaging;
 mod china_social;
 mod cli;

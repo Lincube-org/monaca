@@ -437,6 +437,21 @@ const SURFACE: &[(&str, &[&str], &str)] = &[
         "Withdraw an agent grant",
     ),
     (
+        "/t/{tenant}/oauth2/bc-authorize",
+        &["post"],
+        "Start a backchannel (CIBA) approval",
+    ),
+    (
+        "/t/{tenant}/account/approvals",
+        &["get"],
+        "Approvals waiting for the signed-in account",
+    ),
+    (
+        "/t/{tenant}/account/approvals/{id}",
+        &["post"],
+        "Approve or refuse a backchannel request",
+    ),
+    (
         "/t/{tenant}/account/email",
         &["post"],
         "Request an email change",
@@ -1087,6 +1102,18 @@ pub fn account_routes() -> Router<Arc<AppState>> {
         .route(
             "/t/{tenant}/account/agent-grants/{grant}",
             delete(crate::agent_grants::withdraw_agent_grant),
+        )
+        .route(
+            "/t/{tenant}/oauth2/bc-authorize",
+            post(crate::ciba::backchannel_authorize),
+        )
+        .route(
+            "/t/{tenant}/account/approvals",
+            get(crate::ciba::list_approvals),
+        )
+        .route(
+            "/t/{tenant}/account/approvals/{id}",
+            post(crate::ciba::decide_approval),
         )
         .route(
             "/t/{tenant}/account/email",

@@ -3831,6 +3831,9 @@ pub async fn token(
             // A non-agent client may exchange too; the new chain names it as the actor.
             token_exchange_grant(state, tenant, request, client.client_id.clone()).await
         }
+        GrantType::Ciba => {
+            ciba_grant(state, tenant, request, client, &endpoint, dpop).await
+        }
     }
 }
 
@@ -4918,6 +4921,191 @@ async fn token_exchange_grant(
         "scope": hop.permission.scopes,
     }))
     .into_response())
+}
+
+/// `grant_type=urn:openid:params:grant-type:ciba` — polling a backchannel approval (R6-02).
+///
+/// The state machine lives in `Store::poll_ciba_request` so the interval check and the
+/// `approved -> consumed` transition are atomic: a replayed `auth_req_id` finds `consumed` and is
+/// refused, which is what keeps one human decision from minting unlimited tokens.
+///
+/// Every failure mode keeps its distinct error code rather than collapsing into one:
+///
+/// - `authorization_pending` — the human has not decided; the agent should keep polling.
+/// - `slow_down` — polling faster than the advertised interval.
+/// - `access_denied` — the human refused. Retrying will not change their mind, so this is terminal.
+/// - `expired_token` — the window closed.
+/// - `invalid_grant` — unknown, wrong client, or already consumed. Deliberately one answer for all
+///   three, so a client cannot probe which `auth_req_id`s exist.
+fn ciba_poll_error(poll: &str) -> ApiError {
+    match poll {
+        "pending" => ApiError::token(
+            TokenErrorCode::AuthorizationPending,
+            "the user has not approved this request yet",
+        ),
+        "slow_down" => ApiError::token(
+            TokenErrorCode::SlowDown,
+            "polling faster than the advertised interval",
+        ),
+        "denied" => ApiError::token(
+            TokenErrorCode::AccessDenied,
+            "the user denied the request",
+        ),
+        "expired" => ApiError::token(TokenErrorCode::ExpiredToken, "the request has expired"),
+        _ => ApiError::token(
+            TokenErrorCode::InvalidGrant,
+            "auth_req_id is invalid or already used",
+        ),
+    }
+}
+
+async fn ciba_grant(
+    state: Arc<AppState>,
+    tenant: TenantRow,
+    request: TokenRequest,
+    client: monaca_store::ClientRow,
+    _endpoint: &str,
+    _dpop: Option<DpopProof>,
+) -> Result<Response, ApiError> {
+    let auth_req_id = request
+        .auth_req_id
+        .as_deref()
+        .ok_or_else(|| ApiError::token(TokenErrorCode::InvalidRequest, "auth_req_id is required"))?;
+
+    let row = match state
+        .store
+        .poll_ciba_request(
+            &tenant,
+            &sha256_hex(auth_req_id),
+            client.id,
+            state.now(),
+        )
+        .await?
+    {
+        monaca_store::CibaPoll::Approved(row) => row,
+        monaca_store::CibaPoll::Pending => return Err(ciba_poll_error("pending")),
+        monaca_store::CibaPoll::SlowDown => return Err(ciba_poll_error("slow_down")),
+        monaca_store::CibaPoll::Denied => return Err(ciba_poll_error("denied")),
+        monaca_store::CibaPoll::Expired => return Err(ciba_poll_error("expired")),        monaca_store::CibaPoll::NotFound | monaca_store::CibaPoll::Consumed => {
+            return Err(ciba_poll_error("invalid"));
+        }
+    };
+
+    let account_id = AccountId::from_uuid(row.account_id);
+    let account = state
+        .store
+        .account_by_id(&tenant, account_id)
+        .await?
+        .ok_or_else(|| ApiError::token(TokenErrorCode::InvalidGrant, "the account is gone"))?;
+    // A suspended or deleted account must not receive a token just because a request was approved
+    // before the suspension landed.
+    if account.state != "active" {
+        return Err(ApiError::token(
+            TokenErrorCode::AccessDenied,
+            "the account is not active",
+        ));
+    }
+    let org = state
+        .store
+        .org_by_id(&tenant, OrgId::from_uuid(row.org_id.unwrap_or_default()))
+        .await?;
+    let roles = state.store.account_roles(&tenant, account.account_id()).await?;
+    let granted_scope = issued_scope(
+        &row.scope,
+        role_grants_management(account.is_tenant_admin, &roles),
+    );
+
+    let key = state.signing_key(&tenant).await?;
+    let now = state.now().unix_timestamp();
+    let access_exp = now + state.config.access_token_ttl.as_secs() as i64;
+    let auth_time = row.auth_time.unwrap_or_else(|| state.now());
+
+    let claims = AccessTokenClaims {
+        iss: tenant.issuer.clone(),
+        sub: account_id.to_typed_string(),
+        aud: tenant.issuer.clone(),
+        tid: tenant.tenant_id().to_typed_string(),
+        org: org.org_id().to_typed_string(),
+        scope: granted_scope.clone(),
+        jti: Uuid::now_v7().to_string(),
+        iat: now,
+        exp: access_exp,
+        act: None,
+        grant_id: None,
+        cnf: None,
+        sid: row.session_id.map(|id| id.to_string()),
+    };
+    let access_token = key
+        .sign("at+jwt", &claims.to_json())
+        .map_err(ApiError::internal)?;
+
+    let id_token = row.scope.iter().any(|scope| scope == "openid").then(|| {
+        let claims = IdTokenClaims {
+            iss: tenant.issuer.clone(),
+            sub: account_id.to_typed_string(),
+            aud: client.client_id.clone(),
+            tid: tenant.tenant_id().to_typed_string(),
+            org: org.org_id().to_typed_string(),
+            iat: now,
+            exp: now + state.config.id_token_ttl.as_secs() as i64,
+            nonce: None,
+            email: row
+                .scope
+                .iter()
+                .any(|scope| scope == "email")
+                .then(|| account.primary_email.clone()),
+            name: row
+                .scope
+                .iter()
+                .any(|scope| scope == "profile")
+                .then(|| account.display_name.clone()),
+            picture: row
+                .scope
+                .iter()
+                .any(|scope| scope == "profile")
+                .then(|| account.avatar_url.clone())
+                .flatten(),
+            auth_time: Some(auth_time.unix_timestamp()),
+            at_hash: Some(at_hash(&access_token)),
+            roles: roles.iter().map(|role| role.name.clone()).collect(),
+        };
+        claims
+    });
+
+    let event = AuditEvent {
+        id: EventId::new(),
+        at: state.now(),
+        action: "ciba.token.issued".into(),
+        actor_chain: vec![AuditActor::account(account_id)],
+        subject: AuditSubject {
+            subject_type: AuditActorType::Account,
+            id: Some(account_id.to_typed_string()),
+        },
+        decision: AuditDecision::Allow,
+        grant_id: None,
+        jti: Uuid::parse_str(&claims.jti).ok(),
+        payload: json!({
+            "request_id": row.id.to_string(),
+            "scope": granted_scope,
+        }),
+    };
+    if let Err(err) = state.audit_tenant(&tenant, &event).await {
+        tracing::warn!(%err, "could not append ciba.token.issued audit event");
+    }
+
+    let mut body = json!({
+        "access_token": access_token,
+        "token_type": "Bearer",
+        "expires_in": state.config.access_token_ttl.as_secs(),
+        "scope": granted_scope,
+    });
+    if let Some(id_token) = id_token {
+        let signed = key
+            .sign("JWT", &id_token.to_json())
+            .map_err(ApiError::internal)?;
+        body["id_token"] = json!(signed);
+    }
+    Ok(Json(body).into_response())
 }
 
 #[allow(clippy::too_many_arguments)]

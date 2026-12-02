@@ -152,6 +152,61 @@ pub enum DevicePoll {
     Approved(DeviceAuthorizationRow),
 }
 
+/// A CIBA backchannel request row — R6-02, `tenant.ciba_requests`.
+#[derive(Debug, Clone, FromRow)]
+pub struct CibaRequestRow {
+    /// Row id.
+    pub id: Uuid,
+    /// SHA-256 of the `auth_req_id`; the plaintext is never stored.
+    pub auth_req_id_hash: String,
+    /// The `tenant.clients.id` that asked.
+    pub client_id: Uuid,
+    /// The account whose approval is required — resolved at request time, which is what binds the
+    /// request to one person rather than to whoever happens to see the id.
+    pub account_id: Uuid,
+    /// Scopes the agent asked for.
+    pub scope: Vec<String>,
+    /// The text the human reads to know what they are approving.
+    pub binding_message: String,
+    /// RFC 9396 authorization details carried through to the token.
+    pub authorization_details: Value,
+    /// `pending` | `approved` | `denied` | `consumed`.
+    pub status: String,
+    /// The organization carried by the eventual token.
+    pub org_id: Option<Uuid>,
+    /// The browser session that approved it.
+    pub session_id: Option<Uuid>,
+    /// When that session last authenticated itself.
+    pub auth_time: Option<OffsetDateTime>,
+    /// Minimum seconds between polls.
+    pub interval_secs: i32,
+    /// Last poll, for the interval check.
+    pub last_polled_at: Option<OffsetDateTime>,
+    /// Hard expiry.
+    pub expires_at: OffsetDateTime,
+    /// Creation time.
+    pub created_at: OffsetDateTime,
+}
+
+/// The outcome of polling a CIBA `auth_req_id` — the same state machine as [`DevicePoll`].
+#[derive(Debug)]
+pub enum CibaPoll {
+    /// No such id, or a different client tried to redeem it.
+    NotFound,
+    /// The human has not decided yet.
+    Pending,
+    /// Polling faster than the advertised interval.
+    SlowDown,
+    /// The human refused.
+    Denied,
+    /// The request expired.
+    Expired,
+    /// Already redeemed.
+    Consumed,
+    /// Approved; the row is now consumed and can mint tokens.
+    Approved(CibaRequestRow),
+}
+
 /// The tenant's hosted sign-in switches (§6.1 sign-in experience).
 #[derive(Debug, Clone, FromRow)]
 pub struct SignInExperienceRow {
@@ -5566,8 +5621,7 @@ impl Store {
     }
 
     /// Refuse a pending user code.
-    pub async fn deny_device_authorization(
-        &self,
+    pub async fn deny_device_authorization(        &self,
         tenant: &TenantRow,
         user_code: &str,
         now: OffsetDateTime,
@@ -5658,6 +5712,184 @@ impl Store {
             _ => {
                 tx.rollback().await?;
                 Ok(DevicePoll::NotFound)
+            }
+        }
+    }
+
+    /// Record a CIBA backchannel request — R6-02.
+    ///
+    /// `account_id` is bound here, at request time, from the agent's `login_hint`. That is the whole
+    /// security model: the approval handler compares the signed-in account against this column, so an
+    /// `auth_req_id` leaking to a third party does not let that party approve — they would be
+    /// approving for an account that is not theirs, and the answer is `404`.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn create_ciba_request(
+        &self,
+        tenant: &TenantRow,
+        id: Uuid,
+        auth_req_id_hash: &str,
+        client_id: Uuid,
+        account_id: Uuid,
+        scope: &[String],
+        binding_message: &str,
+        authorization_details: &Value,
+        interval_secs: i32,
+        expires_at: OffsetDateTime,
+    ) -> Result<CibaRequestRow, StoreError> {
+        let pool = self.tenant_pool(&tenant.db_name).await?;
+        Ok(sqlx::query_as::<_, CibaRequestRow>(
+            "INSERT INTO tenant.ciba_requests
+               (id, auth_req_id_hash, client_id, account_id, scope, binding_message,
+                authorization_details, interval_secs, expires_at)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+             RETURNING id, auth_req_id_hash, client_id, account_id, scope, binding_message,
+                       authorization_details, status, org_id, session_id, auth_time,
+                       interval_secs, last_polled_at, expires_at, created_at",
+        )
+        .bind(id)
+        .bind(auth_req_id_hash)
+        .bind(client_id)
+        .bind(account_id)
+        .bind(scope)
+        .bind(binding_message)
+        .bind(authorization_details)
+        .bind(interval_secs)
+        .bind(expires_at)
+        .fetch_one(&pool)
+        .await?)
+    }
+
+    /// What is waiting for this account's decision, newest first.
+    ///
+    /// Only `pending` rows: an approval the account already acted on is not a decision it can make
+    /// again, and showing it would invite a second, meaningless click.
+    pub async fn pending_ciba_requests(
+        &self,
+        tenant: &TenantRow,
+        account_id: Uuid,
+        now: OffsetDateTime,
+    ) -> Result<Vec<CibaRequestRow>, StoreError> {
+        let pool = self.tenant_pool(&tenant.db_name).await?;
+        Ok(sqlx::query_as::<_, CibaRequestRow>(
+            "SELECT id, auth_req_id_hash, client_id, account_id, scope, binding_message,
+                    authorization_details, status, org_id, session_id, auth_time,
+                    interval_secs, last_polled_at, expires_at, created_at
+             FROM tenant.ciba_requests
+             WHERE account_id = $1 AND status = 'pending' AND expires_at > $2
+             ORDER BY created_at DESC",
+        )
+        .bind(account_id)
+        .bind(now)
+        .fetch_all(&pool)
+        .await?)
+    }
+
+    /// The account's decision on a CIBA request.
+    ///
+    /// The `account_id` predicate is the access control: a request belonging to somebody else matches
+    /// no row, so the caller cannot tell "not yours" from "does not exist". Returns `Ok(None)` when no
+    /// pending request of this account has that id.
+    pub async fn decide_ciba_request(
+        &self,
+        tenant: &TenantRow,
+        id: Uuid,
+        account_id: Uuid,
+        allow: bool,
+        org_id: Option<Uuid>,
+        session_id: Option<Uuid>,
+        now: OffsetDateTime,
+    ) -> Result<Option<CibaRequestRow>, StoreError> {
+        let pool = self.tenant_pool(&tenant.db_name).await?;
+        let status = if allow { "approved" } else { "denied" };
+        Ok(sqlx::query_as::<_, CibaRequestRow>(
+            "UPDATE tenant.ciba_requests
+             SET status = $3, org_id = COALESCE($4, org_id), session_id = $5, auth_time = $6
+             WHERE id = $1 AND account_id = $2 AND status = 'pending' AND expires_at > $6
+             RETURNING id, auth_req_id_hash, client_id, account_id, scope, binding_message,
+                       authorization_details, status, org_id, session_id, auth_time,
+                       interval_secs, last_polled_at, expires_at, created_at",
+        )
+        .bind(id)
+        .bind(account_id)
+        .bind(status)
+        .bind(org_id)
+        .bind(session_id)
+        .bind(now)
+        .fetch_optional(&pool)
+        .await?)
+    }
+
+    /// Poll a CIBA `auth_req_id`, enforcing the interval and single use in one transaction.
+    ///
+    /// Same state machine as [`Self::poll_device_authorization`], for the same reasons: a poll that
+    /// learns nothing must not be free (or the endpoint is a busy-loop), and an approval must be
+    /// redeemable exactly once (or one human decision mints unlimited tokens).
+    pub async fn poll_ciba_request(
+        &self,
+        tenant: &TenantRow,
+        auth_req_id_hash: &str,
+        client_id: Uuid,
+        now: OffsetDateTime,
+    ) -> Result<CibaPoll, StoreError> {
+        let pool = self.tenant_pool(&tenant.db_name).await?;
+        let mut tx = pool.begin().await?;
+        let row = sqlx::query_as::<_, CibaRequestRow>(
+            "SELECT id, auth_req_id_hash, client_id, account_id, scope, binding_message,
+                    authorization_details, status, org_id, session_id, auth_time,
+                    interval_secs, last_polled_at, expires_at, created_at
+             FROM tenant.ciba_requests WHERE auth_req_id_hash = $1 FOR UPDATE",
+        )
+        .bind(auth_req_id_hash)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let Some(row) = row else {
+            tx.rollback().await?;
+            return Ok(CibaPoll::NotFound);
+        };
+        if row.client_id != client_id {
+            tx.rollback().await?;
+            return Ok(CibaPoll::NotFound);
+        }
+        if row.expires_at <= now {
+            tx.rollback().await?;
+            return Ok(CibaPoll::Expired);
+        }
+        match row.status.as_str() {
+            "approved" => {
+                sqlx::query("UPDATE tenant.ciba_requests SET status = 'consumed' WHERE id = $1")
+                    .bind(row.id)
+                    .execute(&mut *tx)
+                    .await?;
+                tx.commit().await?;
+                Ok(CibaPoll::Approved(row))
+            }
+            "denied" => {
+                tx.rollback().await?;
+                Ok(CibaPoll::Denied)
+            }
+            "consumed" => {
+                tx.rollback().await?;
+                Ok(CibaPoll::Consumed)
+            }
+            "pending" => {
+                let too_soon = row
+                    .last_polled_at
+                    .is_some_and(|last| last + Duration::seconds(row.interval_secs as i64) > now);
+                if too_soon {
+                    tx.rollback().await?;
+                    return Ok(CibaPoll::SlowDown);
+                }
+                sqlx::query("UPDATE tenant.ciba_requests SET last_polled_at = $2 WHERE id = $1")
+                    .bind(row.id)
+                    .bind(now)
+                    .execute(&mut *tx)
+                    .await?;
+                tx.commit().await?;
+                Ok(CibaPoll::Pending)
+            }
+            _ => {
+                tx.rollback().await?;
+                Ok(CibaPoll::NotFound)
             }
         }
     }
