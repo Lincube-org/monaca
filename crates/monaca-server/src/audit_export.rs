@@ -25,7 +25,7 @@ use std::sync::Arc;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use monaca_audit::{AuditEvent, ChainHead, verify_range};
+use monaca_audit::{ChainHead, verify_range};
 use serde::Deserialize;
 use serde_json::json;
 use sha2::{Digest, Sha256};
@@ -250,6 +250,7 @@ fn digest(bytes: &[u8]) -> [u8; 32] {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use monaca_audit::AuditEvent;
 
     /// A well-formed event, built through the constructors rather than as a literal: typed ids are
     /// a 26-character base32 suffix, so a hand-written `evt_<uuid>` is rejected — which is exactly

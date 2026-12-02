@@ -201,34 +201,30 @@ pub async fn approve_agent_grant(
     //     privilege escalation; an owner can already delete the org.
     //   * `member` holds exactly the union of its `member_roles` scopes.
     //
-    // In every case a grant may only be a *subset* of what the account holds, never more.
-    let org_defined: BTreeSet<&str> = {
+    let org_defined: BTreeSet<String> = {
         let mut set = BTreeSet::new();
         for role in state.store.org_roles(&mut *tx).await? {
-            for scope in &role.scopes {
-                set.insert(scope.as_str());
+            for scope in role.scopes {
+                set.insert(scope);
             }
         }
         set
     };
     let is_privileged = matches!(membership.as_str(), "owner" | "admin");
-    let held: BTreeSet<&str> = if is_privileged && org_defined.is_empty() {
+    let held: BTreeSet<String> = if is_privileged && org_defined.is_empty() {
         // No org roles defined: the owner/admin is the only authority, so the check reduces to the
         // scope grammar already applied above.
-        body.scopes.iter().map(String::as_str).collect()
+        body.scopes.iter().cloned().collect()
     } else if is_privileged {
         org_defined
     } else {
-        roles
-            .iter()
-            .flat_map(|role| role.scopes.iter().map(String::as_str))
-            .collect()
+        roles.into_iter().flat_map(|role| role.scopes).collect()
     };
     let excessive: Vec<&str> = body
         .scopes
         .iter()
         .map(String::as_str)
-        .filter(|scope| !held.contains(scope))
+        .filter(|scope| !held.contains(*scope))
         .collect();
     if !excessive.is_empty() {
         tx.rollback().await?;
