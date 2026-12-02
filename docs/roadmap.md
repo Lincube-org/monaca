@@ -1519,6 +1519,43 @@ the administrator pasted it, so metadata signing is not verified.
     signature check, because the mock's secret was scoped to the whole receiver rather than to the
     point the test declared it for.
 
+- **A breached-password check, locally (R2-05)**: `spec/breached-passwords.sha256` ships 302 digests
+  of the passwords that appear in every public breach dump, compiled into the server with
+  `include_str!`; `monaca_crypto::is_breached_password` hashes the candidate and binary-searches the
+  sorted table. A tenant's `password_reject_breached` (migration `tenant_68`, default **true**)
+  gates it at the four places a password is set: sign-up, password reset, the account centre's
+  change, and `POST /v1/accounts`.
+
+  **Local, not network HIBP**, and that is the load-bearing decision. The check runs *in the request
+  path* of every password change, so a third party there would make their outage a sign-up outage
+  here, add a round trip to every change, and — with k-anonymity — still send the first five
+  characters of the hash to somebody else. A local table trades completeness for availability and
+  privacy, and completeness is the property the requirement can live without: it asks that a
+  password *known to be breached* be refused, and the passwords in every dump are exactly the ones
+  in the file. Only digests are stored, so the table reveals nothing that is not already public, and
+  nothing about the candidate crosses the wire — the plaintext never leaves the process.
+
+  Two details worth stating because they are easy to get wrong:
+
+  - The refusal names the **class** of problem, never the entry: naming it would turn the endpoint
+    into an oracle for "is this exact password breached", which is fine to ask a public list and bad
+    to ask this tenant's server.
+  - The check runs when a password is **set**, not when it is verified, so an existing account whose
+    password predates the table keeps signing in until its next change. Turning the switch on
+    defaults to protecting new passwords without locking anyone out.
+
+  Found while verifying: `kinds::WEAK_PASSWORD`'s problem title was "Password too short", accurate
+  when length was the only rule and a lie once complexity, repetition, rejected words and the breach
+  table all answer with the same kind — a 20-character breached password was reported to the user as
+  "too short". The title now names the class ("Password does not meet the policy") and the `detail`
+  carries the specific reason.
+
+  Verification: `rust.yml` green (fmt/clippy, nextest, both builds, codegen, e2e, bench). End to end
+  against a `MONACA_ENV=ci` instance on the HK host: `password` → `400 MONACA_WEAK_PASSWORD`;
+  `p@ssw0rd` (complex-looking but breached) → `400`; a strong unique password → `201`; with
+  `password_reject_breached=false` set via PATCH, `password` → `201`; and the public
+  `GET /t/{tenant}/sign-in-experience` reports the flag.
+
 - **Requirement rows reconciled with reality.** Four rows in `docs/requirements.md` described work
   that already existed, so a reader planning from the table would have re-scoped it. R8-03 (sync
   hooks) and R8-04 (webhook dead letters and replay) were both closed in this batch but still read
@@ -1527,8 +1564,8 @@ the administrator pasted it, so metadata signing is not verified.
   split for some time; R13-04 was implemented but its status column still held a sentence rather
   than a state. Each was checked against the code before the row changed — `hooks.rs` for R8-03, the
   34 `dead_letter`/`replay` references in `webhooks.rs` for R8-04, and `audit-filters.test.ts`'s
-  four-tier assertion for R7-01 — rather than inferred from the commit log. The table now stands at
-  25/77 implemented.
+  four-tier assertion for R7-01 — rather than inferred from the commit log. With R2-05 closed in
+  this batch the table now stands at 26/77 implemented.
 
 ## Not in these batches
 
