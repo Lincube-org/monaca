@@ -1276,6 +1276,43 @@ pub struct AuditRow {
     pub hash: Vec<u8>,
 }
 
+impl AuditRow {
+    /// Rebuild the [`AuditEvent`] the row was hashed from — §8.2.
+    ///
+    /// This is the **only** place a row becomes an event. Verification and export both call it, so
+    /// the bytes an export publishes and the bytes the verifier recomputes cannot drift apart; two
+    /// hand-written copies would, and the failure would look like a broken chain rather than like a
+    /// bug in the export.
+    ///
+    /// `subject_ref` is the authority for `subject.id`, not the `subject_id` uuid column: the ref is
+    /// the exact string that was hashed, and the uuid exists for indexing. `actor_chain` is stored
+    /// as JSON, so a row whose JSON no longer parses degrades to an empty chain — which
+    /// [`AuditEvent::validate`] and the hash comparison both reject, rather than silently hashing
+    /// something else.
+    pub fn stored_event(&self) -> StoredEvent {
+        let event = AuditEvent {
+            id: monaca_types::EventId::from_uuid(self.id),
+            at: self.at,
+            action: self.action.clone(),
+            actor_chain: serde_json::from_value(self.actor_chain.clone()).unwrap_or_default(),
+            subject: AuditSubject {
+                subject_type: subject_type_from_str(&self.subject_type),
+                id: self.subject_ref.clone(),
+            },
+            decision: decision_from_str(&self.decision),
+            grant_id: self.grant_id.map(GrantId::from_uuid),
+            jti: self.jti,
+            payload: self.payload.clone(),
+        };
+        let chain = ChainFields {
+            seq: self.seq,
+            prev_hash: to_array(&self.prev_hash),
+            hash: to_array(&self.hash),
+        };
+        StoredEvent::new(event, chain)
+    }
+}
+
 fn subject_uuid(id: Option<&str>) -> Option<Uuid> {
     let raw = id?;
     let (_, suffix) = raw.split_once('_')?;
@@ -7367,32 +7404,7 @@ impl Store {
         let to = to.unwrap_or(head.seq);
         let rows = self.audit_rows(conn, schema, from, to).await?;
 
-        let stored: Vec<StoredEvent> = rows
-            .iter()
-            .map(|row| {
-                let event = AuditEvent {
-                    id: monaca_types::EventId::from_uuid(row.id),
-                    at: row.at,
-                    action: row.action.clone(),
-                    actor_chain: serde_json::from_value(row.actor_chain.clone())
-                        .unwrap_or_default(),
-                    subject: AuditSubject {
-                        subject_type: subject_type_from_str(&row.subject_type),
-                        id: row.subject_ref.clone(),
-                    },
-                    decision: decision_from_str(&row.decision),
-                    grant_id: row.grant_id.map(GrantId::from_uuid),
-                    jti: row.jti,
-                    payload: row.payload.clone(),
-                };
-                let chain = ChainFields {
-                    seq: row.seq,
-                    prev_hash: to_array(&row.prev_hash),
-                    hash: to_array(&row.hash),
-                };
-                StoredEvent::new(event, chain)
-            })
-            .collect();
+        let stored: Vec<StoredEvent> = rows.iter().map(AuditRow::stored_event).collect();
 
         Ok(verify_chain(&stored, head, from))
     }

@@ -9,6 +9,7 @@
 
 mod account;
 mod api_keys;
+mod audit_export;
 mod bootstrap;
 mod builtin_copy;
 mod captcha;

@@ -50,6 +50,12 @@ pub enum VerifyReason {
     SeqGap,
     /// The last recomputed digest is not the stored chain head.
     HeadMismatch,
+    /// The row's event could not be canonicalized at all, so its digest cannot be recomputed.
+    ///
+    /// Only [`verify_range`] can report this. [`verify_chain`] — and therefore §8.4's
+    /// `/audit/verify` endpoint — walks events that were canonicalized when they were appended, so
+    /// it never emits this value; the §8.4 wire contract is unchanged.
+    Uncanonicalizable,
 }
 
 impl VerifyReason {
@@ -60,6 +66,7 @@ impl VerifyReason {
             VerifyReason::PrevHashMismatch => "prev_hash_mismatch",
             VerifyReason::SeqGap => "seq_gap",
             VerifyReason::HeadMismatch => "head_mismatch",
+            VerifyReason::Uncanonicalizable => "uncanonicalizable",
         }
     }
 }
@@ -238,6 +245,119 @@ pub fn verify_chain(rows: &[StoredEvent], head: ChainHead, from: i64) -> VerifyR
         checked,
         head,
         first_broken: None,
+    }
+}
+
+/// The integrity of a *contiguous range*, as an export can state it — R10-01.
+///
+/// This is deliberately not [`VerifyReport`]. §8.4's walk answers "is the whole chain intact", so a
+/// range that stops before the head must report `head_mismatch` — correct for its question, useless
+/// for an export, which by nature publishes a slice and would then always look broken.
+///
+/// `RangeIntegrity` answers the question an export can actually answer about itself: every included
+/// row recomputes to its stored digest, and every row links to its predecessor (or to `anchor`, the
+/// digest of the row immediately before the range).
+///
+/// What it does **not** prove, and this must not be overstated in the docs: it does not show the
+/// range belongs to the chain the server claims. A server that rewrote its whole chain could
+/// produce a range that recomputes perfectly. Only an anchor held outside the server — a previously
+/// exported head, a signature, a WORM archive — closes that gap. `head` is reported as the server's
+/// *claim*, next to the material to check it against.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RangeIntegrity {
+    /// How many rows were examined.
+    pub records: usize,
+    /// Every row's recomputed digest equals its stored digest.
+    pub hashes_match: bool,
+    /// Every row's `prev_hash` equals the previous row's stored digest, or the anchor.
+    pub links_match: bool,
+    /// The first row that failed either check, when one did.
+    pub first_broken: Option<VerifyStop>,
+}
+
+impl RangeIntegrity {
+    /// Whether the range is internally consistent and correctly anchored.
+    pub fn valid(&self) -> bool {
+        self.hashes_match && self.links_match
+    }
+
+    /// Serialize to the export manifest's `integrity` object — R10-01.
+    pub fn to_json(&self) -> serde_json::Value {
+        serde_json::json!({
+            "records": self.records,
+            "hashes_match": self.hashes_match,
+            "links_match": self.links_match,
+            "first_broken": self.first_broken.as_ref().map(|stop| serde_json::json!({
+                "seq": stop.seq,
+                "expected": stop.expected,
+                "actual": stop.actual,
+                "reason": stop.reason.as_str(),
+            })),
+        })
+    }
+}
+
+/// Verify one contiguous range — R10-01.
+///
+/// `anchor` is the stored digest of the row immediately before the range, or `None` when the range
+/// starts at `seq` 1 and therefore links to [`crate::chain::GENESIS_HASH`]. Passing `None` for a
+/// range that does not start at 1 would silently accept a range whose first row links to nothing, so
+/// the caller is responsible for supplying it — and the export does.
+///
+/// The walk stops at the first failure for the reason [`verify_chain`] does: later failures are
+/// consequences of the first, and a list of them buries the one that matters.
+pub fn verify_range(rows: &[StoredEvent], anchor: Option<[u8; 32]>) -> RangeIntegrity {
+    let mut hashes_match = true;
+    let mut links_match = true;
+    let mut first_broken = None;
+
+    // `None` means the range must start the chain; a range starting later must be given its anchor,
+    // and the caller's failure to do so shows up as the first row not linking to genesis.
+    let mut expected_prev = anchor.unwrap_or(crate::chain::GENESIS_HASH);
+
+    for row in rows {
+        if row.chain.prev_hash != expected_prev {
+            links_match = false;
+            first_broken.get_or_insert_with(|| VerifyStop {
+                seq: row.chain.seq,
+                expected: crate::chain::hash_hex(&expected_prev),
+                actual: crate::chain::hash_hex(&row.chain.prev_hash),
+                reason: VerifyReason::PrevHashMismatch,
+            });
+        }
+        let recomputed = chain_hash(&row.chain.prev_hash, &row.event);
+        match recomputed {
+            Ok(recomputed) if recomputed == row.chain.hash => {}
+            Ok(recomputed) => {
+                hashes_match = false;
+                first_broken.get_or_insert_with(|| VerifyStop {
+                    seq: row.chain.seq,
+                    expected: crate::chain::hash_hex(&recomputed),
+                    actual: crate::chain::hash_hex(&row.chain.hash),
+                    reason: VerifyReason::HashMismatch,
+                });
+            }
+            Err(err) => {
+                hashes_match = false;
+                first_broken.get_or_insert_with(|| VerifyStop {
+                    seq: row.chain.seq,
+                    // `expected` carries the canonicalization error rather than a digest: there is
+                    // no digest to report, and inventing one would mislead a reader diffing the two
+                    // hex strings. `reason` says why the field is not a digest.
+                    expected: err.0,
+                    actual: crate::chain::hash_hex(&row.chain.hash),
+                    reason: VerifyReason::Uncanonicalizable,
+                });
+            }
+        }
+        expected_prev = row.chain.hash;
+    }
+
+    RangeIntegrity {
+        records: rows.len(),
+        hashes_match,
+        links_match,
+        first_broken,
     }
 }
 

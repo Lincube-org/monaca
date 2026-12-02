@@ -642,11 +642,21 @@ const SURFACE: &[(&str, &[&str], &str)] = &[
         "Revoke a grant",
     ),
     ("/v1/audit", &["get"], "Tenant audit events"),
+    (
+        "/v1/audit/export",
+        &["get"],
+        "Export the tenant audit chain as NDJSON",
+    ),
     ("/v1/orgs/{org}/audit", &["get"], "Audit events"),
     (
         "/v1/orgs/{org}/audit/verify",
         &["get"],
         "Verify an audit chain",
+    ),
+    (
+        "/v1/orgs/{org}/audit/export",
+        &["get"],
+        "Export one org audit chain as NDJSON",
     ),
     ("/v1/connectors", &["get", "post"], "Social connectors"),
     (
@@ -1271,6 +1281,7 @@ pub fn management_routes() -> Router<Arc<AppState>> {
             delete(crate::management::revoke_grant),
         )
         .route("/v1/audit", get(crate::management::list_tenant_audit))
+        .route("/v1/audit/export", get(crate::audit_export::export_tenant_audit))
         .route(
             "/v1/api-keys",
             get(crate::api_keys::list_api_keys).post(crate::api_keys::create_api_key),
@@ -1284,6 +1295,10 @@ pub fn management_routes() -> Router<Arc<AppState>> {
             get(crate::api_keys::get_api_key).delete(crate::api_keys::revoke_api_key),
         )
         .route("/v1/orgs/{org}/audit", get(crate::management::list_audit))
+        .route(
+            "/v1/orgs/{org}/audit/export",
+            get(crate::audit_export::export_org_audit),
+        )
         .route(
             "/v1/orgs/{org}/audit/verify",
             get(crate::management::verify_audit),
