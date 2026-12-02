@@ -266,6 +266,7 @@ async fn call(
     payload: &[u8],
 ) -> (HookDecision, Enrichment) {
     let budget = Duration::from_millis(u64::try_from(hook.timeout_ms).unwrap_or(2000));
+    tracing::debug!(payload = %String::from_utf8_lossy(payload), point = %hook.hook_point, "hook payload");
     let mut request = http
         .post(&hook.url)
         .timeout(budget)
@@ -284,6 +285,7 @@ async fn call(
             secret_len = secret.len(),
             "calling a sync hook"
         );
+
         request = request
             .header(axum::http::header::AUTHORIZATION, format!("Bearer {secret}"))
             .header(SECRET_HEADER, secret)
