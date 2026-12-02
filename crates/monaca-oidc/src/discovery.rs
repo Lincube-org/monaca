@@ -224,8 +224,20 @@ mod tests {
                 "authorization_code",
                 "refresh_token",
                 "client_credentials",
-                "urn:ietf:params:oauth:grant-type:device_code"
+                "urn:ietf:params:oauth:grant-type:device_code",
+                "urn:ietf:params:oauth:grant-type:token-exchange",
+                "urn:openid:params:grant-type:ciba"
             ])
+        );
+        // CIBA Core §4: without the endpoint in discovery an agent has no way to find the
+        // backchannel entry point, so advertising it is part of the capability, not documentation.
+        assert_eq!(
+            value["backchannel_authentication_endpoint"],
+            "http://localhost:8080/t/demo/oauth2/bc-authorize"
+        );
+        assert_eq!(
+            value["backchannel_token_delivery_modes_supported"],
+            json!(["poll"])
         );
         assert_eq!(value["code_challenge_methods_supported"], json!(["S256"]));
         assert_eq!(
