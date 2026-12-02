@@ -13,6 +13,10 @@
 --    through (the right choice for an enrichment that only decorates a token).
 -- 3. `enabled` pauses a hook without deleting its configuration, so an operator can disable a
 --    misbehaving endpoint during an incident without losing it.
+--
+-- Several hooks may share one point: they all run, in `created_at` order, and the first deny stops
+-- the flow. A tenant that wants "the compliance check first, then the enrichment" expresses that by
+-- creation order rather than by a priority column nobody would keep consistent.
 
 CREATE TABLE IF NOT EXISTS hooks (
   id           uuid PRIMARY KEY,
@@ -34,8 +38,3 @@ CREATE TABLE IF NOT EXISTS hooks (
 
 -- The dispatch path asks "which enabled hooks run at this point", so the index is exactly that.
 CREATE INDEX IF NOT EXISTS hooks_point_idx ON hooks (hook_point) WHERE enabled;
-
--- At most one enabled hook per point. Two hooks at one point would make the decision order
--- ambiguous, and an ambiguous policy is worse than a single one an operator can reason about.
-CREATE UNIQUE INDEX IF NOT EXISTS hooks_one_enabled_per_point_idx
-  ON hooks (hook_point) WHERE enabled;

@@ -7662,25 +7662,25 @@ impl Store {
         .await?)
     }
 
-    /// The enabled hook at one point, if the tenant configured one.
+    /// The enabled hooks at one point, in the order they must run.
     ///
-    /// At most one can exist (the partial unique index enforces it), so the flow never has to
-    /// decide what two conflicting policies mean.
-    pub async fn enabled_hook(
+    /// Several may share a point: they all run and the first deny stops the flow, so the order is
+    /// part of the semantics rather than an implementation detail.
+    pub async fn enabled_hooks(
         &self,
         tenant: &TenantRow,
         hook_point: &str,
-    ) -> Result<Option<HookRow>, StoreError> {
+    ) -> Result<Vec<HookRow>, StoreError> {
         let pool = self.tenant_pool(&tenant.db_name).await?;
         Ok(sqlx::query_as::<_, HookRow>(
             "SELECT id, hook_point, url, secret_enc, enabled, timeout_ms, fail_policy,
                     created_at, updated_at
              FROM tenant.hooks
              WHERE hook_point = $1 AND enabled
-             LIMIT 1",
+             ORDER BY created_at, id",
         )
         .bind(hook_point)
-        .fetch_optional(&pool)
+        .fetch_all(&pool)
         .await?)
     }
 

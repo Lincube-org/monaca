@@ -129,7 +129,7 @@ pub struct HookContext {
     pub scopes: Vec<String>,
 }
 
-/// Run the enabled hook at `point`, if any.
+/// Run every enabled hook at `point`, in creation order, stopping at the first deny.
 ///
 /// Returns `Ok(())` when the flow may continue and an `ApiError` when it may not — so a caller
 /// cannot forget to honour a deny, because the type makes the happy path the only one that returns.
@@ -138,73 +138,81 @@ pub async fn run(
     tenant: &monaca_store::TenantRow,
     context: HookContext,
 ) -> Result<(), ApiError> {
-    let Some(hook) = state.store.enabled_hook(tenant, context.point).await? else {
+    let hooks = state.store.enabled_hooks(tenant, context.point).await?;
+    if hooks.is_empty() {
         return Ok(());
-    };
+    }
 
-    let secret = hook
-        .secret_enc
-        .as_ref()
-        .and_then(|sealed| state.open_tenant_id(&tenant.tenant_id(), sealed).ok())
-        .and_then(|bytes| String::from_utf8(bytes).ok());
+    // Sequential, not concurrent: a later hook may depend on an earlier one having passed, and the
+    // first deny must stop the rest rather than racing them.
+    for hook in hooks {
+        let secret = hook
+            .secret_enc
+            .as_ref()
+            .and_then(|sealed| state.open_tenant_id(&tenant.tenant_id(), sealed).ok())
+            .and_then(|bytes| String::from_utf8(bytes).ok());
 
-    let body = json!({
-        "hook_point": context.point,
-        "tenant": context.tenant,
-        "email": context.email,
-        "account_id": context.account_id,
-        "client_id": context.client_id,
-        "scopes": context.scopes,
-    });
-    let payload = serde_json::to_vec(&body).map_err(ApiError::internal)?;
-
-    let decision = call(&state.http, &hook, secret.as_deref(), &payload).await;
-
-    // The outcome is audited either way: a hook that refused a sign-in is exactly the event an
-    // operator needs to see, and a hook that timed out is the one they need to notice.
-    let event = AuditEvent {
-        id: EventId::new(),
-        at: state.now(),
-        action: match &decision {
-            HookDecision::Allow => "hook.allowed".to_owned(),
-            HookDecision::Deny { .. } => "hook.denied".to_owned(),
-        },
-        actor_chain: vec![monaca_audit::AuditActor {
-            actor_type: monaca_audit::AuditActorType::Tenant,
-            id: tenant.tenant_id().to_typed_string(),
-        }],
-        subject: AuditSubject {
-            subject_type: monaca_audit::AuditActorType::Hook,
-            id: Some(HookId::from_uuid(hook.id).to_typed_string()),
-        },
-        decision: match &decision {
-            HookDecision::Allow => AuditDecision::Allow,
-            HookDecision::Deny { .. } => AuditDecision::Deny,
-        },
-        grant_id: None,
-        jti: None,
-        payload: json!({
+        let body = json!({
             "hook_point": context.point,
+            "tenant": context.tenant,
             "email": context.email,
+            "account_id": context.account_id,
             "client_id": context.client_id,
-        }),
-    };
-    if let Err(err) = state.audit_tenant(tenant, &event).await {
-        tracing::warn!(%err, "could not append hook audit event");
-    }
+            "scopes": context.scopes,
+        });
+        let payload = serde_json::to_vec(&body).map_err(ApiError::internal)?;
 
-    match decision {
-        HookDecision::Allow => Ok(()),
-        HookDecision::Deny { code, message } => Err(ApiError::problem(
-            kinds::HOOK_DENIED,
-            match code {
-                // The hook's own code is preserved in the detail so a caller can branch on it
-                // without the server inventing a taxonomy for somebody else's policy.
-                Some(code) => format!("{message} ({code})"),
-                None => message,
+        let decision = call(&state.http, &hook, secret.as_deref(), &payload).await;
+
+        // The outcome is audited either way: a hook that refused a sign-in is exactly the event an
+        // operator needs to see, and a hook that timed out is the one they need to notice.
+        let event = AuditEvent {
+            id: EventId::new(),
+            at: state.now(),
+            action: match &decision {
+                HookDecision::Allow => "hook.allowed".to_owned(),
+                HookDecision::Deny { .. } => "hook.denied".to_owned(),
             },
-        )),
+            actor_chain: vec![monaca_audit::AuditActor {
+                actor_type: monaca_audit::AuditActorType::Tenant,
+                id: tenant.tenant_id().to_typed_string(),
+            }],
+            subject: AuditSubject {
+                subject_type: monaca_audit::AuditActorType::Hook,
+                id: Some(HookId::from_uuid(hook.id).to_typed_string()),
+            },
+            decision: match &decision {
+                HookDecision::Allow => AuditDecision::Allow,
+                HookDecision::Deny { .. } => AuditDecision::Deny,
+            },
+            grant_id: None,
+            jti: None,
+            payload: json!({
+                "hook_point": context.point,
+                "email": context.email,
+                "client_id": context.client_id,
+            }),
+        };
+        if let Err(err) = state.audit_tenant(tenant, &event).await {
+            tracing::warn!(%err, "could not append hook audit event");
+        }
+
+        match decision {
+            HookDecision::Allow => {}
+            HookDecision::Deny { code, message } => {
+                return Err(ApiError::problem(
+                    kinds::HOOK_DENIED,
+                    match code {
+                        // The hook's own code is preserved in the detail so a caller can branch on
+                        // it without the server inventing a taxonomy for somebody else's policy.
+                        Some(code) => format!("{message} ({code})"),
+                        None => message,
+                    },
+                ));
+            }
+        }
     }
+    Ok(())
 }
 
 /// Post the payload and turn the answer into a decision.
