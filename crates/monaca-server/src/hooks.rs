@@ -59,7 +59,14 @@ pub const HOOK_POINTS: &[&str] = &[
 pub const BLOCKING_POINTS: &[&str] = &["pre-sign-in", "pre-sign-up", "pre-token"];
 
 /// The header carrying the shared secret, when the hook has one.
+///
+/// The secret also travels as `Authorization: Bearer <secret>`, because that is the shape an
+/// ordinary HTTP endpoint already knows how to check; this header is the explicit alternative for a
+/// receiver that would rather not overload `Authorization`.
 pub const SECRET_HEADER: &str = "x-monaca-hook-secret";
+
+/// The header carrying `sha256=<hex HMAC of the raw body>`, the same scheme webhooks use.
+pub const SIGNATURE_HEADER: &str = "x-monaca-signature";
 
 /// The header naming the point, so a receiver can route without parsing.
 pub const POINT_HEADER: &str = "x-monaca-hook-point";
@@ -109,6 +116,26 @@ pub enum HookDecision {
     },
 }
 
+/// What an allowing hook asked the server to add to the tokens it is about to mint.
+///
+/// Only `pre-token` uses this. The two maps are separate because an id token and an access token
+/// are read by different parties: a claim meant for the application must not silently appear in the
+/// token the resource server validates, and vice versa.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Enrichment {
+    /// Claims to add to the id token.
+    pub id_token_claims: serde_json::Map<String, Value>,
+    /// Claims to add to the access token.
+    pub access_token_claims: serde_json::Map<String, Value>,
+}
+
+/// The outcome of a hook that allowed the flow.
+#[derive(Debug, Clone, Default)]
+pub struct Allowed {
+    /// Claims the hook asked to add, when it asked for any.
+    pub enrichment: Enrichment,
+}
+
 /// What a hook is told about the flow it is deciding.
 ///
 /// The payload is deliberately small and named: a hook receives the facts a policy needs, not the
@@ -131,18 +158,21 @@ pub struct HookContext {
 
 /// Run every enabled hook at `point`, in creation order, stopping at the first deny.
 ///
-/// Returns `Ok(())` when the flow may continue and an `ApiError` when it may not — so a caller
-/// cannot forget to honour a deny, because the type makes the happy path the only one that returns.
+/// Returns the merged enrichment when the flow may continue, and an `ApiError` when it may not — so
+/// a caller cannot forget to honour a deny, because the type makes the happy path the only one that
+/// returns. Enrichment from several hooks merges left to right, so a later hook can override an
+/// earlier one's claim.
 pub async fn run(
     state: &Arc<AppState>,
     tenant: &monaca_store::TenantRow,
     context: HookContext,
-) -> Result<(), ApiError> {
+) -> Result<Allowed, ApiError> {
     let hooks = state.store.enabled_hooks(tenant, context.point).await?;
     if hooks.is_empty() {
-        return Ok(());
+        return Ok(Allowed::default());
     }
 
+    let mut allowed = Allowed::default();
     // Sequential, not concurrent: a later hook may depend on an earlier one having passed, and the
     // first deny must stop the rest rather than racing them.
     for hook in hooks {
@@ -162,7 +192,7 @@ pub async fn run(
         });
         let payload = serde_json::to_vec(&body).map_err(ApiError::internal)?;
 
-        let decision = call(&state.http, &hook, secret.as_deref(), &payload).await;
+        let (decision, enrichment) = call(&state.http, &hook, secret.as_deref(), &payload).await;
 
         // The outcome is audited either way: a hook that refused a sign-in is exactly the event an
         // operator needs to see, and a hook that timed out is the one they need to notice.
@@ -198,7 +228,16 @@ pub async fn run(
         }
 
         match decision {
-            HookDecision::Allow => {}
+            HookDecision::Allow => {
+                allowed
+                    .enrichment
+                    .id_token_claims
+                    .extend(enrichment.id_token_claims);
+                allowed
+                    .enrichment
+                    .access_token_claims
+                    .extend(enrichment.access_token_claims);
+            }
             HookDecision::Deny { code, message } => {
                 return Err(ApiError::problem(
                     kinds::HOOK_DENIED,
@@ -212,7 +251,7 @@ pub async fn run(
             }
         }
     }
-    Ok(())
+    Ok(allowed)
 }
 
 /// Post the payload and turn the answer into a decision.
@@ -225,7 +264,7 @@ async fn call(
     hook: &HookRow,
     secret: Option<&str>,
     payload: &[u8],
-) -> HookDecision {
+) -> (HookDecision, Enrichment) {
     let budget = Duration::from_millis(u64::try_from(hook.timeout_ms).unwrap_or(2000));
     let mut request = http
         .post(&hook.url)
@@ -235,28 +274,39 @@ async fn call(
         .header(POINT_HEADER, &hook.hook_point)
         .body(payload.to_vec());
     if let Some(secret) = secret {
-        request = request.header(SECRET_HEADER, secret);
+        // Both carriers are sent. `Authorization: Bearer` is what an ordinary endpoint already
+        // knows how to check; the HMAC header proves the body was not altered in transit, which a
+        // bearer token alone cannot.
+        request = request
+            .header(axum::http::header::AUTHORIZATION, format!("Bearer {secret}"))
+            .header(SECRET_HEADER, secret)
+            .header(SIGNATURE_HEADER, signature(secret, payload));
     }
 
     let fail_closed = hook.fail_policy != "fail_open";
     let failure = |reason: String| {
         if fail_closed {
-            HookDecision::Deny {
-                code: None,
-                message: format!("the {} hook could not be reached: {reason}", hook.hook_point),
-            }
+            (
+                HookDecision::Deny {
+                    code: None,
+                    message: format!("the {} hook could not be reached: {reason}", hook.hook_point),
+                },
+                Enrichment::default(),
+            )
         } else {
-            HookDecision::Allow
+            (HookDecision::Allow, Enrichment::default())
         }
     };
 
     let response = match request.send().await {
         Ok(response) => response,
-        Err(err) => return failure(if err.is_timeout() {
-            format!("timed out after {} ms", hook.timeout_ms)
-        } else {
-            err.to_string()
-        }),
+        Err(err) => {
+            return failure(if err.is_timeout() {
+                format!("timed out after {} ms", hook.timeout_ms)
+            } else {
+                err.to_string()
+            });
+        }
     };
 
     let status = response.status();
@@ -272,7 +322,10 @@ async fn call(
     // Both spellings are accepted because a receiver written against either is correct: `decision`
     // names the outcome, `allow` is the boolean form. `allow: false` wins if they disagree, which
     // is the safe reading of an ambiguous answer.
-    let allowed = match (body.get("allow").and_then(Value::as_bool), body.get("decision").and_then(Value::as_str)) {
+    let allowed = match (
+        body.get("allow").and_then(Value::as_bool),
+        body.get("decision").and_then(Value::as_str),
+    ) {
         (Some(false), _) => false,
         (_, Some("deny")) => false,
         (Some(true), _) => true,
@@ -283,20 +336,66 @@ async fn call(
     };
 
     if allowed {
-        HookDecision::Allow
+        (HookDecision::Allow, enrichment_from(&body))
     } else {
-        HookDecision::Deny {
-            code: body
-                .get("error_code")
-                .and_then(Value::as_str)
-                .map(str::to_owned),
-            message: body
-                .get("message")
-                .and_then(Value::as_str)
-                .unwrap_or("the sync hook refused this request")
-                .to_owned(),
-        }
+        (
+            HookDecision::Deny {
+                code: body
+                    .get("error_code")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned),
+                message: body
+                    .get("message")
+                    .and_then(Value::as_str)
+                    .unwrap_or("the sync hook refused this request")
+                    .to_owned(),
+            },
+            Enrichment::default(),
+        )
     }
+}
+
+/// Read the claim maps an allowing hook asked for.
+///
+/// A hook that returns none gets an empty enrichment, which is the same thing as not asking. A
+/// member that is not an object is ignored rather than failing the flow: enrichment is decoration,
+/// and a malformed one must not break a sign-in that the hook explicitly allowed.
+fn enrichment_from(body: &Value) -> Enrichment {
+    fn claims(value: Option<&Value>) -> serde_json::Map<String, Value> {
+        value
+            .and_then(Value::as_object)
+            .cloned()
+            .unwrap_or_default()
+    }
+    let id_token_claims = claims(body.get("id_token_claims"));
+    let access_token_claims = claims(body.get("access_token_claims"));
+    if id_token_claims.is_empty() && access_token_claims.is_empty() {
+        // A hook may name one shared `claims` map instead of the two separate ones.
+        let shared = claims(body.get("claims"));
+        return Enrichment {
+            id_token_claims: shared.clone(),
+            access_token_claims: shared,
+        };
+    }
+    Enrichment {
+        id_token_claims,
+        access_token_claims,
+    }
+}
+
+/// `sha256=<hex HMAC-SHA256 of the body>`, the same scheme webhooks use.
+fn signature(secret: &str, body: &[u8]) -> String {
+    use hmac::{Hmac, Mac};
+    use sha2::Sha256;
+    let mut mac = Hmac::<Sha256>::new_from_slice(secret.as_bytes()).expect("HMAC accepts any key");
+    mac.update(body);
+    let hex = mac
+        .finalize()
+        .into_bytes()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect::<String>();
+    format!("sha256={hex}")
 }
 
 /// `GET /v1/hooks` — every hook the tenant configured.

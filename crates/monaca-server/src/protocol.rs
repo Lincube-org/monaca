@@ -730,8 +730,31 @@ pub async fn sign_in(
     finish_sign_in(state, tenant, interaction, &iid, &headers, account).await
 }
 
-/// Scopes every authenticated app may request without an RBAC role.
+/// Merge a `pre-token` hook's claims into a token body.
 ///
+/// A hook may add claims, not rewrite the token: a name that already carries meaning — the issuer,
+/// the audience, the subject, the expiry, the scope, the signature binding — is **dropped** rather
+/// than overwritten, because letting a hook change `sub` or `aud` would let it mint a token for a
+/// different principal. Dropping is silent on purpose: the alternative is failing a sign-in the
+/// hook explicitly allowed, and the audit row already records that the hook ran.
+fn merge_enrichment(target: &mut Value, claims: &serde_json::Map<String, Value>) {
+    const RESERVED: &[&str] = &[
+        "iss", "sub", "aud", "exp", "iat", "nbf", "jti", "scope", "tid", "org", "nonce", "at_hash",
+        "azp", "act", "cnf", "sid", "auth_time",
+    ];
+    let Some(object) = target.as_object_mut() else {
+        return;
+    };
+    for (name, value) in claims {
+        if RESERVED.contains(&name.as_str()) {
+            tracing::warn!(claim = %name, "a sync hook tried to set a reserved claim; dropped");
+            continue;
+        }
+        object.insert(name.clone(), value.clone());
+    }
+}
+
+/// Scopes every authenticated app may request without an RBAC role.
 /// `monaca:admin` is governed by the account's tenant-admin flag rather than a role, so it is
 /// exempt here too; every other client-registered scope must be granted by a role (§6.2).
 const UNGOVERNED_SCOPES: &[&str] = &[
@@ -811,7 +834,7 @@ pub(crate) async fn finish_sign_in(
 
     // The tenant's policy hook runs before anything is issued: a `pre-sign-in` deny must leave no
     // session cookie behind, so it cannot run after the session row exists.
-    crate::hooks::run(
+    let _ = crate::hooks::run(
         &state,
         &tenant,
         crate::hooks::HookContext {
@@ -1040,7 +1063,7 @@ async fn complete_sign_in(
     // A `post-sign-in` hook runs after the session exists: the sign-in has happened, so its deny
     // cannot undo it and stops the rest of the flow instead. It is `fail_open`-friendly by nature
     // (an enrichment), but the tenant's own `fail_policy` decides.
-    crate::hooks::run(
+    let _ = crate::hooks::run(
         &state,
         &tenant,
         crate::hooks::HookContext {
@@ -1868,7 +1891,7 @@ pub async fn sign_up(
 
     // The `pre-sign-up` hook runs before any row is written: a deny must leave no account behind,
     // so it cannot run after the insert.
-    crate::hooks::run(
+    let _ = crate::hooks::run(
         &state,
         &tenant,
         crate::hooks::HookContext {
@@ -3849,7 +3872,7 @@ async fn authorization_code_grant(
     // The `pre-token` hook runs after the grant is validated and before anything is signed: a deny
     // must leave no token in existence, so it cannot run after the JWS is minted. The code has
     // already been consumed above, which is deliberate — a refused exchange must not be replayable.
-    crate::hooks::run(
+    let enrichment = crate::hooks::run(
         &state,
         &tenant,
         crate::hooks::HookContext {
@@ -3861,7 +3884,8 @@ async fn authorization_code_grant(
             scopes: granted_scope.clone(),
         },
     )
-    .await?;
+    .await?
+    .enrichment;
 
     let key = state.signing_key(&tenant).await?;
     let now = state.now().unix_timestamp();
@@ -3886,8 +3910,13 @@ async fn authorization_code_grant(
         cnf: jkt.as_deref().map(binding),
         sid: row.session_id.map(|id| id.to_string()),
     };
+    // The hook's claims are merged here rather than into the claims struct: the struct is the fixed
+    // OAuth shape, and an enrichment is by definition a tenant-defined extra. `merge_enrichment`
+    // refuses a claim that would rewrite the token's meaning.
+    let mut access_json = claims.to_json();
+    merge_enrichment(&mut access_json, &enrichment.access_token_claims);
     let access_token = key
-        .sign("at+jwt", &claims.to_json())
+        .sign("at+jwt", &access_json)
         .map_err(ApiError::internal)?;
 
     let id_token = if row.scope.iter().any(|scope| scope == "openid") {
@@ -3929,7 +3958,11 @@ async fn authorization_code_grant(
                 .await?,
         };
         Some(
-            key.sign("JWT", &id_claims.to_json())
+            key.sign("JWT", {
+                let mut json = id_claims.to_json();
+                merge_enrichment(&mut json, &enrichment.id_token_claims);
+                &json
+            })
                 .map_err(ApiError::internal)?,
         )
     } else {
