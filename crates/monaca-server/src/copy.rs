@@ -191,10 +191,13 @@ pub async fn sign_in_copy(
 
     // An explicit tag is honoured only when it names copy the page can actually show; anything
     // else falls through to negotiation rather than failing a page load over a bad preview link.
+    // A bare `zh` is resolved to the simplified table by the same rule the header negotiation
+    // uses, so `?lang=zh` and `?lang=zh-CN` cannot disagree.
     let explicit = query
         .lang
         .as_deref()
         .and_then(normalise_language)
+        .map(|language| resolve_explicit(&language, &configured))
         .filter(|language| *language == default_language || configured.contains(language));
     let languages: Vec<String> = configured.iter().cloned().collect();
     let negotiated = headers
@@ -294,12 +297,30 @@ pub(crate) fn valid_phrase_key(key: &str) -> bool {
     })
 }
 
+/// Resolve an explicit `?lang=` to a tag the page can show.
+///
+/// Only the Chinese script ambiguity is resolved here; every other tag is returned unchanged so the
+/// caller's `configured` test stays the single authority on what is available.
+fn resolve_explicit(language: &str, configured: &BTreeSet<String>) -> String {
+    if language == "zh" && !configured.contains("zh-hant") && configured.contains("zh-cn") {
+        return "zh-cn".to_owned();
+    }
+    language.to_owned()
+}
+
 /// The first acceptable `Accept-Language` tag that matches a configured language.
 ///
 /// A configured tag matches itself or a more specific browser tag (`de` matches `de-AT`), never the
-/// other way around and never across scripts (`zh-hans` does not match `zh-hant`). The header is
-/// already ordered by preference, so the first match wins; `q=0` means "not acceptable" and is
-/// skipped rather than counted as the least preferred.
+/// other way around. The header is already ordered by preference, so the first match wins; `q=0`
+/// means "not acceptable" and is skipped rather than counted as the least preferred.
+///
+/// Chinese gets one deliberate extra rule. Browsers send `zh-CN`, `zh-Hans-CN` or plain `zh`, and a
+/// configured `zh-cn` is the obvious answer to all three — but none of the generic rules reach it:
+/// `zh-hans-cn` does not *start with* `zh-cn`, and a plain `zh` is shorter than the configured tag
+/// rather than longer. Treating them as unmatched would send a Chinese browser to the English page,
+/// which is the failure this function exists to prevent. The mapping is a script equivalence, not a
+/// general "strip subtags" rule: `zh-hant` (Traditional) keeps its own configured table and is never
+/// answered by `zh-cn`.
 pub(crate) fn negotiate_language(header: &str, configured: &[String]) -> Option<String> {
     let mut by_specificity: Vec<&String> = configured.iter().collect();
     by_specificity.sort_by_key(|language| std::cmp::Reverse(language.len()));
@@ -321,8 +342,33 @@ pub(crate) fn negotiate_language(header: &str, configured: &[String]) -> Option<
         {
             return Some((*hit).clone());
         }
+        if let Some(hit) = simplified_chinese_match(&tag, &by_specificity) {
+            return Some(hit);
+        }
     }
     None
+}
+
+/// Whether a browser tag names Simplified Chinese, and the configured table that answers it.
+///
+/// `zh` alone is ambiguous between the two scripts; it is answered by `zh-cn` only when no
+/// `zh-hant` table exists, which is the reading every browser's own default follows.
+fn simplified_chinese_match(tag: &str, configured: &[&String]) -> Option<String> {
+    let is_simplified = tag == "zh"
+        || tag == "zh-hans"
+        || tag.starts_with("zh-hans-")
+        || tag == "zh-cn"
+        || tag.starts_with("zh-cn-");
+    if !is_simplified {
+        return None;
+    }
+    if tag == "zh" && configured.iter().any(|language| language.as_str() == "zh-hant") {
+        return None;
+    }
+    configured
+        .iter()
+        .find(|language| language.as_str() == "zh-cn")
+        .map(|language| (*language).clone())
 }
 
 /// Whether an `Accept-Language` parameter is `q=0`, the explicit "do not use this" marker.
@@ -411,5 +457,50 @@ mod tests {
             Some("fr".into())
         );
         assert_eq!(negotiate_language("*", &configured), None);
+    }
+
+    /// A browser that asks for Chinese in any of the three shapes it actually sends must land on
+    /// `zh-cn`. `zh-hans-cn` does not start with `zh-cn`, and `zh` is shorter than it, so the
+    /// generic rules miss both — which would send a Chinese browser to the English page.
+    #[test]
+    fn simplified_chinese_tags_are_answered_by_zh_cn() {
+        let configured = vec!["en".to_string(), "zh-cn".to_string()];
+        for header in [
+            "zh-Hans-CN, zh;q=0.9, en;q=0.5",
+            "zh-CN",
+            "zh-cn,zh;q=0.9",
+            "zh-Hans",
+            "zh-Hans-CN",
+            "zh",
+            "en-US,en;q=0.9,zh-CN;q=0.8",
+        ] {
+            assert_eq!(
+                negotiate_language(header, &configured).as_deref(),
+                Some("zh-cn"),
+                "{header}"
+            );
+        }
+    }
+
+    /// Traditional Chinese is a different table, not a variant of the simplified one.
+    #[test]
+    fn traditional_chinese_is_never_answered_by_the_simplified_table() {
+        let both = vec!["zh-cn".to_string(), "zh-hant".to_string()];
+        assert_eq!(
+            negotiate_language("zh-Hant-TW", &both).as_deref(),
+            Some("zh-hant")
+        );
+        assert_eq!(
+            negotiate_language("zh-Hans-CN", &both).as_deref(),
+            Some("zh-cn")
+        );
+        // A bare `zh` is ambiguous; with a traditional table present it is not forced to simplified.
+        assert_eq!(negotiate_language("zh", &both).as_deref(), Some("zh-hant"));
+
+        // With only the simplified table configured, `zh-hant` is not answered by it at all.
+        assert_eq!(
+            negotiate_language("zh-Hant", &["zh-cn".to_string()]),
+            None
+        );
     }
 }
