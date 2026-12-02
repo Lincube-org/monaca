@@ -17,6 +17,7 @@ ALTER TABLE webhook_deliveries
   ADD COLUMN IF NOT EXISTS payload jsonb,
   ADD COLUMN IF NOT EXISTS idempotency_key text,
   ADD COLUMN IF NOT EXISTS dead_lettered_at timestamptz,
+  ADD COLUMN IF NOT EXISTS replayed_at timestamptz,
   ADD COLUMN IF NOT EXISTS replay_of uuid REFERENCES webhook_deliveries(id) ON DELETE SET NULL;
 
 -- Rows written before this migration have no stored payload, so they cannot be replayed. Their key
