@@ -1519,6 +1519,50 @@ the administrator pasted it, so metadata signing is not verified.
     signature check, because the mock's secret was scoped to the whole receiver rather than to the
     point the test declared it for.
 
+- **Self-service agent grants (R6-03, API only)**: a grant used to require a tenant administrator, so
+  every agent delegation needed somebody with management credentials. The account centre now offers
+  it to the account itself: `GET`/`POST /t/{tenant}/account/agent-grants` and
+  `DELETE …/{grant}`, on the session cookie.
+
+  **Self-service is structural.** There is no `account_id` member anywhere in the module — the
+  delegating account is whatever the cookie resolves to, so "approve a grant for somebody else" is
+  an argument that does not exist rather than a check that could be forgotten. `DELETE` looks the
+  grant up by `(grant, account)` and answers the same `404` for someone else's grant as for a
+  nonexistent one.
+
+  The invariant, and the two rounds it took to get right:
+
+  1. **First version read only `member_roles`.** That table is the *later* fine-grained mechanism;
+     `members.role` (`owner`/`admin`/`member`) is the original and authoritative one. On a fresh
+     tenant `member_roles` is empty, so an org **owner** looked like they held no scopes and the
+     endpoint refused the one account that obviously should be allowed. Found by running against a
+     real database, not by reading the code.
+  2. **The fix then over-corrected.** It let a privileged account delegate *anything* when the org
+     defined no roles, and verification promptly showed an owner approving `tools:admin` — which is
+     precisely the escalation this module exists to prevent. The corrected rule is the
+     **intersection of org-defined and account-held scopes**: owner/admin hold what the org defines,
+     member holds its `member_roles` union, and an org that defines nothing can delegate nothing. An
+     owner's *administrative* rank is not a delegated *scope*; the two are different systems, and
+     conflating them reopened the hole.
+
+  That second failure is worth stating plainly: the bug was in the check that was supposed to be the
+  security boundary, it passed compilation, and only an end-to-end run against a real tenant caught
+  it. It now has a unit test asserting the exact case (`an_owner_of_an_org_with_no_roles_may_delegate_nothing`).
+
+  Auditing keeps the two authorities distinguishable: approval appends `grant.approved` (not the
+  administrator path's `grant.created`), withdrawal appends `grant.revoked` with `"by":"account"`,
+  and `grants.created_by` is the account. Revoked grants stay in the list — the page is also the
+  record of what was once approved, and a withdrawal that vanished would be indistinguishable from
+  one that never happened.
+
+  Verified end to end on HK: approve `tools:read` → `201`; approve `tools:admin` → **`403`**;
+  unauthenticated → `401`; `?account_id=<someone-else>` → `201` but the grant belongs to the session
+  account; list shows revoked and active correctly; withdraw → `204`, again → `409`; `?active=true`
+  drops the withdrawn one.
+
+  **Not done**: the hosted consent page in `apps/auth-ui`. The API is complete and tested; R6-03's
+  acceptance says "the user approves on the hosted page", so the row stays partial.
+
 - **A data-subject export, and the audit gap it exposed (R10-02)**: `GET /t/{tenant}/account/export`
   returns the signed-in account's own data — `profile`, `sessions`, `authorized_apps` and
   `audit_references` — as one attachment with `no-store`.
@@ -1705,7 +1749,7 @@ the administrator pasted it, so metadata signing is not verified.
   than a state. Each was checked against the code before the row changed — `hooks.rs` for R8-03, the
   34 `dead_letter`/`replay` references in `webhooks.rs` for R8-04, and `audit-filters.test.ts`'s
   four-tier assertion for R7-01 — rather than inferred from the commit log. With R2-05, R8-07, R8-09
-  and R10-02 closed in this batch and R10-01 partial, the table stands at 28/77 implemented.
+  and R10-02 closed in this batch, and R6-03 and R10-01 partial, the table stands at 28/77 implemented.
 
 ## Not in these batches
 
