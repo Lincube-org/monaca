@@ -230,22 +230,45 @@ fn digest(bytes: &[u8]) -> [u8; 32] {
 mod tests {
     use super::*;
 
+    /// A well-formed event, built through the constructors rather than as a literal: typed ids are
+    /// a 26-character base32 suffix, so a hand-written `evt_<uuid>` is rejected — which is exactly
+    /// what a first draft of this test did, and the parser was right to refuse it.
+    fn fixture_event() -> AuditEvent {
+        use monaca_types::{AccountId, EventId, TenantId};
+        use time::OffsetDateTime;
+
+        AuditEvent {
+            id: EventId::from_uuid(
+                uuid::Uuid::parse_str("00000000-0000-7000-8000-000000000000").expect("uuid"),
+            ),
+            at: OffsetDateTime::from_unix_timestamp(1_767_225_600).expect("timestamp"),
+            action: "account.created".into(),
+            actor_chain: vec![monaca_audit::AuditActor::tenant(TenantId::from_uuid(
+                uuid::Uuid::parse_str("01890a5d-ac96-774b-bcce-b302099a8057").expect("uuid"),
+            ))],
+            subject: monaca_audit::AuditSubject {
+                subject_type: monaca_audit::AuditActorType::Account,
+                id: Some(
+                    AccountId::from_uuid(
+                        uuid::Uuid::parse_str("01890a5d-ac96-774b-bcce-b302099a8058").expect("uuid"),
+                    )
+                    .to_typed_string(),
+                ),
+            },
+            decision: monaca_audit::AuditDecision::Allow,
+            grant_id: None,
+            jti: None,
+            payload: json!({}),
+        }
+    }
+
     /// The hashing rule the manifest advertises must be the rule the crate implements — a manifest
     /// that documents the wrong algorithm is worse than one that documents none.
     #[test]
     fn the_advertised_algorithm_recomputes_a_real_digest() {
         use monaca_audit::{GENESIS_HASH, chain_hash, hash_hex};
 
-        let event: AuditEvent = serde_json::from_value(json!({
-            "id": "evt_00000000-0000-7000-8000-000000000000",
-            "at": "2026-01-01T00:00:00Z",
-            "action": "account.created",
-            "actor_chain": [{"type": "tenant", "id": "ten_00000000-0000-7000-8000-000000000000"}],
-            "subject": {"type": "account", "id": null},
-            "decision": "allow",
-            "payload": {},
-        }))
-        .expect("event parses");
+        let event = fixture_event();
 
         let expected = chain_hash(&GENESIS_HASH, &event).expect("hashes");
         // Recompute the way the manifest tells a third party to: JCS bytes of the event, prepended
@@ -268,16 +291,7 @@ mod tests {
     /// reuse the list endpoints' shape.
     #[test]
     fn a_record_omits_absent_chain_optional_members() {
-        let event: AuditEvent = serde_json::from_value(json!({
-            "id": "evt_00000000-0000-7000-8000-000000000000",
-            "at": "2026-01-01T00:00:00Z",
-            "action": "account.created",
-            "actor_chain": [{"type": "tenant", "id": "ten_00000000-0000-7000-8000-000000000000"}],
-            "subject": {"type": "account", "id": null},
-            "decision": "allow",
-            "payload": {},
-        }))
-        .expect("event parses");
+        let event = fixture_event();
         let value = serde_json::to_value(&event).expect("serializes");
         assert!(
             value.get("grant_id").is_none(),
