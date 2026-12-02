@@ -472,6 +472,10 @@ impl From<monaca_store::StoreError> for ApiError {
                     "sso connector" => kinds::SSO_CONNECTOR_EXISTS,
                     "sso email domain" => kinds::SSO_DOMAIN_TAKEN,
                     "org role" => kinds::ORG_ROLE_EXISTS,
+                    // A second enabled hook at one point is a state conflict, not a name clash:
+                    // the caller named no conflicting identifier, they asked for a state the
+                    // schema forbids.
+                    "hook" => kinds::STATE_CONFLICT,
                     _ => kinds::USERNAME_TAKEN,
                 };
                 ApiError::problem(kind, format!("{entity} is already taken"))
