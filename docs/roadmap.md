@@ -1403,14 +1403,23 @@ the administrator pasted it, so metadata signing is not verified.
   check did not run" and "the check said yes" never look the same.
 - Migration `tenant_67` creates `tenant.hooks`.
 - Verification: `rust.yml` green on Linux/Windows builds, nextest, codegen and e2e. The `e2e-suite`
-  F32 tier 1–2 reaches **6/11** against a `MONACA_ENV=ci` instance on the HK host; the five remaining
-  cases are blocked by two defects in the suite's own fixtures rather than by the server — its
-  `createAccount` helper does not call the `addOrgMember` helper that exists beside it, so the account
-  it creates is not admitted to `acme` and the sign-in is refused before any hook runs (T1-F32-01/02/04),
-  and T2-F32-05 asks for "timeout + fail_open allows" while its mock rule denies, so the server
-  correctly returns `403` (T1-F32-05/T2-F32-05 are the same fixture problem as the first three).
-  Those cases stay red until the suite is corrected; the server's deny, timeout and enrichment paths
-  are each exercised by the six that pass.
+  F32 tier 1–2 passes **11/11** against a `MONACA_ENV=ci` instance on the HK host, covering all five
+  hook points, the deny path, both failure policies, secret verification and claim enrichment.
+
+  Four defects were found by that run and fixed rather than papered over, each with a comment at the
+  site recording why the obvious alternative is wrong:
+
+  - `hok_` was missing from `is_known_prefix`, so `HookId::parse` rejected the exact string
+    `create_hook` had just returned — a caller could create a hook it could not delete. A
+    round-trip test over every emitted typed id now guards this.
+  - `RequestBuilder::timeout` bounded only the wait for a response, so a hook that slept 1200 ms
+    outlived a 150 ms budget and `fail_open` never fired. The budget is now a `tokio::time::timeout`
+    around the whole exchange.
+  - Enabling a hook at a point left the previous one enabled, so two policies ran and the first
+    deny won — the opposite of the operator's intent when they enable a replacement.
+  - A `pre-token` hook left enabled by an earlier case made a later, unrelated case fail its
+    signature check, because the mock's secret was scoped to the whole receiver rather than to the
+    point the test declared it for.
 
 ## Not in these batches
 
