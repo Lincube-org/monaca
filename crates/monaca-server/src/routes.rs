@@ -1571,13 +1571,16 @@ pub struct VersionResponse {
 mod tests {
     use super::*;
 
-    /// How many operations in the generated document carry a response schema.
+    /// How many operations in the full document — the generated one plus the `SURFACE` overlay —
+    /// carry a response schema.
     ///
-    /// `R8-09` asks for full response coverage. The count is asserted as a floor rather than an
-    /// exact value so adding an endpoint without a schema fails this test instead of silently
-    /// lowering the ratio, while filling one in only ever raises it.
+    /// The overlay is included on purpose. `openapi_document()` alone sees only the operations
+    /// `utoipa` derived from `#[utoipa::path]`, which is exactly the set that already has a schema;
+    /// measuring over it would report a flattering ratio and hide the overlay's operations, which
+    /// are the ones without one. `> 0` here means R8-09 is measured over everything the document
+    /// publishes.
     fn operations_with_response_schema() -> (usize, usize) {
-        let document = serde_json::to_value(openapi_document()).expect("the document serializes");
+        let document = openapi_value();
         let mut with_schema = 0usize;
         let mut total = 0usize;
         let Some(paths) = document.get("paths").and_then(serde_json::Value::as_object) else {
@@ -1612,15 +1615,127 @@ mod tests {
         (with_schema, total)
     }
 
+    /// Every `(path, method)` the document publishes, sorted, with the method normalised.
+    fn documented_operations() -> Vec<(String, String)> {
+        let document = openapi_value();
+        let mut out = Vec::new();
+        let Some(paths) = document.get("paths").and_then(serde_json::Value::as_object) else {
+            return out;
+        };
+        for (path, operations) in paths {
+            let Some(operations) = operations.as_object() else {
+                continue;
+            };
+            for method in operations.keys() {
+                if matches!(method.as_str(), "get" | "post" | "put" | "patch" | "delete") {
+                    out.push((path.clone(), method.clone()));
+                }
+            }
+        }
+        out.sort();
+        out
+    }
+
+    /// Every `(path, method)` the router declares in `SURFACE`, sorted.
+    fn declared_operations() -> Vec<(String, String)> {
+        let mut out = Vec::new();
+        for (path, methods, _) in SURFACE {
+            for method in *methods {
+                out.push(((*path).to_owned(), (*method).to_owned()));
+            }
+        }
+        out.sort();
+        out
+    }
+
     #[test]
     fn the_documented_response_schema_coverage_never_regresses() {
         let (with_schema, total) = operations_with_response_schema();
         assert!(total > 0, "the document must describe at least one operation");
         // The floor tracks the operations that already carry a schema; raising it is the point of
-        // R8-09. A new endpoint with no schema lowers the ratio and must be justified here.
+        // R8-09. It is measured over the **whole** published surface (generated + overlay), so an
+        // overlay-only operation counts against it — that is what makes it a floor and not a
+        // formality. 22% is the value when the measurement was widened to the whole surface;
+        // filling in a schema only ever raises it, adding an endpoint without one must be
+        // justified here.
         assert!(
-            with_schema * 100 >= total * 20,
+            with_schema * 100 >= total * 22,
             "response schema coverage fell to {with_schema}/{total}; R8-09 requires it to climb"
+        );
+    }
+
+    /// The drift check R8-09's acceptance names: **every operation the router declares is
+    /// documented**.
+    ///
+    /// The older spot check asserted thirteen hand-picked paths, which cannot notice the failure it
+    /// exists to catch — a route added to `SURFACE` and forgotten everywhere else. Comparing the
+    /// whole declared set against the document does, and the message names the missing pairs.
+    ///
+    /// The check is deliberately one-directional. `SURFACE` lists the operations that are
+    /// documented *by overlay* — a summary and a placeholder response. The typed slice
+    /// (`/healthz`, `/version`, `/metrics`, `/v1/rate-limits`, and the annotated management
+    /// operations such as `/v1/clients` and `/v1/hooks`) is documented from its `#[utoipa::path]`
+    /// attributes and is not in `SURFACE` at all, so demanding the reverse direction would fail on
+    /// every correctly annotated endpoint. `every_documented_operation_declares_at_least_one_response`
+    /// covers the other side: everything published answers with something.
+    #[test]
+    fn every_declared_operation_is_documented() {
+        let documented = documented_operations();
+        let declared = declared_operations();
+
+        let undocumented: Vec<_> = declared
+            .iter()
+            .filter(|op| !documented.contains(op))
+            .collect();
+        assert!(
+            undocumented.is_empty(),
+            "these mounted operations are missing from the OpenAPI document: {undocumented:?}"
+        );
+
+        // A duplicate in SURFACE would make the set comparison pass while the router still mounts
+        // one of them — the drift this test exists to prevent, one level down.
+        let mut unique = declared.clone();
+        unique.dedup();
+        assert_eq!(
+            unique.len(),
+            declared.len(),
+            "SURFACE lists the same path and method twice"
+        );
+    }
+
+    /// Every documented operation answers with at least one response, even the overlay's ones.
+    ///
+    /// The overlay writes a placeholder `200` with a description and no body. That is a documented
+    /// gap, not a missing operation: a client generator can still emit a method, it just cannot
+    /// type the result. This pins the weaker invariant that the operation describes *something*, so
+    /// a future edit cannot drop the placeholder and leave an operation with no responses at all.
+    #[test]
+    fn every_documented_operation_declares_at_least_one_response() {
+        let document = openapi_value();
+        let mut offenders: Vec<String> = Vec::new();
+        if let Some(paths) = document.get("paths").and_then(serde_json::Value::as_object) {
+            for (path, operations) in paths {
+                let Some(operations) = operations.as_object() else {
+                    continue;
+                };
+                for (method, operation) in operations {
+                    if !matches!(method.as_str(), "get" | "post" | "put" | "patch" | "delete") {
+                        continue;
+                    }
+                    let responses = operation
+                        .get("responses")
+                        .and_then(serde_json::Value::as_object)
+                        .map(|r| r.len())
+                        .unwrap_or(0);
+                    if responses == 0 {
+                        offenders.push(format!("{method} {path}"));
+                    }
+                }
+            }
+        }
+        assert!(
+            offenders.is_empty(),
+            "operations with no documented response: {offenders:?}"
         );
     }
 

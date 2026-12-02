@@ -513,6 +513,13 @@
             },
             "type": "array"
           },
+          "custom_css": {
+            "description": "Application CSS for the hosted page.\n\nSettable at creation, not only by a follow-up PATCH: an application that ships with its own\nlook is the normal case, and forcing two round trips meant a client created for its styling\nsilently had none.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "is_third_party": {
             "description": "A third-party application must show the consent screen.",
             "type": "boolean"
@@ -628,6 +635,46 @@
           "display_name",
           "client_id",
           "client_secret"
+        ],
+        "type": "object"
+      },
+      "CreateHookBody": {
+        "description": "`POST /v1/hooks` body.",
+        "properties": {
+          "enabled": {
+            "description": "Whether the hook runs. Defaults to `true`.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "fail_policy": {
+            "description": "`fail_closed` (default) or `fail_open`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "hook_point": {
+            "description": "One of `pre-sign-in`, `post-sign-in`, `pre-sign-up`, `post-sign-up`, `pre-token`.",
+            "type": "string"
+          },
+          "timeout_ms": {
+            "description": "The wait budget in milliseconds, 50–10000. Defaults to 2000.",
+            "format": "int32",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "url": {
+            "description": "Absolute http(s) endpoint.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "hook_point",
+          "url"
         ],
         "type": "object"
       },
@@ -1921,6 +1968,41 @@
             },
             "type": [
               "array",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "UpdateHookBody": {
+        "description": "`PATCH /v1/hooks/{hook}` body. At least one member is required.",
+        "properties": {
+          "enabled": {
+            "description": "Pause or resume.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "fail_policy": {
+            "description": "A new failure policy.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "timeout_ms": {
+            "description": "A new wait budget.",
+            "format": "int32",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "url": {
+            "description": "A new endpoint.",
+            "type": [
+              "string",
               "null"
             ]
           }
@@ -3745,6 +3827,118 @@
         "summary": "One email template"
       }
     },
+    "/v1/hooks": {
+      "get": {
+        "operationId": "list_hooks",
+        "responses": {
+          "200": {
+            "description": "Every hook, grouped by point."
+          }
+        },
+        "summary": "List synchronous hooks",
+        "tags": [
+          "management"
+        ]
+      },
+      "post": {
+        "operationId": "create_hook",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateHookBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "The hook, plus its one-time secret when one was minted."
+          },
+          "400": {
+            "description": "An unknown point, a non-http url, an out-of-range budget or an unknown policy."
+          },
+          "409": {
+            "description": "A hook is already enabled at this point."
+          }
+        },
+        "summary": "Create a synchronous hook",
+        "tags": [
+          "management"
+        ]
+      }
+    },
+    "/v1/hooks/{hook}": {
+      "delete": {
+        "operationId": "delete_hook",
+        "parameters": [
+          {
+            "description": "The hok_ id",
+            "in": "path",
+            "name": "hook",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted."
+          },
+          "404": {
+            "description": "No such hook."
+          }
+        },
+        "summary": "Delete a synchronous hook",
+        "tags": [
+          "management"
+        ]
+      },
+      "patch": {
+        "operationId": "update_hook",
+        "parameters": [
+          {
+            "description": "The hok_ id",
+            "in": "path",
+            "name": "hook",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateHookBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The updated hook."
+          },
+          "400": {
+            "description": "No field present, or a malformed one."
+          },
+          "404": {
+            "description": "No such hook."
+          },
+          "409": {
+            "description": "Enabling it would put two hooks at one point."
+          }
+        },
+        "summary": "Update a synchronous hook",
+        "tags": [
+          "management"
+        ]
+      }
+    },
     "/v1/me": {
       "get": {
         "operationId": "get_me",
@@ -5097,6 +5291,16 @@
         "summary": "One webhook"
       }
     },
+    "/v1/webhooks/{webhook}/dead-letters": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "See docs/contracts/m0.md for the body."
+          }
+        },
+        "summary": "Webhook dead letters awaiting replay"
+      }
+    },
     "/v1/webhooks/{webhook}/deliveries": {
       "get": {
         "responses": {
@@ -5105,6 +5309,16 @@
           }
         },
         "summary": "Webhook deliveries"
+      }
+    },
+    "/v1/webhooks/{webhook}/deliveries/{delivery}/replay": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "See docs/contracts/m0.md for the body."
+          }
+        },
+        "summary": "Replay one webhook dead letter"
       }
     },
     "/v1/webhooks/{webhook}/secret": {

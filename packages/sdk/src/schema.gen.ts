@@ -3315,6 +3315,42 @@ export interface paths {
         };
         trace?: never;
     };
+    "/v1/hooks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List synchronous hooks */
+        get: operations["list_hooks"];
+        put?: never;
+        /** Create a synchronous hook */
+        post: operations["create_hook"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/hooks/{hook}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete a synchronous hook */
+        delete: operations["delete_hook"];
+        options?: never;
+        head?: never;
+        /** Update a synchronous hook */
+        patch: operations["update_hook"];
+        trace?: never;
+    };
     "/v1/me": {
         parameters: {
             query?: never;
@@ -5084,6 +5120,40 @@ export interface paths {
         };
         trace?: never;
     };
+    "/v1/webhooks/{webhook}/dead-letters": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Webhook dead letters awaiting replay */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description See docs/contracts/m0.md for the body. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/webhooks/{webhook}/deliveries": {
         parameters: {
             query?: never;
@@ -5112,6 +5182,40 @@ export interface paths {
         };
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/webhooks/{webhook}/deliveries/{delivery}/replay": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Replay one webhook dead letter */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description See docs/contracts/m0.md for the body. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
         delete?: never;
         options?: never;
         head?: never;
@@ -5367,6 +5471,14 @@ export interface components {
             client_id: string;
             /** @description Browser origins that may call the tenant's protocol endpoints from this application. */
             cors_allowed_origins?: string[];
+            /**
+             * @description Application CSS for the hosted page.
+             *
+             *     Settable at creation, not only by a follow-up PATCH: an application that ships with its own
+             *     look is the normal case, and forcing two round trips meant a client created for its styling
+             *     silently had none.
+             */
+            custom_css?: string | null;
             /** @description A third-party application must show the consent screen. */
             is_third_party?: boolean;
             /** @description `public` (no secret, PKCE only) or `confidential` (`client_secret_basic`). */
@@ -5404,6 +5516,22 @@ export interface components {
             token_url?: string | null;
             /** @description The provider's userinfo endpoint; required for `generic`. */
             userinfo_url?: string | null;
+        };
+        /** @description `POST /v1/hooks` body. */
+        CreateHookBody: {
+            /** @description Whether the hook runs. Defaults to `true`. */
+            enabled?: boolean | null;
+            /** @description `fail_closed` (default) or `fail_open`. */
+            fail_policy?: string | null;
+            /** @description One of `pre-sign-in`, `post-sign-in`, `pre-sign-up`, `post-sign-up`, `pre-token`. */
+            hook_point: string;
+            /**
+             * Format: int32
+             * @description The wait budget in milliseconds, 50–10000. Defaults to 2000.
+             */
+            timeout_ms?: number | null;
+            /** @description Absolute http(s) endpoint. */
+            url: string;
         };
         /** @description The body of `POST /v1/orgs`. */
         CreateOrgBody: {
@@ -5920,6 +6048,20 @@ export interface components {
             link_policy?: string | null;
             /** @description Scopes; generic connectors only. */
             scopes?: string[] | null;
+        };
+        /** @description `PATCH /v1/hooks/{hook}` body. At least one member is required. */
+        UpdateHookBody: {
+            /** @description Pause or resume. */
+            enabled?: boolean | null;
+            /** @description A new failure policy. */
+            fail_policy?: string | null;
+            /**
+             * Format: int32
+             * @description A new wait budget.
+             */
+            timeout_ms?: number | null;
+            /** @description A new endpoint. */
+            url?: string | null;
         };
         /** @description The body of `PATCH /v1/orgs/{org}`. */
         UpdateOrgBody: {
@@ -6646,6 +6788,134 @@ export interface operations {
             };
             /** @description No such connector. */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    list_hooks: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Every hook, grouped by point. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    create_hook: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateHookBody"];
+            };
+        };
+        responses: {
+            /** @description The hook, plus its one-time secret when one was minted. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An unknown point, a non-http url, an out-of-range budget or an unknown policy. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description A hook is already enabled at this point. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    delete_hook: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The hok_ id */
+                hook: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No such hook. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    update_hook: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The hok_ id */
+                hook: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateHookBody"];
+            };
+        };
+        responses: {
+            /** @description The updated hook. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No field present, or a malformed one. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No such hook. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Enabling it would put two hooks at one point. */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
