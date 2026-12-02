@@ -1519,9 +1519,50 @@ the administrator pasted it, so metadata signing is not verified.
     signature check, because the mock's secret was scoped to the whole receiver rather than to the
     point the test declared it for.
 
+- **Requirement rows reconciled with reality.** Four rows in `docs/requirements.md` described work
+  that already existed, so a reader planning from the table would have re-scoped it. R8-03 (sync
+  hooks) and R8-04 (webhook dead letters and replay) were both closed in this batch but still read
+  "M2 计划" and "失败即弃"; R7-01 (the console audit page) read "只读 org 链" while `AuditPage.vue`
+  has carried both scopes, filters, cursor pagination, verification and the read-only/write tier
+  split for some time; R13-04 was implemented but its status column still held a sentence rather
+  than a state. Each was checked against the code before the row changed — `hooks.rs` for R8-03, the
+  34 `dead_letter`/`replay` references in `webhooks.rs` for R8-04, and `audit-filters.test.ts`'s
+  four-tier assertion for R7-01 — rather than inferred from the commit log. The table now stands at
+  25/77 implemented.
+
 ## Not in these batches
 
 Consent/interaction storage beyond the three state tables, Redis-backed rate limiting (the
 database counter is the M0 shared gate), WAL/PITR, KMS-backed KEK, KMS key rotation. Per-IP
 limiting and a console UI for rate-limit configuration moved into Batch F above. The rest are
 either follow-ups to B/C or require infrastructure decisions outside this repository.
+
+### Deferred with a reason: the wasm build of `monaca-core` (R8-08)
+
+R8-08 asks for a wasm build of the verifier for edge and browser use, verified by differential test
+against the napi build. It is the one Batch S item left, and it was assessed rather than attempted
+blind, because it cannot be built on the development machine (no Rust toolchain, §2) and each CI
+attempt costs a full round trip.
+
+What the assessment found, so the next attempt starts from fact:
+
+- `monaca-core` verifies with `jsonwebtoken` on the **`rust_crypto`** backend, not `ring`, so the
+  signature path itself is wasm-compatible. That was the main thing to check and it is fine.
+- The obstacle is `monaca-types`: it generates UUIDv7 with `Uuid::now_v7()`, which needs `getrandom`.
+  Under `wasm32-wasip1` that requires an explicit backend (`--cfg getrandom_backend="wasm_js"` for
+  getrandom 0.3, or the `js` feature on 0.2). The napi-rs v3 CLI is documented to set this, but it
+  has to be confirmed against the pinned version rather than assumed.
+- The napi-rs wasm target also pulls `@napi-rs/wasm-runtime` at load time (installed here as a
+  devDependency at 1.2.5; it brings `@emnapi/*`). The hand-written loader in
+  `packages/core/index.js` — which exists because the binaries are CI artifacts, §2.4, not npm
+  packages — would need a wasm branch that instantiates through that runtime instead of
+  `require`-ing a `.node`.
+
+So R8-08 is not blocked by the crypto, it is blocked by build plumbing that has to be iterated in
+CI. It stays P2 and last, behind the P0/P1 items in this batch, on the grounds that an unverifiable
+build attempt is a worse use of a round than a verifiable one. When it is picked up, the shape is:
+a `wasm` job in `rust.yml` running `napi build --target wasm32-wasip1`, the artifact added to
+`scripts/fetch-native.ts`, a wasm branch in the loader, and the existing differential test in
+`packages/core/test/core.test.ts` extended to assert napi-vs-wasm agreement on the same token
+corpus it already uses against `jose`.
+

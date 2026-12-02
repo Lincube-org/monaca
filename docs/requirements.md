@@ -161,7 +161,7 @@
 
 | 编号 | 需求 | 现状与证据 | 优先级 | 验收要点 |
 |---|---|---|---|---|
-| R7-01 | 租户审计链控制台页面 | API 已有（`GET /v1/audit`），控制台审计页只读 org 链（`apps/console/src/pages/AuditPage.vue:24`） | P0(廉价) | 租户链过滤/分页/校验可视化；负向：read 角色无写控件 |
+| R7-01 | 租户审计链控制台页面 | **已实现**：`AuditPage.vue` 双 scope（`org` → `/v1/orgs/{org}/audit` + `/verify`；`tenant` → `/v1/audit` 带 `action`/`action_prefix`/`actor`/`subject`/`from`/`to` 过滤与 `total`/`head` 遥测），游标分页、过滤校验（非法时间戳/倒置窗口/超长）、`useVerifyAudit` 校验可视化；`canRead`/`canWrite` 分档，read 角色只显示只读提示无写控件（`audit-filters.test.ts` 覆盖四档分档） | P0(廉价) | 租户链过滤/分页/校验可视化；负向：read 角色无写控件。**已关闭** |
 | R7-02 | 只读角色守卫覆盖全部页面 | roadmap 自认：仅部分页面应用，其余靠服务端 403 | P1 | 逐页快照断言无写控件；服务端 403 仍兜底 |
 | R7-03 | Grants 页资源选择去硬编码 | **已实现**：`GrantsPage.vue` 改由 `useResources` 动态拉取 `GET /v1/resources`，`DEMO_RESOURCE` 常量已移除；零资源时禁止创建并给出跳转 CTA | P1 | 无资源时明确空态；切换资源后 grant 正确创建。**已关闭** |
 | R7-04 | BFF 管理 tier 实时刷新 | 登录时缓存 tier，降权后 UI 滞后到下次登录（roadmap known limit；服务端已即时） | P2 | 降权→UI 在不重新登录的情况下收敛 |
@@ -173,8 +173,8 @@
 |---|---|---|---|---|
 | R8-01 | SDK agent helpers（签 private_key_jwt、换委托 token） | 已实现（`packages/sdk/src/agent.ts` 导出 `signClientAssertion` / `exchangeAgentToken`，Rust 端补齐 RFC 7523 可选 `client_id` 与 `tenant_58` `jti` 防重放） | P0(承诺兑现) | helper 走通 M0 验收③；与 Rust 端差分测试 |
 | R8-02 | 框架适配器 `@monaca/node`、`@monaca/vue` 可嵌入组件 | **已实现**：`packages/node` 提供 `createMonacaAuth` + 单一 `handler`（`Request → Response`，Node 20+/Bun/Deno/Hono/Next 通用），签名/iss/aud/exp/nonce 全验证、AES-GCM 密封会话 cookie、刷新与 `requireSession` 返回型 401；`packages/vue` 提供 `useMonacaAuth` 与 `createAuthGuard`，access token 只留内存、refresh 存 sessionStorage。61 + 18 测试全绿，`web.yml` 通过 | P1 | 示例应用 10 行内完成接入。**已关闭** |
-| R8-03 | 同步 hooks（Actions：登录前/后、注册前/后扩展点） | M2 计划；kernel 现状仅模块路由 | P1 | hook 超时预算与失败策略可配；负向：hook 拒绝能阻断流程 |
-| R8-04 | webhook 异步队列 + 死信重放 | 同步重试共 3 次（`crates/monaca-server/src/webhooks.rs:86` MAX_ATTEMPTS=3），失败即弃 | P1 | 失败入死信、可重放；负向：重放不产生重复副作用（幂等键） |
+| R8-03 | 同步 hooks（Actions：登录前/后、注册前/后扩展点） | **已实现**：`POST/GET/PATCH/DELETE /v1/hooks`，五个扩展点（`pre-sign-in`/`post-sign-in`/`pre-sign-up`/`post-sign-up`/`pre-token`），`timeout_ms` 50–10000 有界、`fail_policy` 默认 `fail_closed`、每点可多 hook 按创建顺序串行、首个 deny 中止；出站带 `Authorization: Bearer` + `X-Monaca-Hook-Secret` + `X-Monaca-Signature`（HMAC-SHA256）；`pre-token` 可注入 `id_token_claims`/`access_token_claims`（保留声明被丢弃而非覆盖）。迁移 `tenant_67`。F32 tier1–2 11/11 通过 | P1 | hook 超时预算与失败策略可配；负向：hook 拒绝能阻断流程。**已关闭** |
+| R8-04 | webhook 异步队列 + 死信重放 | **已实现**：投递耗尽三次后入**死信**并保留 payload，`GET /v1/webhooks/{webhook}/dead-letters` 是待办清单，`POST .../deliveries/{delivery}/replay` 原样重发而非按审计行重渲染；每次投递携带稳定 `X-Monaca-Delivery-Id`（body 里同时是 `idempotency_key`），投递行按 `(webhook_id, idempotency_key)` upsert；重放用 `replayed_at IS NULL` 原子占位。迁移 `tenant_66`。F31 tier1–2 10/10 通过 | P1 | 失败入死信、可重放；负向：重放不产生重复副作用（幂等键）。**已关闭** |
 | R8-05 | 按租户品牌化托管页（logo/主题色/自定义 CSS 边界） | **已实现**：`branding` 表承载 display_name / light+dark logo / favicon / 主题色 / 条款与隐私链接 / 客服邮箱 / 官网 / `custom_css`，托管页经 `brandStyle()` 派生 4 个品牌变量、写入 favicon、暗色 logo 走 `prefers-color-scheme`；per-client CSS 经 `?client_id=` 覆盖且 `POST /v1/clients` 现可设置（此前该字段被静默丢弃）。**注入边界**：`validate_custom_css` 拒绝 `@import` / `url(` / `@font-face` / `expression(` / `javascript:` / `-moz-binding` / `behavior:` / `</style`，理由写明「登录页 URL 携带 interaction id 与 code，`url()` 即外泄原语」；DCR 匿名注册者不得设置 CSS。F33 tier1–2 10/10 通过 | P1 | 租户品牌生效；负向：CSS 注入边界。**已关闭** |
 | R8-06 | 托管页前端多语言字典 | **已实现**：`spec/i18n/{en,zh-CN}.json` 各 303 键，服务端 `include_str!` 内嵌，`GET /t/{tenant}/sign-in-copy` 以「内置表打底 + 租户覆盖叠加」返回；`?lang=zh` / `zh-Hans-CN` / 裸 `zh` 均归一到 `zh-cn`，`zh-hant` 永不被简体表应答；缺词回落内置表故不露 key。`bun scripts/i18n-check.ts` 守卫 en.json 与 UI 内联字典的一致性并接入 `web.yml` | P1 | zh-cn 完整字典；负向：缺词回落 en 且不露 key。**已关闭** |
 | R8-07 | 文档站（接入指南、协议参考、agent 教程） | M2 计划，无 | P1 | 新开发者按文档自助走通 R1-01 全流程 |
@@ -228,7 +228,7 @@
 | R13-01 | README 状态停留在"M0 walk-through complete" | **已实现**：`README.md` 状态行现为「M0 + hardening batches A–N & Batch O complete; Batch P underway」 | 更新状态与能力摘要 |
 | R13-02 | roadmap 称 SAML SLO 未实现 | roadmap SAML 节 "Known limits"；实际 `saml.rs:343,366` 已实现双绑定 SLO | 更正 roadmap |
 | R13-03 | roadmap 批次 B 宣称 OTLP 导出 | crates 内 `otlp` 零匹配 | 更正为"未实现"或补实现（R11-02） |
-| R13-04 | README 宣称 SDK 含 agent helpers | 已补齐实现（`packages/sdk/src/agent.ts`）并同步 README/契约 | 随 R8-01 关闭 |
+| R13-04 | README 宣称 SDK 含 agent helpers | **已实现**：`packages/sdk/src/agent.ts` 导出 `signClientAssertion` / `exchangeAgentToken`，README 与契约已同步 | 随 R8-01 | 与 R8-01 一并验收。**已关闭** |
 | R13-05 | discovery 虚标 front-channel logout | **已实现**：`discovery.rs` 返回 `false` 并有断言锁定 | 见 R1-03（已关闭） |
 | R13-06 | 架构布局中的 threat-model.md 缺失、adr/ 空 | **已实现**：两者均已存在（ADR 0001–0005） | 见 R10-03（已关闭） |
 
