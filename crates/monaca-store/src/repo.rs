@@ -5385,6 +5385,7 @@ impl Store {
         post_logout_redirect_uris: &[String],
         cors_allowed_origins: &[String],
         is_third_party: bool,
+        custom_css: Option<&str>,
     ) -> Result<ClientRow, StoreError> {
         let pool = self.tenant_pool(&tenant.db_name).await?;
         let mut tx = pool.begin().await?;
@@ -5406,8 +5407,8 @@ impl Store {
         let row = sqlx::query_as::<_, ClientRow>(
             "INSERT INTO tenant.clients
                (id, client_id, name, kind, secret_hash, token_auth_method, jwks, scopes,
-                post_logout_redirect_uris, cors_allowed_origins, is_third_party)
-             VALUES ($1,$2,$3,$4,$5,$6,NULL,$7,$8,$9,$10)
+                post_logout_redirect_uris, cors_allowed_origins, is_third_party, custom_css)
+             VALUES ($1,$2,$3,$4,$5,$6,NULL,$7,$8,$9,$10,$11)
              RETURNING id, client_id, name, kind, secret_hash, token_auth_method, jwks, custom_css,
                        cors_allowed_origins, scopes, is_third_party, created_at",
         )
@@ -5421,6 +5422,7 @@ impl Store {
         .bind(post_logout_redirect_uris)
         .bind(cors_allowed_origins)
         .bind(is_third_party)
+        .bind(custom_css)
         .fetch_one(&mut *tx)
         .await
         .map_err(|err| unique_conflict(err, "client"))?;

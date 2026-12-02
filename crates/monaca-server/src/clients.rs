@@ -48,6 +48,12 @@ pub struct CreateClientBody {
     /// A third-party application must show the consent screen.
     #[serde(default)]
     pub is_third_party: bool,
+    /// Application CSS for the hosted page.
+    ///
+    /// Settable at creation, not only by a follow-up PATCH: an application that ships with its own
+    /// look is the normal case, and forcing two round trips meant a client created for its styling
+    /// silently had none.
+    pub custom_css: Option<String>,
 }
 
 /// The body of `PATCH /v1/clients/{client}`; absent fields are left alone.
@@ -123,6 +129,14 @@ pub async fn create_client(
     let post_logout_redirect_uris =
         normalise_uris(&body.post_logout_redirect_uris, "post_logout_redirect_uris")?;
     let cors_allowed_origins = normalise_origins(&body.cors_allowed_origins)?;
+    let custom_css = match body.custom_css.as_deref() {
+        Some(css) => {
+            let css = css.trim();
+            validate_custom_css(css)?;
+            Some(css.to_owned())
+        }
+        None => None,
+    };
 
     let row = state
         .store
@@ -138,6 +152,7 @@ pub async fn create_client(
             &post_logout_redirect_uris,
             &cors_allowed_origins,
             body.is_third_party,
+            custom_css.as_deref(),
         )
         .await?;
 

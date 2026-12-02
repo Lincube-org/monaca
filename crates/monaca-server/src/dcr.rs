@@ -252,6 +252,12 @@ pub async fn register(
             &validated.post_logout_redirect_uris,
             &[],
             false,
+            // A dynamically registered client gets no hosted-page CSS. RFC 7591 registration is
+            // open to anyone the tenant's policy admits, and the CSS appears on the *tenant's*
+            // sign-in page — letting an anonymous registrant restyle it is an attack on every user
+            // of the tenant, not a preference of the registrant. An administrator sets it later
+            // with PATCH /v1/clients/{client}.
+            None,
         )
         .await
         .map_err(|err| match err {
