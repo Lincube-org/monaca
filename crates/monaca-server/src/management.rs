@@ -1692,6 +1692,7 @@ pub async fn update_sign_in_experience(
             body.password_min_character_types,
             body.password_reject_user_info,
             body.password_reject_repetition_and_sequence,
+            body.password_reject_breached,
             rejected_words,
             body.session_ttl_secs,
             session_idle_timeout_secs,
@@ -1710,7 +1711,6 @@ pub async fn update_sign_in_experience(
             username_reserved_words,
             body.sign_up_profile_fields,
             body.phone_sign_in_enabled,
-            body.password_reject_breached,
         )
         .await?;
     let captcha = body.captcha.as_ref();
