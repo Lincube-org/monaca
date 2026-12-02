@@ -7743,7 +7743,7 @@ impl Store {
         secret_enc: Option<&[u8]>,
     ) -> Result<Option<HookRow>, StoreError> {
         let pool = self.tenant_pool(&tenant.db_name).await?;
-        Ok(sqlx::query_as::<_, HookRow>(
+        sqlx::query_as::<_, HookRow>(
             "UPDATE tenant.hooks
              SET url = COALESCE($2, url),
                  enabled = COALESCE($3, enabled),
@@ -7763,7 +7763,7 @@ impl Store {
         .bind(secret_enc)
         .fetch_optional(&pool)
         .await
-        .map_err(|err| unique_conflict(err, "hook")))
+        .map_err(|err| unique_conflict(err, "hook"))
     }
 
     /// Delete a hook, returning whether one existed.
