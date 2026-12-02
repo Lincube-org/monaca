@@ -337,8 +337,9 @@ pub async fn create_hook(
     let enabled = body.enabled.unwrap_or(true);
 
     // A secret is always minted: a hook that cannot authenticate its caller is a hook anybody can
-    // forge, and an operator who does not need it can ignore the returned value.
-    let secret = generate_challenge();
+    // forge, and an operator who does not need it can ignore the returned value. It is hex rather
+    // than raw bytes because it travels in a header, and a header value must be printable ASCII.
+    let secret = hex(&generate_challenge());
     let sealed = seal(&state.tenant_dek(&tenant)?, secret.as_bytes()).map_err(ApiError::internal)?;
 
     let row = state
@@ -521,6 +522,16 @@ fn parse_hook_id(raw: &str) -> Result<Uuid, ApiError> {
     HookId::parse(raw)
         .map(|id| id.uuid())
         .map_err(|_| ApiError::problem(kinds::INVALID_REQUEST, "not a hook id"))
+}
+
+/// Lowercase hex, so a random secret is safe to put in a header.
+fn hex(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        use std::fmt::Write as _;
+        let _ = write!(out, "{byte:02x}");
+    }
+    out
 }
 
 fn check_point(raw: &str) -> Result<&str, ApiError> {

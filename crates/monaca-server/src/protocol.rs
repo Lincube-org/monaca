@@ -817,7 +817,7 @@ pub(crate) async fn finish_sign_in(
         crate::hooks::HookContext {
             point: "pre-sign-in",
             tenant: tenant.slug.clone(),
-            email: Some(account.email.clone()),
+            email: Some(account.primary_email.clone()),
             account_id: Some(account.account_id().to_typed_string()),
             client_id: Some(interaction.client_id.clone()),
             scopes: interaction.scopes.clone(),
@@ -1046,7 +1046,7 @@ async fn complete_sign_in(
         crate::hooks::HookContext {
             point: "post-sign-in",
             tenant: tenant.slug.clone(),
-            email: Some(account.email.clone()),
+            email: Some(account.primary_email.clone()),
             account_id: Some(account.account_id().to_typed_string()),
             client_id: Some(interaction.client_id.clone()),
             scopes: interaction.scopes.clone(),
@@ -3855,7 +3855,7 @@ async fn authorization_code_grant(
         crate::hooks::HookContext {
             point: "pre-token",
             tenant: tenant.slug.clone(),
-            email: Some(account.email.clone()),
+            email: Some(account.primary_email.clone()),
             account_id: Some(account.account_id().to_typed_string()),
             client_id: Some(client.client_id.clone()),
             scopes: granted_scope
