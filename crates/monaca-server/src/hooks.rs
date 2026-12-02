@@ -635,9 +635,17 @@ fn hook_json(row: &HookRow) -> Value {
     })
 }
 
+/// Accept either the typed id the API emits (`hok_…`) or a bare uuid.
+///
+/// The typed form is what the API returns and what an operator copies, so it is the normal path.
+/// A bare uuid is accepted because a client that stored the id before the typed form existed, or
+/// that strips prefixes when building a path, is still addressing the same row; refusing it would
+/// be a gratuitous incompatibility rather than a safety property.
 fn parse_hook_id(raw: &str) -> Result<Uuid, ApiError> {
-    HookId::parse(raw)
-        .map(|id| id.uuid())
+    if let Ok(id) = HookId::parse(raw) {
+        return Ok(id.uuid());
+    }
+    Uuid::parse_str(raw)
         .map_err(|_| ApiError::problem(kinds::INVALID_REQUEST, "not a hook id"))
 }
 
