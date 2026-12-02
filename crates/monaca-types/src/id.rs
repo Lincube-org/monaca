@@ -186,6 +186,7 @@ fn is_known_prefix(prefix: &str) -> bool {
             | "inv"
             | "whk"
             | "dlv"
+            | "hok"
     )
 }
 
@@ -422,6 +423,29 @@ mod tests {
         assert_eq!(text.len(), "ten_".len() + SUFFIX_LEN);
         assert_eq!(TenantId::parse(&text).expect("parses"), id);
         assert_eq!(text.parse::<TenantId>().expect("FromStr parses"), id);
+    }
+
+    /// Every typed id the server emits must be one the server accepts back.
+    ///
+    /// `HookId` was added without this check and its path parser rejected the exact string
+    /// `create_hook` had just returned, so a caller could create a hook it could not delete. The
+    /// loop is over the concrete types rather than one representative because the failure mode is
+    /// per-type, not per-codec.
+    #[test]
+    fn every_typed_id_the_server_emits_parses_back() {
+        fn round_trip<T: TypedId + std::fmt::Display>(name: &str) {
+            let id = T::new();
+            let text = id.to_typed_string();
+            assert_eq!(T::parse(&text).expect(name), id, "{name} parse");
+            assert_eq!(text.parse::<T>().expect(name), id, "{name} FromStr");
+        }
+        round_trip::<AccountId>("account");
+        round_trip::<OrgId>("org");
+        round_trip::<ClientId>("client");
+        round_trip::<SessionId>("session");
+        round_trip::<WebhookId>("webhook");
+        round_trip::<WebhookDeliveryId>("webhook delivery");
+        round_trip::<HookId>("hook");
     }
 
     #[test]
