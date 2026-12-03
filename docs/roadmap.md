@@ -1519,6 +1519,49 @@ the administrator pasted it, so metadata signing is not verified.
     signature check, because the mock's secret was scoped to the whole receiver rather than to the
     point the test declared it for.
 
+- **wasm build of the core (R8-08, build and behaviour proven)**: `crates/monaca-wasm` is the same
+  verification `monaca-napi` exposes, compiled for `wasm32-unknown-unknown`. It contains **no
+  verification logic of its own** — it parses arguments, calls `monaca_core`, and serialises results.
+  Anything decided there would be a second implementation of a security decision, and the two would
+  drift, which is precisely what this requirement's acceptance ("identical to the napi build") is
+  asking about.
+
+  The build had four real blockers, and each one hid the next:
+
+  1. **`getrandom` refuses to compile for wasm32-unknown-unknown** — there is no platform entropy
+     source. `uuid` (via `monaca-types`) draws randomness, so the block arrives through a dependency
+     that has nothing to do with verification. Fixed by naming the backend feature on every
+     `getrandom` major in the graph: cargo unifies features per crate version, so the crate that
+     actually needs the backend does not have to be the one that asks for it.
+  2. **`uuid` then refuses on its own terms**, asking for `js`/`rng-getrandom`/`rng-rand` — same
+     unification trick.
+  3. **`Verifier::new` installs `SystemClock`**, and `SystemTime::now()` panics with `unreachable` on
+     wasm. The verifier already takes an injected clock, so the fix is to inject one reading
+     `Date.now()`. This is the one that would have been hardest to diagnose from a symptom: the module
+     loaded, four checks passed, and then verification died inside the sandbox.
+  4. **`wasm-bindgen --target nodejs` emits CommonJS**, while this repository is `type: module`, so
+     Node read the generated `.js` as ESM and tripped on `exports`. A `package.json` in the output
+     directory pins the dialect for that directory only.
+
+  **Layering is what makes it testable.** `js-sys` and `web-sys` exist only for wasm32, so a crate
+  that mixes them into its logic cannot be unit-tested without a wasm host. The pure layer sits above
+  a `#[cfg(target_arch = "wasm32")] bindings` module: the host tests (9) run in `cargo test`, and the
+  Node differential covers what only exists after a build.
+
+  Verified in CI: host tests assert every `MONACA_TOKEN_*` code survives the wrapper unchanged and
+  that an empty JWKS is a *refused configuration* rather than an empty set; then a real wasm32 build,
+  `wasm-bindgen`, and a Node run that mints an actual ES256 token with `jose` and checks the claims,
+  the sorted/de-duplicated `scope`, the absent `act`, and the contract codes for unknown kid, wrong
+  audience, non-JWS and a forged signature.
+
+  Two mistakes of mine it caught: I assumed a wrong expected issuer yields `ISSUER_MISMATCH`, when the
+  core honestly stops at key lookup and says `UNKNOWN_KID` — the assertion was wrong, not the code;
+  and `WasmError`'s message prefixed the code onto a `Display` that already had it, producing
+  `MONACA_X: MONACA_X: …` in every log line.
+
+  **Not done:** `@monaca/core`'s loader still has only the `.node` branch, so nothing can select the
+  wasm implementation yet. That is why the requirement stays partial.
+
 - **Tool-level Cedar policy (R6-05)**: the scope map answers a coarse question — does the caller hold
   `tools:write`? That is the right gate for "may this caller touch this server at all" and the wrong
   gate for "may this caller delete *this* note". A scope string cannot express the second, so every
