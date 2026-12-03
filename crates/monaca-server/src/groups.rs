@@ -6,7 +6,7 @@
 //! names. That separation is deliberate: if granting happened here, a second code path would decide
 //! effective permissions and the two would drift.
 //!
-//! Every handler returns `404` for a group that does not exist **in this organisation**, never `403`:
+//! Every handler answers `404` for a group that does not exist **in this organisation**, never `403`:
 //! a caller that can list groups already knows which ids exist, and distinguishing "not yours" from
 //! "not there" would tell a token from one organisation which ids belong to another.
 
@@ -16,17 +16,40 @@ use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
-use monaca_types::{AccountId, RoleId, TypedId};
+use monaca_types::{AccountId, GroupId, RoleId, TypedId};
 use serde::Deserialize;
 use serde_json::json;
+use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::error::{ApiError, kinds};
 use crate::management::{authorize_admin_full, ts};
 use crate::state::AppState;
 
+/// One group as the API renders it — also the OpenAPI response schema (R8-09 floor).
+#[derive(Debug, serde::Serialize, ToSchema)]
+pub struct GroupView {
+    /// `grp_…` id.
+    pub id: String,
+    /// Unique within the organisation.
+    pub name: String,
+    /// Label shown in the console; empty when unset.
+    pub display_name: String,
+    /// RFC 3339 creation time.
+    pub created_at: String,
+}
+
+/// `{"items":[…],"next":null}` — the list envelope every collection uses.
+#[derive(Debug, serde::Serialize, ToSchema)]
+pub struct GroupList {
+    /// The groups in this organisation.
+    pub items: Vec<GroupView>,
+    /// Always `null`: groups are not paginated yet.
+    pub next: Option<String>,
+}
+
 /// The body of `POST /v1/orgs/{org}/groups`.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, ToSchema)]
 pub struct CreateGroupBody {
     /// Unique within the organisation; 1–80 characters.
     pub name: String,
@@ -35,13 +58,13 @@ pub struct CreateGroupBody {
     pub display_name: String,
 }
 
-fn group_json(group: &monaca_store::GroupRow) -> serde_json::Value {
-    json!({
-        "id": monaca_types::GroupId::from_uuid(group.id).to_typed_string(),
-        "name": group.name,
-        "display_name": group.display_name,
-        "created_at": ts(group.created_at),
-    })
+fn group_view(group: &monaca_store::GroupRow) -> GroupView {
+    GroupView {
+        id: GroupId::from_uuid(group.id).to_typed_string(),
+        name: group.name.clone(),
+        display_name: group.display_name.clone(),
+        created_at: ts(group.created_at),
+    }
 }
 
 /// Resolve `{org}` and refuse a caller that is not a full administrator of it.
@@ -56,18 +79,35 @@ async fn org_for(
 }
 
 /// `GET /v1/orgs/{org}/groups`.
+#[utoipa::path(
+    get,
+    path = "/v1/orgs/{org}/groups",
+    tag = "groups",
+    summary = "List the groups of an organisation",
+    responses((status = 200, description = "Every group in the organisation.", body = GroupList))
+)]
 pub async fn list_groups(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Path(slug): Path<String>,
-) -> Result<Json<serde_json::Value>, ApiError> {
+) -> Result<Json<GroupList>, ApiError> {
     let (tenant, org) = org_for(&state, &headers, &slug).await?;
     let groups = state.store.groups(&tenant, &org).await?;
-    let items: Vec<_> = groups.iter().map(group_json).collect();
-    Ok(Json(json!({ "items": items, "next": null })))
+    Ok(Json(GroupList {
+        items: groups.iter().map(group_view).collect(),
+        next: None,
+    }))
 }
 
 /// `POST /v1/orgs/{org}/groups`.
+#[utoipa::path(
+    post,
+    path = "/v1/orgs/{org}/groups",
+    tag = "groups",
+    summary = "Create a group in an organisation",
+    request_body = CreateGroupBody,
+    responses((status = 201, description = "The group that was created.", body = GroupView))
+)]
 pub async fn create_group(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -93,10 +133,17 @@ pub async fn create_group(
         .store
         .create_group(&tenant, &org, name, display_name)
         .await?;
-    Ok((StatusCode::CREATED, Json(group_json(&group))).into_response())
+    Ok((StatusCode::CREATED, Json(group_view(&group))).into_response())
 }
 
 /// `DELETE /v1/orgs/{org}/groups/{group}`.
+#[utoipa::path(
+    delete,
+    path = "/v1/orgs/{org}/groups/{group}",
+    tag = "groups",
+    summary = "Delete a group",
+    responses((status = 204, description = "The group and its bindings are gone."))
+)]
 pub async fn delete_group(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -111,6 +158,13 @@ pub async fn delete_group(
 }
 
 /// `GET /v1/orgs/{org}/groups/{group}/members`.
+#[utoipa::path(
+    get,
+    path = "/v1/orgs/{org}/groups/{group}/members",
+    tag = "groups",
+    summary = "List the members of a group",
+    responses((status = 200, description = "Account ids in the group.", body = GroupList))
+)]
 pub async fn list_members(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -130,6 +184,13 @@ pub async fn list_members(
 ///
 /// `PUT` rather than `POST` because adding a member is idempotent: the same request twice leaves the
 /// group in the same state, which is what a synchronisation job needs.
+#[utoipa::path(
+    put,
+    path = "/v1/orgs/{org}/groups/{group}/members/{account}",
+    tag = "groups",
+    summary = "Add an account to a group",
+    responses((status = 204, description = "The account is in the group."))
+)]
 pub async fn add_member(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -139,20 +200,23 @@ pub async fn add_member(
     let id = parse_group(&group)?;
     let account = AccountId::parse(&account)
         .map_err(|_| ApiError::problem(kinds::INVALID_REQUEST, "not an account id"))?;
-    // The foreign key to `members` is what refuses an account that is not in this organisation; the
-    // store maps that to `NotFound` rather than a 500 so the caller learns the truth.
-    if !state
+    // The foreign key to `members` is what refuses an account that is not in this organisation.
+    // Already-a-member is success, not a conflict: the request's intent is satisfied either way.
+    state
         .store
         .add_group_member(&tenant, &org, id, account.uuid())
-        .await?
-    {
-        // Already a member: the request's intent is satisfied, so this is success, not a conflict.
-        return Ok(StatusCode::NO_CONTENT);
-    }
+        .await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
 /// `DELETE /v1/orgs/{org}/groups/{group}/members/{account}`.
+#[utoipa::path(
+    delete,
+    path = "/v1/orgs/{org}/groups/{group}/members/{account}",
+    tag = "groups",
+    summary = "Remove an account from a group",
+    responses((status = 204, description = "The account is no longer in the group."))
+)]
 pub async fn remove_member(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -173,6 +237,13 @@ pub async fn remove_member(
 }
 
 /// `PUT /v1/orgs/{org}/groups/{group}/roles/{role}`.
+#[utoipa::path(
+    put,
+    path = "/v1/orgs/{org}/groups/{group}/roles/{role}",
+    tag = "groups",
+    summary = "Bind a role to a group",
+    responses((status = 204, description = "The role is bound to the group."))
+)]
 pub async fn bind_role(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -190,6 +261,13 @@ pub async fn bind_role(
 }
 
 /// `DELETE /v1/orgs/{org}/groups/{group}/roles/{role}`.
+#[utoipa::path(
+    delete,
+    path = "/v1/orgs/{org}/groups/{group}/roles/{role}",
+    tag = "groups",
+    summary = "Unbind a role from a group",
+    responses((status = 204, description = "The role is no longer bound."))
+)]
 pub async fn unbind_role(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -211,7 +289,7 @@ pub async fn unbind_role(
 
 /// Parse a `grp_…` id, or say `404` — an unparseable id cannot name a group either.
 fn parse_group(raw: &str) -> Result<Uuid, ApiError> {
-    monaca_types::GroupId::parse(raw)
+    GroupId::parse(raw)
         .map(|id| id.uuid())
         .map_err(|_| ApiError::not_found("group"))
 }
