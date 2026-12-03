@@ -15,7 +15,7 @@
 
 use std::sync::Arc;
 
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::Json;
 use monaca_types::TypedId;
@@ -621,4 +621,98 @@ pub async fn create_user(
         input.external_id.as_deref(),
     );
     Ok((StatusCode::CREATED, Json(resource)).into_response())
+}
+
+/// Query parameters of `GET /t/{tenant}/scim/v2/Users`.
+#[derive(Debug, serde::Deserialize)]
+pub struct UsersQuery {
+    /// A SCIM filter. Only `userName eq "…"` is supported (ADR-0007 §4).
+    pub filter: Option<String>,
+}
+
+/// `GET /t/{tenant}/scim/v2/Users`.
+///
+/// Only `userName eq "…"` is supported, because it is the one query an IdP runs before creating a
+/// user — "does this person exist already". A filter the service does not implement is refused with
+/// `invalidFilter` rather than ignored: silently ignoring an operator would turn "look up this user"
+/// into "return the first user", and an IdP would then update the wrong account.
+#[utoipa::path(
+    get,
+    path = "/t/{tenant}/scim/v2/Users",
+    tag = "scim",
+    summary = "List or look up users",
+    params(("filter" = Option<String>, Query, description = "userName eq \"…\"")),
+    responses(
+        (status = 200, description = "A ListResponse with the matching user, or none."),
+        (status = 400, description = "An unsupported filter."),
+    )
+)]
+pub async fn list_users(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(slug): Path<String>,
+    Query(query): Query<UsersQuery>,
+) -> Result<Response, ApiError> {
+    let (tenant, _admin) = scim_admin(&state, &headers, &slug).await?;
+    let filter = query.filter.as_deref().unwrap_or("");
+    let Some(user_name) = parse_user_name_filter(filter) else {
+        return Err(ApiError::problem(
+            crate::error::kinds::INVALID_REQUEST,
+            "only filter=userName eq \"…\" is supported",
+        ));
+    };
+    let found = state.store.account_by_email(&tenant, &user_name).await?;
+    let resources = match found {
+        Some((account, _hash)) => vec![user_resource(
+            &monaca_types::AccountId::from_uuid(account.id).to_typed_string(),
+            &account.primary_email,
+            account.display_name.as_str(),
+            account.state == "active",
+            None,
+        )],
+        None => Vec::new(),
+    };
+    let total = resources.len();
+    Ok(axum::Json(list_response(resources, total, 1)).into_response())
+}
+
+/// Extract the value from `userName eq "…"`, tolerating extra spaces and an unquoted value.
+///
+/// Returns `None` for any other attribute or operator so the caller can refuse it: a parser that
+/// accepted whatever it was given would silently answer the wrong question.
+fn parse_user_name_filter(filter: &str) -> Option<String> {
+    let (attribute, rest) = filter.split_once(" eq ")?;
+    if !attribute.trim().eq_ignore_ascii_case("userName") {
+        return None;
+    }
+    let value = rest.trim().trim_matches('"').trim();
+    if value.is_empty() {
+        return None;
+    }
+    Some(value.to_owned())
+}
+
+/// The authentication step every data-bearing SCIM route shares.
+///
+/// The key's tenant and the path tenant must be the same fact: a key from one tenant addressing
+/// another is a client misconfiguration and answers 401 (ADR-0007 §2).
+async fn scim_admin(
+    state: &Arc<AppState>,
+    headers: &HeaderMap,
+    slug: &str,
+) -> Result<(monaca_store::TenantRow, crate::management::AdminPrincipal), ApiError> {
+    let (tenant, admin) = crate::api_keys::principal_from_key(
+        state,
+        headers,
+        crate::management::ManagementAccess::Full,
+        false,
+    )
+    .await?;
+    if tenant.slug != slug {
+        return Err(ApiError::problem(
+            crate::error::kinds::UNAUTHORIZED,
+            "this key does not belong to that tenant",
+        ));
+    }
+    Ok((tenant, admin))
 }
