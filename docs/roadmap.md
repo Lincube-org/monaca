@@ -2019,8 +2019,8 @@ the administrator pasted it, so metadata signing is not verified.
   than a state. Each was checked against the code before the row changed — `hooks.rs` for R8-03, the
   34 `dead_letter`/`replay` references in `webhooks.rs` for R8-04, and `audit-filters.test.ts`'s
   four-tier assertion for R7-01 — rather than inferred from the commit log. With R2-05, R8-07, R8-09
-  and R10-02, R6-03, R6-01, R6-02, R6-04 and R6-05 closed in this batch, and R10-01 partial, the
-  table stands at 33/77 implemented.
+  and R10-02, R6-03, R6-01, R6-02, R6-04, R6-05, R8-08, R11-02 and R13-03 closed in this batch,
+  and R10-01 partial, the table stands at 36/77 implemented.
 
 ## Not in these batches
 
