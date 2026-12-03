@@ -264,13 +264,15 @@ mod tests {
     #[test]
     fn the_header_fields_are_in_rfc5424_order() {
         let line = format_rfc5424(&config(), "demo", &event(AuditDecision::Allow));
-        // <PRI>1 TIMESTAMP HOST APP PROCID MSGID SD MSG
-        let head = line.split(' ').take(6).collect::<Vec<_>>();
-        assert_eq!(head[1], "1", "version");
-        assert!(head[2].starts_with("2023-11-14T"), "timestamp: {}", head[2]);
-        assert_eq!(head[3], "hk-1", "hostname");
-        assert_eq!(head[4], "monaca-server", "app-name");
-        assert_eq!(head[5], "-", "procid");
+        // `<PRI>1` is ONE token: RFC 5424 §6 puts no space between the priority and the version, and
+        // splitting on whitespace is exactly how a test gets this wrong. Fields after it are
+        // TIMESTAMP HOST APP PROCID MSGID.
+        let head = line.split(' ').take(5).collect::<Vec<_>>();
+        assert_eq!(head[0], "<110>1", "priority and version");
+        assert!(head[1].starts_with("2023-11-14T"), "timestamp: {}", head[1]);
+        assert_eq!(head[2], "hk-1", "hostname");
+        assert_eq!(head[3], "monaca-server", "app-name");
+        assert_eq!(head[4], "-", "procid");
     }
 
     /// The action is the MSGID so a collector can route on it without parsing the body.
