@@ -239,7 +239,7 @@ pub struct CreateGrantBody {
 /// or `monaca:admin` (full) without the account being a tenant administrator, which is how a
 /// tenant delegates read-only or operator access.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub enum ManagementAccess {
+pub pub enum ManagementAccess {
     /// No management capability.
     None = 0,
     /// `GET`/`HEAD` on `/v1`.

@@ -574,7 +574,7 @@ pub async fn create_user(
     let (tenant, _admin) = crate::api_keys::principal_from_key(
         &state,
         &headers,
-        crate::api_keys::ManagementAccess::Full,
+        crate::management::ManagementAccess::Full,
         false,
     )
     .await?;
@@ -605,7 +605,7 @@ pub async fn create_user(
         .await
         .map_err(|err| match err {
             monaca_store::StoreError::AlreadyExists { .. } => ApiError::problem(
-                crate::error::kinds::CONFLICT,
+                crate::error::kinds::ACCOUNT_EXISTS,
                 "a user with this userName already exists",
             ),
             other => other.into(),
