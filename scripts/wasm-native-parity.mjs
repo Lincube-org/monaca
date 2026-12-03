@@ -57,9 +57,12 @@ function pair(token, expect) {
       return { ok: false, code: error?.code ?? null, message: String(error?.message ?? error) };
     }
   };
+  // `verifyAccessToken` is a **method on `Verifier`**, not a module-level function. Calling it off
+  // the module silently produced `undefined is not a function` on both sides, which the comparison
+  // below then reported as agreement — five checks passing while nothing was tested.
   return {
-    native: run(() => JSON.stringify(native.verifyAccessToken(token, expect))),
-    wasm: run(() => wasm.verifyAccessToken(token, expectJson)),
+    native: run(() => JSON.stringify(nativeVerifier.verifyAccessToken(token, expect))),
+    wasm: run(() => wasmVerifier.verifyAccessToken(token, expectJson)),
   };
 }
 
@@ -113,9 +116,12 @@ async function expectAgreement(name, token, expect = { issuer: ISSUER, audience:
 async function expectSameCode(name, token, expect = { issuer: ISSUER, audience: AUDIENCE }) {
   const result = pair(token, expect);
   const bothFailed = !result.native.ok && !result.wasm.ok;
+  // A code is required, not just equality of two `null`s: "both threw something that is not a token
+  // error" is not a match, it is both builds being broken the same way.
+  const bothCoded = typeof result.native.code === "string" && result.native.code.startsWith("MONACA_");
   check(
     name,
-    bothFailed && result.native.code === result.wasm.code,
+    bothFailed && bothCoded && result.native.code === result.wasm.code,
     `native=${result.native.code ?? JSON.stringify(result.native.value)} wasm=${result.wasm.code ?? JSON.stringify(result.wasm.value)}`,
   );
 }
@@ -171,8 +177,8 @@ check("both report the same version", native.version() === wasm.version(), `${na
 // exactly §4.2. Comparing them would be a parity check between two different APIs — so the parity
 // surface stays at what both builds actually expose, and the wasm-only extras are covered by
 // `wasm-differential.mjs` instead.
-check("both expose the same constructor arity", native.Verifier.length === wasm.Verifier.length,
-  `${native.Verifier.length} vs ${wasm.Verifier.length}`);
+// Jumping through the loader, which is the surface a consumer actually gets.
+check("the loader prefers native when both are present", require(resolve("packages/core/index.js")).isWasm() === false);
 
 console.log("");
 if (failures === 0) {
