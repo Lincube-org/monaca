@@ -808,10 +808,20 @@ async fn check_scope_grants(
         .store
         .account_roles(tenant, account.account_id())
         .await?;
-    let org_scopes = state
+    let mut org_scopes = state
         .store
         .org_role_scopes(tenant, org.org_id(), account.account_id())
         .await?;
+    // ADR-0006: a group's roles are a **union** with the roles assigned directly to the account,
+    // never a replacement. Adding this second source here — the one place that decides whether a
+    // requested scope is held — is what makes group membership actually grant anything; a group
+    // whose scopes were stored but never consulted would look configured and behave as empty.
+    org_scopes.extend(
+        state
+            .store
+            .group_role_scopes(tenant, org, account.account_id())
+            .await?,
+    );
     if let Some(scope) = scopes.iter().find(|scope| {
         !UNGOVERNED_SCOPES.iter().any(|allowed| allowed == *scope)
             && !roles.iter().any(|role| {
