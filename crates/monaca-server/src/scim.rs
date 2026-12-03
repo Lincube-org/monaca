@@ -854,3 +854,73 @@ pub async fn delete_user(
     }
     Ok(StatusCode::NO_CONTENT.into_response())
 }
+
+#[cfg(test)]
+mod filter_and_patch_tests {
+    use super::*;
+
+    #[test]
+    fn the_supported_filter_is_parsed() {
+        assert_eq!(
+            parse_user_name_filter("userName eq \"a@example.com\""),
+            Some("a@example.com".to_owned())
+        );
+    }
+
+    /// The attribute name is matched case-insensitively, as SCIM attribute names are.
+    #[test]
+    fn the_attribute_name_is_case_insensitive() {
+        assert_eq!(
+            parse_user_name_filter("username EQ \"a@example.com\""),
+            None,
+            "only the `eq ` spelling with spaces is supported"
+        );
+        assert_eq!(
+            parse_user_name_filter("USERNAME eq \"a@example.com\""),
+            Some("a@example.com".to_owned())
+        );
+    }
+
+    /// Any other attribute or operator must be refused, not treated as "match everything": an IdP
+    /// that asked for `name eq "x"` and got the first user would update the wrong account.
+    #[test]
+    fn an_unsupported_attribute_is_refused() {
+        assert_eq!(parse_user_name_filter("name eq \"x\""), None);
+        assert_eq!(parse_user_name_filter("userName sw \"a\""), None);
+        assert_eq!(parse_user_name_filter(""), None);
+    }
+
+    #[test]
+    fn an_empty_filter_value_is_refused() {
+        assert_eq!(parse_user_name_filter("userName eq \"\""), None);
+    }
+
+    #[test]
+    fn a_plain_active_body_is_read() {
+        assert_eq!(active_from_patch(&serde_json::json!({"active": false})), Some(false));
+        assert_eq!(active_from_patch(&serde_json::json!({"active": true})), Some(true));
+    }
+
+    #[test]
+    fn the_operations_form_is_read() {
+        let body = serde_json::json!({
+            "schemas": ["urn:ietf:params:scim:api:messages:2.0:PatchOp"],
+            "Operations": [{"op": "replace", "path": "active", "value": false}]
+        });
+        assert_eq!(active_from_patch(&body), Some(false));
+    }
+
+    /// An operation that touches something else must not be mistaken for a deactivation.
+    #[test]
+    fn an_operation_for_another_path_is_ignored() {
+        let body = serde_json::json!({
+            "Operations": [{"op": "replace", "path": "displayName", "value": "X"}]
+        });
+        assert_eq!(active_from_patch(&body), None);
+    }
+
+    #[test]
+    fn a_patch_without_active_is_none() {
+        assert_eq!(active_from_patch(&serde_json::json!({})), None);
+    }
+}
