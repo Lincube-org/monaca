@@ -825,6 +825,10 @@ jobs:
           mkdir -p target/wasm-differential
           wasm-bindgen --target nodejs --out-dir target/wasm-differential \
             target/wasm32-unknown-unknown/release/monaca_wasm.wasm
+          # `--target nodejs` emits CommonJS, but this repository is `type: module`, so Node would
+          # read the generated `.js` as ESM and fail on its `exports` reference. A package.json in
+          # the output directory pins the dialect for that directory only.
+          printf '{"type":"commonjs"}' > target/wasm-differential/package.json
           ls -la target/wasm-differential
 
       # Mints a real ES256 token with `jose`, verifies it through the wasm build, and asserts both
