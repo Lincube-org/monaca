@@ -82,6 +82,25 @@ anything. The check that matters:
 Step 4's "before" half is the part that is easy to skip and the part that proves the group is the
 reason the scope appeared.
 
+## Acceptance blocker found (round 61)
+
+The scope-granting acceptance cannot be run against the demo deployment as it stands: the org schema
+(`org_8qq5mh2s` in tenant DB `mt_6dyjh7bq`) has an **empty `roles` table**, and no management API
+creates org-scoped roles — `/v1/roles` writes `tenant.roles` (management permissions), a different axis
+(ADR-0006). So there is no role carrying a resource scope like `tools:read` to bind.
+
+To run it, do one of:
+
+1. **Seed an org role by SQL** into `org_<x>.roles (id, name, description, scopes)`, bind it via the
+   API, and mint a token through a flow that yields account-bound org scopes (authorization_code or
+   token_exchange; client_credentials yields the client token, not the account's). Confirm the scope is
+   refused before the binding and present after, then remove the member and confirm refusal again.
+2. **Extract the scope check into a pure function** taking (direct_scopes, group_scopes, requested) and
+   unit-test the union there. It does not prove the DB join, but it runs in CI and would catch a wiring
+   regression.
+
+Option 2 is the better permanent guard; option 1 is what proves the feature end to end.
+
 ## Not in scope for this task
 
 - `group.*` audit events. They are required before this is production-grade (a group whose role is
