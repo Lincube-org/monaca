@@ -812,7 +812,12 @@ jobs:
       - name: wasm bindings agree with the core (host tests)
         run: cargo test -p monaca-wasm
 
+      # getrandom 0.3+ requires the backend to be selected by cfg as well as by feature; without it
+      # the build fails with the same "wasm*-unknown-unknown targets are not supported" message that
+      # the feature is supposed to silence.
       - name: build wasm32-unknown-unknown
+        env:
+          RUSTFLAGS: --cfg getrandom_backend="wasm_js"
         run: cargo build -p monaca-wasm --release --target wasm32-unknown-unknown
 
       - name: generate the nodejs glue

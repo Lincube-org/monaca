@@ -28,3 +28,14 @@ wasm-bindgen = { workspace = true }
 
 [lints]
 workspace = true
+
+# `uuid` (via `monaca-types`) draws randomness, which on wasm32-unknown-unknown has no platform
+# source: `getrandom` refuses to build there without an explicit backend, and that refusal is the
+# single reason a wasm build of the verifier fails. Enabling the backend feature on every `getrandom`
+# major version in the graph is what fixes it *for the whole graph*, because cargo unifies features
+# per crate version — the dependency that actually pulls it in does not have to be the one that asks
+# for the backend.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+getrandom02 = { package = "getrandom", version = "0.2", features = ["js"] }
+getrandom03 = { package = "getrandom", version = "0.3", features = ["wasm_js"] }
+getrandom04 = { package = "getrandom", version = "0.4", features = ["wasm_js"] }
