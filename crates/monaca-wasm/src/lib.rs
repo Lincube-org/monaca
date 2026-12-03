@@ -48,7 +48,7 @@ impl WasmError {
     /// The `MONACA_*` string for this failure — §4.3 requires it on the JS `Error`.
     pub fn code(&self) -> &'static str {
         match self {
-            WasmError::Token(error) => error.code().as_str(),
+            WasmError::Token(error) => error.code(),
             WasmError::Argument { code, .. } => code,
         }
     }
@@ -56,7 +56,7 @@ impl WasmError {
     /// The message, prefixed with the code so a log line is self-describing.
     pub fn message(&self) -> String {
         match self {
-            WasmError::Token(error) => format!("{}: {error}", error.code().as_str()),
+            WasmError::Token(error) => format!("{}: {error}", error.code()),
             WasmError::Argument { code, detail } => format!("{code}: {detail}"),
         }
     }
