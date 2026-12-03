@@ -286,7 +286,7 @@ async fn require_tenant(state: &Arc<AppState>, slug: &str) -> Result<(), ApiErro
     path = "/t/{tenant}/scim/v2/ServiceProviderConfig",
     tag = "scim",
     summary = "SCIM service provider configuration",
-    responses((status = 200, description = "The capabilities this SCIM service supports."))
+    responses((status = 200, description = "The capabilities this SCIM service supports.", body = serde_json::Value))
 )]
 pub async fn get_service_provider_config(State(state): State<Arc<AppState>>, Path(slug): Path<String>) -> Result<Response, ApiError> {
     require_tenant(&state, &slug).await?;
@@ -299,7 +299,7 @@ pub async fn get_service_provider_config(State(state): State<Arc<AppState>>, Pat
     path = "/t/{tenant}/scim/v2/ResourceTypes",
     tag = "scim",
     summary = "SCIM resource types",
-    responses((status = 200, description = "The resource types this service exposes."))
+    responses((status = 200, description = "The resource types this service exposes.", body = serde_json::Value))
 )]
 pub async fn get_resource_types(State(state): State<Arc<AppState>>, Path(slug): Path<String>) -> Result<Response, ApiError> {
     require_tenant(&state, &slug).await?;
@@ -561,8 +561,8 @@ mod user_resource_tests {
     tag = "scim",
     summary = "Create a user",
     responses(
-        (status = 201, description = "The user that was created."),
-        (status = 409, description = "A user with this userName already exists."),
+        (status = 201, description = "The user that was created.", body = serde_json::Value),
+        (status = 409, description = "A user with this userName already exists.", body = serde_json::Value),
     )
 )]
 pub async fn create_user(
@@ -643,8 +643,8 @@ pub struct UsersQuery {
     summary = "List or look up users",
     params(("filter" = Option<String>, Query, description = "userName eq \"…\"")),
     responses(
-        (status = 200, description = "A ListResponse with the matching user, or none."),
-        (status = 400, description = "An unsupported filter."),
+        (status = 200, description = "A ListResponse with the matching user, or none.", body = serde_json::Value),
+        (status = 400, description = "An unsupported filter.", body = serde_json::Value),
     )
 )]
 pub async fn list_users(
@@ -732,8 +732,8 @@ async fn scim_admin(
     tag = "scim",
     summary = "Update a user",
     responses(
-        (status = 200, description = "The updated user."),
-        (status = 404, description = "No such user in this tenant."),
+        (status = 200, description = "The updated user.", body = serde_json::Value),
+        (status = 404, description = "No such user in this tenant.", body = serde_json::Value),
     )
 )]
 pub async fn patch_user(
@@ -819,8 +819,8 @@ fn active_from_patch(body: &Value) -> Option<bool> {
     tag = "scim",
     summary = "Deactivate a user",
     responses(
-        (status = 204, description = "The user is deactivated."),
-        (status = 404, description = "No such user in this tenant."),
+        (status = 204, description = "The user is deactivated.", body = serde_json::Value),
+        (status = 404, description = "No such user in this tenant.", body = serde_json::Value),
     )
 )]
 pub async fn delete_user(
