@@ -265,14 +265,19 @@ mod tests {
         assert_eq!(error.code(), "MONACA_EXPECT_INVALID");
     }
 
-    /// A non-JWS is the cheapest real verification failure to reach without a signing key, and its
-    /// code must be the contract's — that is what the JS `Error.code` will carry.
+    /// A non-JWS never reaches a key, so this exercises the real malformed path without a JWKS.
     #[test]
     fn a_malformed_token_carries_the_contract_code() {
         let mut verifier = monaca_core::Verifier::new(monaca_core::VerifierOptions::default());
-        verifier
-            .set_keys("https://issuer.example/t/demo", r#"{"keys":[]}"#)
-            .expect("an empty JWKS should load");
+        // An empty key set is a *rejected configuration*, not an empty one: `set_keys` refuses a
+        // JWKS with no usable ES256 key. Asserting that here keeps the test honest about which
+        // failure it is looking at.
+        let refused = verifier.set_keys("https://issuer.example/t/demo", r#"{"keys":[]}"#);
+        assert_eq!(
+            refused.expect_err("an empty JWKS must be refused").code(),
+            "MONACA_JWKS_INVALID",
+        );
+
         let error = verify_to_json(
             &verifier,
             "not-a-jws",
@@ -284,13 +289,40 @@ mod tests {
         assert!(error.message().starts_with("MONACA_TOKEN_MALFORMED"));
     }
 
+    /// Every `MONACA_TOKEN_*` code the core can raise must survive this layer unchanged. The wasm
+    /// build is the only place a caller sees these as JS properties, so the mapping is asserted for
+    /// the whole enumeration rather than for the two codes a test can reach without a signing key.
+    #[test]
+    fn every_core_code_survives_the_wrapper() {
+        use monaca_core::ErrorCode;
+        for code in [
+            ErrorCode::Malformed,
+            ErrorCode::UnknownKid,
+            ErrorCode::InvalidSignature,
+            ErrorCode::Expired,
+            ErrorCode::NotYetValid,
+            ErrorCode::IssuerMismatch,
+            ErrorCode::AudienceMismatch,
+        ] {
+            let error = WasmError::Token(TokenError::new(code, "detail"));
+            assert_eq!(error.code(), code.as_str(), "code changed in the wrapper");
+            assert!(
+                error.message().starts_with(code.as_str()),
+                "message must lead with the code: {}",
+                error.message(),
+            );
+        }
+    }
+
+    /// A token whose `kid` names no installed key. Reaching this needs a *populated* key set (an
+    /// empty one is refused outright), so a real ES256 public JWK is used — it never signs anything.
     #[test]
     fn an_unknown_kid_is_reported_as_such() {
         let mut verifier = monaca_core::Verifier::new(monaca_core::VerifierOptions::default());
         verifier
-            .set_keys("https://issuer.example/t/demo", r#"{"keys":[]}"#)
-            .expect("an empty JWKS should load");
-        // Header decodes (ES256, kid "nope"), but no key matches.
+            .set_keys("https://issuer.example/t/demo", TEST_JWKS)
+            .expect("the fixture JWKS must load");
+        // Header decodes (ES256, kid "nope"), but no installed key matches.
         let header = r#"{"alg":"ES256","kid":"nope","typ":"at+jwt"}"#;
         let token = format!(
             "{}.{}.{}",
@@ -307,6 +339,10 @@ mod tests {
         assert_eq!(error.code(), "MONACA_TOKEN_UNKNOWN_KID");
     }
 
+    /// A structurally valid P-256 public key (`kid = k1`). Public half only, generated for this
+    /// file; it is never used to sign, so its private half does not exist anywhere.
+    const TEST_JWKS: &str = r#"{"keys":[{"kty":"EC","crv":"P-256","kid":"k1","alg":"ES256","use":"sig",
+        "x":"f83OJ3D2xF1Bg8vub9tLe1gHMzV76e8Tus9uPHvRVEU","y":"x_FEzRu9m36HLN_tue659LNpXW6pCyStikYjKIWI5a0"}]}"#;
     /// Minimal base64url without padding, so this test needs no dependency for it.
     fn b64url(bytes: &[u8]) -> String {
         const ALPHABET: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";

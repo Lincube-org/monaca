@@ -16,9 +16,14 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 monaca-core = { workspace = true }
-js-sys = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+
+# Target-scoped because `js-sys` and `wasm-bindgen`'s JS-facing items exist only for wasm32. Keeping
+# them unconditional makes `cargo` warn about an unused dependency on the host, and — worse — invites
+# someone to reach for a `JsValue` in logic that then cannot be unit-tested without a wasm host.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+js-sys = { workspace = true }
 wasm-bindgen = { workspace = true }
 
 [lints]
