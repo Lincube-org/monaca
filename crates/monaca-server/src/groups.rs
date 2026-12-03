@@ -67,6 +67,47 @@ fn group_view(group: &monaca_store::GroupRow) -> GroupView {
     }
 }
 
+/// Resolve `{org}` and return the administrator too, for the handlers that audit.
+async fn org_for_admin(
+    state: &Arc<AppState>,
+    headers: &HeaderMap,
+    slug: &str,
+) -> Result<(monaca_store::TenantRow, monaca_store::OrgRow, crate::management::AdminPrincipal), ApiError> {
+    let (tenant, admin) = authorize_admin_full(state, headers).await?;
+    let org = state.store.org_by_slug(&tenant, slug).await?;
+    Ok((tenant, org, admin))
+}
+
+/// Emit one group audit event. A failed append must not fail the request — the change already
+/// happened, and refusing it after the fact would leave the caller believing a completed write
+/// failed.
+async fn audit_group(
+    state: &Arc<AppState>,
+    tenant: &monaca_store::TenantRow,
+    org: &monaca_store::OrgRow,
+    admin: &crate::management::AdminPrincipal,
+    action: &str,
+    payload: serde_json::Value,
+) {
+    let event = monaca_audit::AuditEvent {
+        id: monaca_types::EventId::new(),
+        at: state.now(),
+        action: action.to_owned(),
+        actor_chain: vec![admin.actor()],
+        subject: monaca_audit::AuditSubject {
+            subject_type: monaca_audit::AuditActorType::Tenant,
+            id: None,
+        },
+        decision: monaca_audit::AuditDecision::Allow,
+        grant_id: None,
+        jti: None,
+        payload,
+    };
+    if let Err(err) = state.audit_org(&org.ctx(tenant), &event).await {
+        tracing::warn!(%err, %action, "could not append a group audit event");
+    }
+}
+
 /// Resolve `{org}` and refuse a caller that is not a full administrator of it.
 async fn org_for(
     state: &Arc<AppState>,
@@ -114,7 +155,7 @@ pub async fn create_group(
     Path(slug): Path<String>,
     Json(body): Json<CreateGroupBody>,
 ) -> Result<Response, ApiError> {
-    let (tenant, org) = org_for(&state, &headers, &slug).await?;
+    let (tenant, org, admin) = org_for_admin(&state, &headers, &slug).await?;
     let name = body.name.trim();
     if name.is_empty() || name.chars().count() > 80 {
         return Err(ApiError::problem(
@@ -133,6 +174,15 @@ pub async fn create_group(
         .store
         .create_group(&tenant, &org, name, display_name)
         .await?;
+    audit_group(
+        &state,
+        &tenant,
+        &org,
+        &admin,
+        "group.created",
+        json!({ "name": group.name, "display_name": group.display_name }),
+    )
+    .await;
     Ok((StatusCode::CREATED, Json(group_view(&group))).into_response())
 }
 
@@ -149,11 +199,12 @@ pub async fn delete_group(
     headers: HeaderMap,
     Path((slug, group)): Path<(String, String)>,
 ) -> Result<StatusCode, ApiError> {
-    let (tenant, org) = org_for(&state, &headers, &slug).await?;
+    let (tenant, org, admin) = org_for_admin(&state, &headers, &slug).await?;
     let id = parse_group(&group)?;
     if !state.store.delete_group(&tenant, &org, id).await? {
         return Err(ApiError::not_found("group"));
     }
+    audit_group(&state, &tenant, &org, &admin, "group.deleted", json!({ "group_id": group })).await;
     Ok(StatusCode::NO_CONTENT)
 }
 
