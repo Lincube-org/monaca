@@ -16,8 +16,10 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 monaca-core = { workspace = true }
+monaca-types = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+time = { workspace = true }
 
 # Everything wasm32-only lives in one target table.
 #

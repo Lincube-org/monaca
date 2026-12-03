@@ -126,6 +126,25 @@ mod bindings {
 
     use crate::{parse_options, verify_to_json, WasmError};
 
+    /// The clock, read from JavaScript.
+    ///
+    /// `Verifier::new` installs `SystemClock`, which calls the platform clock — and on
+    /// `wasm32-unknown-unknown` there is no platform clock, so `SystemTime::now()` panics with
+    /// `unreachable`. Every time check in the verifier reads the injected clock, so supplying one is
+    /// the whole fix.
+    struct JsClock;
+
+    impl monaca_types::Clock for JsClock {
+        fn now(&self) -> time::OffsetDateTime {
+            // `Date.now()` is milliseconds since the epoch; the seconds truncation is what the
+            // claims use. A clock before 1970 cannot happen here, but `UNIX_EPOCH` keeps this
+            // total rather than panicking on a conversion that should never fail.
+            let millis = js_sys::Date::now();
+            time::OffsetDateTime::from_unix_timestamp((millis / 1000.0) as i64)
+                .unwrap_or(time::OffsetDateTime::UNIX_EPOCH)
+        }
+    }
+
     /// Turn a [`WasmError`] into a JS `Error` carrying the `MONACA_*` code.
     ///
     /// §4.3 requires the code on the `code` property *and* in the message. `wasm_bindgen::JsError`
@@ -151,7 +170,8 @@ mod bindings {
         pub fn new(options_json: String) -> Result<Verifier, JsValue> {
             let options = parse_options(&options_json).map_err(|error| js_error(&error))?;
             Ok(Verifier {
-                inner: monaca_core::Verifier::new(options),
+                // `with_clock`, not `new`: see `JsClock`.
+                inner: monaca_core::Verifier::with_clock(options, Box::new(JsClock)),
             })
         }
 
