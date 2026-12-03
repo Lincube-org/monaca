@@ -187,3 +187,65 @@ mod tests {
         }
     }
 }
+
+/// The SCIM error document (RFC 7644 §3.12).
+///
+/// SCIM clients branch on `scimType`, not on the HTTP status alone: `uniqueness` means "this userName
+/// already exists, fetch and update it" while `invalidFilter` means "your query is wrong". Returning
+/// a bare problem+json would make every client treat both as an opaque failure.
+pub fn error_document(status: u16, detail: &str, scim_type: Option<&str>) -> Value {
+    let mut doc = json!({
+        "schemas": ["urn:ietf:params:scim:api:messages:2.0:Error"],
+        "status": status.to_string(),
+        "detail": detail,
+    });
+    if let Some(scim_type) = scim_type {
+        doc["scimType"] = json!(scim_type);
+    }
+    doc
+}
+
+/// The `ListResponse` envelope (RFC 7644 §3.4.2). `startIndex` is 1-based and `totalResults` is the
+/// size of the whole result set, not of the page — a client that pages will use both.
+pub fn list_response(resources: Vec<Value>, total: usize, start_index: usize) -> Value {
+    json!({
+        "schemas": ["urn:ietf:params:scim:api:messages:2.0:ListResponse"],
+        "totalResults": total,
+        "startIndex": start_index,
+        "itemsPerPage": resources.len(),
+        "Resources": resources,
+    })
+}
+
+#[cfg(test)]
+mod message_tests {
+    use super::*;
+
+    /// A client distinguishes "already exists" from "bad query" by `scimType`. Without it both look
+    /// like a generic failure and the connector gives up instead of retrying correctly.
+    #[test]
+    fn an_error_carries_the_scim_type_a_client_branches_on() {
+        let doc = error_document(409, "userName already exists", Some("uniqueness"));
+        assert_eq!(doc["status"], "409");
+        assert_eq!(doc["scimType"], "uniqueness");
+        assert_eq!(doc["schemas"][0], "urn:ietf:params:scim:api:messages:2.0:Error");
+    }
+
+    #[test]
+    fn an_error_without_a_type_omits_the_field() {
+        let doc = error_document(500, "boom", None);
+        assert!(doc.get("scimType").is_none());
+        assert_eq!(doc["status"], "500");
+    }
+
+    /// `totalResults` is the whole set and `itemsPerPage` the page; conflating them makes paging skip
+    /// or repeat rows, which for a user sync means accounts silently not created.
+    #[test]
+    fn a_list_response_separates_total_from_page_size() {
+        let doc = list_response(vec![json!({"id": "1"}), json!({"id": "2"})], 57, 1);
+        assert_eq!(doc["totalResults"], 57);
+        assert_eq!(doc["itemsPerPage"], 2);
+        assert_eq!(doc["startIndex"], 1);
+        assert_eq!(doc["Resources"].as_array().map(Vec::len), Some(2));
+    }
+}
