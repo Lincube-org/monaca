@@ -16,6 +16,7 @@
 use std::sync::Arc;
 
 use axum::extract::{Path, State};
+use axum::response::{IntoResponse, Response};
 use serde_json::{Value, json};
 
 use crate::error::ApiError;
@@ -284,9 +285,9 @@ async fn require_tenant(state: &Arc<AppState>, slug: &str) -> Result<(), ApiErro
     summary = "SCIM service provider configuration",
     responses((status = 200, description = "The capabilities this SCIM service supports."))
 )]
-pub async fn get_service_provider_config(State(state): State<Arc<AppState>>, Path(slug): Path<String>) -> Result<axum::Json<Value>, ApiError> {
+pub async fn get_service_provider_config(State(state): State<Arc<AppState>>, Path(slug): Path<String>) -> Result<Response, ApiError> {
     require_tenant(&state, &slug).await?;
-    Ok(axum::Json(service_provider_config()))
+    Ok(axum::Json(service_provider_config()).into_response())
 }
 
 /// `GET /t/{tenant}/scim/v2/ResourceTypes`.
@@ -297,9 +298,9 @@ pub async fn get_service_provider_config(State(state): State<Arc<AppState>>, Pat
     summary = "SCIM resource types",
     responses((status = 200, description = "The resource types this service exposes."))
 )]
-pub async fn get_resource_types(State(state): State<Arc<AppState>>, Path(slug): Path<String>) -> Result<axum::Json<Value>, ApiError> {
+pub async fn get_resource_types(State(state): State<Arc<AppState>>, Path(slug): Path<String>) -> Result<Response, ApiError> {
     require_tenant(&state, &slug).await?;
-    Ok(axum::Json(resource_types()))
+    Ok(axum::Json(resource_types()).into_response())
 }
 
 /// `GET /t/{tenant}/scim/v2/Schemas`.
@@ -310,9 +311,9 @@ pub async fn get_resource_types(State(state): State<Arc<AppState>>, Path(slug): 
     summary = "SCIM schemas",
     responses((status = 200, description = "The schemas this service implements."))
 )]
-pub async fn get_schemas(State(state): State<Arc<AppState>>, Path(slug): Path<String>) -> Result<axum::Json<Value>, ApiError> {
+pub async fn get_schemas(State(state): State<Arc<AppState>>, Path(slug): Path<String>) -> Result<Response, ApiError> {
     require_tenant(&state, &slug).await?;
-    Ok(axum::Json(schemas()))
+    Ok(axum::Json(schemas()).into_response())
 }
 
 // ---------------------------------------------------------------- user input
