@@ -121,6 +121,14 @@ pub const M0_ACTIONS: &[&str] = &[
     "tenant_domain.renewed",
     "signing_key.rotated",
     "signing_key.retired",
+    // Groups (R3-03). Registered before they are emitted: the action list is a contract, so the
+    // names have to exist before any handler writes them.
+    "group.created",
+    "group.deleted",
+    "group.member.added",
+    "group.member.removed",
+    "group.role.bound",
+    "group.role.unbound",
 ];
 
 /// The `subject.type` values §8.1 allows.
@@ -253,7 +261,7 @@ mod tests {
     #[test]
     fn the_action_list_matches_the_contract() {
         // §8.1's fixed M0 set, spelled out — adding one is a contract change.
-        assert_eq!(M0_ACTIONS.len(), 94);
+        assert_eq!(M0_ACTIONS.len(), 100);
         for action in [
             "account.created",
             "account.updated",
