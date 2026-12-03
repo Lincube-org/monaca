@@ -36,6 +36,10 @@ wasm-bindgen = { workspace = true }
 getrandom_02 = { package = "getrandom", version = "0.2", features = ["js"] }
 getrandom_03 = { package = "getrandom", version = "0.3", features = ["wasm_js"] }
 getrandom_04 = { package = "getrandom", version = "0.4", features = ["wasm_js"] }
+# `uuid` refuses to compile for wasm32-unknown-unknown unless a randomness source is named, and it
+# is pulled in by `monaca-types`. Same unification trick as `getrandom`: naming the feature here
+# enables it for every `uuid` user in the graph.
+uuid = { workspace = true, features = ["js"] }
 
 [lints]
 workspace = true
