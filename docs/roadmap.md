@@ -1559,8 +1559,27 @@ the administrator pasted it, so metadata signing is not verified.
   and `WasmError`'s message prefixed the code onto a `Display` that already had it, producing
   `MONACA_X: MONACA_X: …` in every log line.
 
-  **Not done:** `@monaca/core`'s loader still has only the `.node` branch, so nothing can select the
-  wasm implementation yet. That is why the requirement stays partial.
+  **The loader now picks between them.** Native first — it is the faster path and the one every
+  existing deployment already has — and wasm second, which on a platform with no `.node` is not a
+  fallback but the only implementation there is. The glue loads through `require` because
+  `--target nodejs` emits CommonJS: an `await init()` would turn every consumer's construction into an
+  async API for no benefit. `isWasm()` reports which one answered.
+
+  **Parity is checked the way the requirement words it.** `wasm-differential.mjs` compares the wasm
+  build against expected values, i.e. the contract as I understand it.
+  `wasm-native-parity.mjs` loads **both** builds in one process and compares them member-for-member on
+  identical inputs — the stronger claim, and it also covers cases nobody enumerated. Comparison is
+  structural and key-sorted (member order is not part of a JSON contract) but a key present on one side
+  and missing on the other still fails.
+
+  Three of my own mistakes it caught, all of the "green but proving nothing" kind. **`verifyAccessToken`
+  is a method on `Verifier`, not a module function** — calling it off the module gave
+  `undefined is not a function` on *both* sides and the comparison reported that as agreement: five
+  checks passed while nothing was tested, so a code comparison now requires a real `MONACA_*` string.
+  **The wasm build emitted `grant_id` while the napi build emits `grantId`** — a genuine §4.2
+  discrepancy, found only because the two were finally put side by side; a caller swapping
+  implementations would have lost the grant silently. And **a `defineProperty` shim was non-writable**
+  while the exports re-assigned it, so the loader threw on a module object napi makes non-configurable.
 
 - **Tool-level Cedar policy (R6-05)**: the scope map answers a coarse question — does the caller hold
   `tools:write`? That is the right gate for "may this caller touch this server at all" and the wrong
