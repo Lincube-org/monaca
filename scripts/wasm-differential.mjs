@@ -129,10 +129,14 @@ expectCode(
   "MONACA_TOKEN_AUDIENCE_MISMATCH",
 );
 
+// A wrong expected issuer reports UNKNOWN_KID, not ISSUER_MISMATCH, and that is the core being
+// honest: no keys are loaded for "https://other.test/t/demo", so verification stops at key lookup
+// before the issuer comparison is ever reached. Asserting the real code keeps this harness a check
+// on behaviour rather than on my assumption about it.
 expectCode(
-  "a wrong issuer is MONACA_TOKEN_ISSUER_MISMATCH",
+  "an unknown expected issuer is MONACA_TOKEN_UNKNOWN_KID",
   () => verifier.verifyAccessToken(token, JSON.stringify({ issuer: "https://other.test/t/demo", audience: AUDIENCE })),
-  "MONACA_TOKEN_ISSUER_MISMATCH",
+  "MONACA_TOKEN_UNKNOWN_KID",
 );
 
 expectCode(

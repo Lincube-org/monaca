@@ -56,7 +56,9 @@ impl WasmError {
     /// The message, prefixed with the code so a log line is self-describing.
     pub fn message(&self) -> String {
         match self {
-            WasmError::Token(error) => format!("{}: {error}", error.code()),
+            // `TokenError`'s Display already leads with the code, so adding it again produces
+            // "MONACA_X: MONACA_X: …" in every log line.
+            WasmError::Token(error) => error.to_string(),
             WasmError::Argument { code, detail } => format!("{code}: {detail}"),
         }
     }
