@@ -21,6 +21,9 @@ use monaca_store::PoolStatsSnapshot;
 use crate::state::AppState;
 
 /// Upper bound on distinct request/latency series.
+/// Emit a cumulative-counter snapshot every this many requests (R11-02).
+const COUNTER_SNAPSHOT_EVERY: u64 = 100;
+/// Cap on distinct series per map, so a hostile tenant cannot grow the process without bound.
 const SERIES_CAP: usize = 4_096;
 /// Upper bound on distinct rate-limit rejection series.
 const REJECTION_CAP: usize = 4_096;
@@ -75,9 +78,27 @@ pub struct Metrics {
     delivery_failed: Mutex<HashMap<&'static str, u64>>,
     delivery_retries: Mutex<HashMap<&'static str, u64>>,
     template_missing: Mutex<HashMap<(String, String), u64>>,
+    /// Cumulative request count, published to OTLP (R11-02). Kept as a plain counter because the
+    /// per-series map above is shaped for Prometheus and would need re-aggregation to export.
+    total_requests: AtomicU64,
+    /// The OTLP exporter, when `MONACA_OTLP_ENDPOINT` is set. `None` costs one branch per request.
+    otlp: Option<std::sync::Arc<crate::otlp::Exporter>>,
 }
 
 impl Metrics {
+    /// Metrics with an OTLP exporter attached.
+    pub fn with_otlp(otlp: Option<std::sync::Arc<crate::otlp::Exporter>>) -> Self {
+        Self {
+            otlp,
+            ..Self::default()
+        }
+    }
+
+    /// Events the OTLP exporter had to drop because it could not keep up.
+    pub fn otlp_dropped(&self) -> u64 {
+        self.otlp.as_ref().map_or(0, |exporter| exporter.dropped())
+    }
+
     /// Record one HTTP response.
     pub fn record_request(
         &self,
@@ -120,6 +141,27 @@ impl Metrics {
                 entry.buckets[index] += 1;
             }
         }
+        let total = self.total_requests.fetch_add(1, Ordering::Relaxed) + 1;
+        // The OTLP span is emitted from here because this is the one place that already knows the
+        // route, the tenant, the status and the duration. A separate middleware would have to measure
+        // the same things again and would eventually disagree with the Prometheus numbers.
+        if let Some(exporter) = &self.otlp {
+            let end = std::time::SystemTime::now();
+            let start = end.checked_sub(elapsed).unwrap_or(end);
+            exporter.emit(crate::otlp::Event::Span(crate::otlp::SpanRecord {
+                name: endpoint.to_owned(),
+                start_unix_nano: crate::otlp::unix_nanos(start),
+                end_unix_nano: crate::otlp::unix_nanos(end),
+                attributes: vec![
+                    ("http.request.method".to_owned(), method.to_owned()),
+                    ("http.response.status_code".to_owned(), status.to_string()),
+                    ("monaca.tenant".to_owned(), tenant.to_owned()),
+                ],
+                // OTLP `1` = OK, `2` = ERROR. A 4xx/5xx is an error from the caller's side and is
+                // what an operator looks for in a trace; anything else is a normal exchange.
+                status_code: if status >= 400 { 2 } else { 1 },
+            }));
+        }
     }
 
     /// Record a rate-limit rejection, naming the tenant, endpoint, layer and client when known.
@@ -155,6 +197,14 @@ impl Metrics {
     pub fn render(&self) -> String {
         self.rendered.fetch_add(1, Ordering::Relaxed);
         let mut out = String::with_capacity(8_192);
+        // The OTLP drop counter is rendered here on purpose: a collector that cannot keep up is
+        // exactly the failure an operator needs to see, and `/metrics` is where they already look.
+        // Leaving it only in the exporter would make silent telemetry loss invisible.
+        if self.otlp.is_some() {
+            out.push_str("# HELP monaca_otlp_dropped_total Events the OTLP exporter dropped.\n");
+            out.push_str("# TYPE monaca_otlp_dropped_total counter\n");
+            out.push_str(&format!("monaca_otlp_dropped_total {}\n", self.otlp_dropped()));
+        }
         out.push_str("# HELP monaca_http_requests_total HTTP responses by tenant, endpoint, method and status.\n");
         out.push_str("# TYPE monaca_http_requests_total counter\n");
         for (key, value) in lock(&self.requests)

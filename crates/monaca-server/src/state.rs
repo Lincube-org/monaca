@@ -16,6 +16,16 @@ use uuid::Uuid;
 use crate::config::Config;
 use crate::error::{ApiError, kinds};
 use crate::metrics::Metrics;
+
+/// Start the OTLP exporter when `MONACA_OTLP_ENDPOINT` names a collector (R11-02).
+///
+/// Starting it here rather than in `serve` means every entry point that builds state — including
+/// tests that build one — gets the same behaviour, and an unconfigured environment pays nothing.
+fn otlp_exporter() -> Option<std::sync::Arc<crate::otlp::Exporter>> {
+    let config = crate::otlp::OtlpConfig::from_env()?;
+    tracing::info!(endpoint = %config.endpoint, "OTLP export enabled");
+    Some(crate::otlp::Exporter::start(&config))
+}
 use crate::rate_limit::RateLimiter;
 
 /// Upper bound on the decoded signing keys kept in memory. One entry is a few kilobytes and the
@@ -103,7 +113,7 @@ impl AppState {
             http,
             rate_limit: RateLimiter::default(),
             ip_limit: crate::ip_limit::IpRateLimiter::default(),
-            metrics: Metrics::default(),
+            metrics: Metrics::with_otlp(otlp_exporter()),
             google_jwks: Mutex::new(None),
             domain_routes: RwLock::new(HashMap::new()),
             dns: tokio::sync::OnceCell::new(),
