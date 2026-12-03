@@ -62,6 +62,30 @@ Role bindings are **not** exposed through SCIM: an IdP manages who is in a group
 grants. Keeping that split means a compromised SCIM credential cannot escalate permissions, only move
 people between groups whose grants an administrator already set.
 
+## Open gap found before implementing SCIM Groups (round 87)
+
+ADR-0006 fixed groups as **organisation-scoped**, but the paths above carry only `{tenant}`. A SCIM
+`Group` therefore has no organisation to live in, and the mapping in §5 is incomplete: it says
+`groups`/`group_members` without saying *which* org's tables.
+
+Three ways out, in order of preference:
+
+1. **Bind the SCIM connection to one organisation.** A key gains an optional org scope, chosen when
+   the key is created; `/t/{tenant}/scim/v2/Groups` then resolves to that org. Cost: a tenant wanting
+   two orgs synced needs two keys. This matches how an IdP connector is configured — one connection,
+   one target — and keeps the path shape in §2 unchanged.
+2. **Put the org in the path**: `/t/{tenant}/o/{org}/scim/v2/Groups`. Explicit, but it makes Users
+   and Groups have different path depths, and an IdP that hard-codes one base URL cannot be pointed at
+   both.
+3. **Pick the caller's single organisation** when an account belongs to exactly one. Simplest, but it
+   silently breaks for anyone in two, and "silently breaks" is the failure mode this project keeps
+   paying for.
+
+Recommendation: **option 1**. It is the only one where the configuration an administrator writes
+matches the isolation the service enforces.
+
+Until this is decided, SCIM `Users` is complete and verified (create, read, update, deactivate,
+including session revocation on deactivate); SCIM `Groups` is deliberately not started.
 ## Consequences
 
 - **Positive:** No new credential type; tenant isolation is structural; deactivation has real effect
