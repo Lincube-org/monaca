@@ -426,12 +426,12 @@ const ORG: &[(i64, &str, &str)] = &[
         "organization roles and member role assignments (M1)",
         include_str!("../migrations/org_2.sql"),
     ),
-    (
-        3,
-        "user groups, membership and role bindings (R3-03)",
-        include_str!("../migrations/org_3.sql"),
-    ),
 ];
+
+// R3-03 (groups) is deliberately absent until one design question is settled: a group must bind a
+// role, and there are two role tables — `tenant.roles` (written by `create_role`) and a per-org
+// `roles` created by `org_2.sql`. A schema built on the wrong one is worse than none, because the
+// foreign key would look correct while granting nothing.
 
 /// Apply the control-plane set.
 pub async fn apply_control(pool: &PgPool) -> Result<MigrationReport, StoreError> {
