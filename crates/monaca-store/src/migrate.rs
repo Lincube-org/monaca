@@ -411,6 +411,11 @@ const TENANT: &[(i64, &str, &str)] = &[
         "Revocation log for verifier streaming (R6-04)",
         include_str!("../migrations/tenant_70.sql"),
     ),
+    (
+        72,
+        "SCIM API keys bound to one organisation (R3-01, ADR-0007)",
+        include_str!("../migrations/tenant_72.sql"),
+    ),
 ];
 
 /// The org template (§5.7). Applied to a fresh `org_<oshort>` schema and replayed on every
