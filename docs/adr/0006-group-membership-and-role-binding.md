@@ -1,6 +1,6 @@
 # ADR-0006: Group Membership Scope and Which Role Table Groups Bind
 
-- **Status:** Proposed
+- **Status:** Accepted (decided during implementation; reversible while no migration has shipped)
 - **Date:** 2026-12-03
 - **Deciders:** Monaca Architecture (`docs/requirements.md R3-03`, `docs/contracts/m0.md §5.7`)
 - **Blocks:** R3-03 (user groups), and therefore SCIM Groups (R3-01)
