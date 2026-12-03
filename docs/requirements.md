@@ -4,7 +4,7 @@
 > **证据基线**：本文所有"现状"结论来自 2026-11-27 的代码盘点，关键论断经直接 grep 仲裁；文中 `file:line` 均为实测。文档与代码冲突时以代码为准，漂移本身列为需求（R13 域）。
 > **文档关系**：`docs/architecture.md` 是 M0–M4 权威计划；`docs/roadmap.md` 是 M0 后硬化记录（批次 A–M、角色模型、控制台、SAML SP 均已完成）。本文回答：距离"完整的通用统一认证基座"还缺什么、按什么顺序补。
 >
-> **计数口径**：状态列写「已实现」或「已关闭」的行计入完成数；写「部分实现」的行不计入，即使其验收列已满足。当前 **37/77 已实现**，1 行部分实现（R3-03）。用两种措辞是因为早期批次用「已实现」、后期批次用「已关闭」；两种都表示该行的工作已交付并验证，不是状态强弱之分。
+> **计数口径**：状态列写「已实现」或「已关闭」的行计入完成数；写「部分实现」的行不计入，即使其验收列已满足。当前 **37/77 已实现**，0 行部分实现。用两种措辞是因为早期批次用「已实现」、后期批次用「已关闭」；两种都表示该行的工作已交付并验证，不是状态强弱之分。
 
 ---
 
@@ -121,7 +121,7 @@
 |---|---|---|---|---|
 | R3-01 | SCIM 2.0（Users/Groups，Bun 模块调 Rust API） | 不存在（全库无 scim）。M4 计划 | P1(企业) | HR 系统推送创建/更新/停用→Monaca 账户与会话同步失效；负向：越权租户 SCIM 被拒 |
 | R3-02 | LDAP/AD 连接器（认证代理 + 目录同步） | 不存在，**M0–M4 计划外** | P1(企业)/P3 | AD 用户密码校验透传/JIT 开户；负向：LDAP 注入、错域名归属被拒 |
-| R3-03 | 用户组（groups） | **schema 已落地，API 未做**（部分实现）。`org_3.sql`：`groups`(name 唯一)/`group_members`(FK members)/`group_roles`(FK roles)。**刻意不复用 `members.role`**：那是成员等级（owner/admin/member）且只能取一值，而一个账户可属任意多个组。角色**绑定到组**而非复制进 `member_roles`——这样把人移出一个组只需一次 delete，而不是一次可能做一半的清扫。角色删除时 `ON DELETE CASCADE` 带走绑定，不会有组指向已不存在的角色。**未做**：store 方法、CRUD API、组→角色权限在 token 签发时的解析、SCIM Groups 端点 | P1 | 组→角色/授权映射；SCIM Groups 依赖此项。schema 已通过 CI（8/8） |
+| R3-03 | 用户组（groups） | **未开工，前置设计问题未决**。实现前必须先定：**组绑定哪一套角色**。代码里同时存在两套 —— `create_role` 写 `tenant.roles`（`name/description/permissions`），而 `org_2.sql` 在**每个 org schema** 里也建了 `roles`（`name/description/scopes`）。我起初按 org schema 写了 `org_3.sql`（groups/group_members/group_roles），随后发现外键指向的是错的那张 `roles`，**已撤回** —— 建在错地基上的组授权比没有更糟，因为外键看起来正确却什么都授不出去。同时需定：组是 org 级还是 tenant 级（成员关系在 org，角色在 tenant）。这两点定了之后 schema 与 API 都是机械工作 | P1 | 组→角色/授权映射；SCIM Groups 依赖此项。**未开工** |
 | R3-04 | 账户自定义字段（custom attributes + schema 校验） | 仅固定列 display_name/avatar_url/locale | P1 | 租户定义字段→注册/profile/token claim 透出；负向：类型/长度越界被拒 |
 | R3-05 | 用户批量导入/导出（CSV/JSON，含 dry-run） | 不存在 | P1 | 导入幂等可回滚、导出含审计；负向：超配额部分失败的处置明确 |
 | R3-06 | 账户合并/迁移（社交重复账户、跨 org） | 不存在 | P2 | 合并后凭证/会话/grant/审计归属正确；负向：合并不能绕过邮箱唯一性 |
