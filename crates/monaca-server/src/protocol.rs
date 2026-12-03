@@ -808,35 +808,50 @@ async fn check_scope_grants(
         .store
         .account_roles(tenant, account.account_id())
         .await?;
-    let mut org_scopes = state
+    let org_scopes = state
         .store
         .org_role_scopes(tenant, org.org_id(), account.account_id())
         .await?;
-    // ADR-0006: a group's roles are a **union** with the roles assigned directly to the account,
-    // never a replacement. Adding this second source here — the one place that decides whether a
-    // requested scope is held — is what makes group membership actually grant anything; a group
-    // whose scopes were stored but never consulted would look configured and behave as empty.
-    org_scopes.extend(
-        state
-            .store
-            .group_role_scopes(tenant, org, account.account_id().uuid())
-            .await?,
-    );
-    if let Some(scope) = scopes.iter().find(|scope| {
-        !UNGOVERNED_SCOPES.iter().any(|allowed| allowed == *scope)
-            && !roles.iter().any(|role| {
-                role.permissions
-                    .iter()
-                    .any(|permission| permission == *scope)
-            })
-            && !org_scopes.iter().any(|granted| granted == *scope)
-    }) {
+    // ADR-0006: group roles are a **union** with the roles assigned directly to the account, never
+    // a replacement. It is passed as its own argument to `first_ungranted_scope` rather than being
+    // folded into `org_scopes` first: a separate parameter cannot be quietly dropped by a future
+    // edit, and a build that forgets it fails to compile instead of silently granting nothing.
+    let group_scopes = state
+        .store
+        .group_role_scopes(tenant, org, account.account_id().uuid())
+        .await?;
+    let direct: Vec<String> = roles
+        .iter()
+        .flat_map(|role| role.permissions.iter().cloned())
+        .collect();
+    if let Some(scope) = first_ungranted_scope(scopes, &direct, &org_scopes, &group_scopes) {
         return Err(ApiError::problem(
             kinds::INSUFFICIENT_SCOPE,
             format!("the account's roles do not grant `{scope}`"),
         ));
     }
     Ok(())
+}
+
+/// The first requested scope that none of the three grant sources covers, or `None` when every
+/// requested scope is held.
+///
+/// Pure on purpose: this is the one decision that answers "may this sign-in carry this scope", and
+/// as a pure function it can be tested without a database. `group_scopes` is a separate parameter
+/// (not merged into `org_scopes`) so that dropping group membership from the calculation is a
+/// compile error, not a silent loss of permissions.
+fn first_ungranted_scope<'a>(
+    requested: &'a [String],
+    direct_permissions: &[String],
+    org_scopes: &[String],
+    group_scopes: &[String],
+) -> Option<&'a String> {
+    requested.iter().find(|scope| {
+        !UNGOVERNED_SCOPES.iter().any(|allowed| allowed == *scope)
+            && !direct_permissions.iter().any(|granted| granted == *scope)
+            && !org_scopes.iter().any(|granted| granted == *scope)
+            && !group_scopes.iter().any(|granted| granted == *scope)
+    })
 }
 
 /// The tail every sign-in path shares: scope grants, second factor, membership check, SSO session,
@@ -5437,4 +5452,54 @@ fn redirect_error(redirect_uri: &str, error: &str, state: &str) -> Response {
         redirect_uri,
         &[("error", error), ("state", state)],
     ))
+}
+
+#[cfg(test)]
+mod scope_grant_tests {
+    use super::first_ungranted_scope;
+
+    fn v(items: &[&str]) -> Vec<String> {
+        items.iter().map(|item| (*item).to_owned()).collect()
+    }
+
+    /// The property ADR-0006 exists for: a scope held only through a group is granted. If this
+    /// fails, group membership has stopped granting anything.
+    #[test]
+    fn a_scope_only_a_group_grants_is_granted() {
+        let requested = v(&["tools:read"]);
+        let decision = first_ungranted_scope(&requested, &[], &[], &v(&["tools:read"]));
+        assert!(decision.is_none());
+    }
+
+    /// And the negative that proves the source matters: the same request with an empty group set is
+    /// refused, so the test above cannot pass by accident.
+    #[test]
+    fn the_same_scope_is_refused_without_the_group() {
+        let requested = v(&["tools:read"]);
+        let decision = first_ungranted_scope(&requested, &[], &[], &[]);
+        assert_eq!(decision.map(String::as_str), Some("tools:read"));
+    }
+
+    #[test]
+    fn direct_and_org_grants_are_both_honoured() {
+        let requested = v(&["a:read", "b:write"]);
+        let decision = first_ungranted_scope(&requested, &v(&["a:read"]), &v(&["b:write"]), &[]);
+        assert!(decision.is_none());
+    }
+
+    /// Ungoverned scopes never need a role; reporting one would block every ordinary sign-in.
+    #[test]
+    fn ungoverned_scopes_are_never_reported() {
+        let requested = v(&["openid", "profile", "email", "offline_access"]);
+        assert!(first_ungranted_scope(&requested, &[], &[], &[]).is_none());
+    }
+
+    /// The reported scope is the first offender, not any offender: the caller names it in the error,
+    /// and a stable choice keeps that message predictable.
+    #[test]
+    fn the_first_ungranted_scope_is_the_one_reported() {
+        let requested = v(&["a:read", "b:write"]);
+        let decision = first_ungranted_scope(&requested, &[], &[], &[]);
+        assert_eq!(decision.map(String::as_str), Some("a:read"));
+    }
 }
