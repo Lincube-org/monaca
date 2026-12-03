@@ -4,7 +4,7 @@
 > **证据基线**：本文所有"现状"结论来自 2026-11-27 的代码盘点，关键论断经直接 grep 仲裁；文中 `file:line` 均为实测。文档与代码冲突时以代码为准，漂移本身列为需求（R13 域）。
 > **文档关系**：`docs/architecture.md` 是 M0–M4 权威计划；`docs/roadmap.md` 是 M0 后硬化记录（批次 A–M、角色模型、控制台、SAML SP 均已完成）。本文回答：距离"完整的通用统一认证基座"还缺什么、按什么顺序补。
 >
-> **计数口径**：状态列写「已实现」或「已关闭」的行计入完成数；写「部分实现」的行不计入，即使其验收列已满足。当前 **34/77 已实现**，1 行部分实现（R10-01）。用两种措辞是因为早期批次用「已实现」、后期批次用「已关闭」；两种都表示该行的工作已交付并验证，不是状态强弱之分。
+> **计数口径**：状态列写「已实现」或「已关闭」的行计入完成数；写「部分实现」的行不计入，即使其验收列已满足。当前 **34/77 已实现**，2 行部分实现（R10-01、R11-02）。用两种措辞是因为早期批次用「已实现」、后期批次用「已关闭」；两种都表示该行的工作已交付并验证，不是状态强弱之分。
 
 ---
 
@@ -203,7 +203,7 @@
 | 编号 | 需求 | 现状与证据 | 优先级 | 验收要点 |
 |---|---|---|---|---|
 | R11-01 | `/healthz` 探 DB + 独立 `/readyz` | **已实现**：`/healthz` 是纯存活（恒 200），`/readyz` 以 2 秒超时执行 `SELECT 1` 探控制库，不可达返回 503 `{"status":"unavailable","db":"error"}` | P0(缺陷) | 断库→非 200；负向：恢复后自动回 200。**已关闭** |
-| R11-02 | OTLP tracing/metrics 导出 | **roadmap 批次 B 宣称"含 OTLP 导出"，代码零匹配**；仅手写 Prometheus 文本 | P1 | OTLP collector 收到 span/metric；负向：collector 不可达不阻塞请求 |
+| R11-02 | OTLP tracing/metrics 导出 | **已实现导出器，真实 collector 未验证**（部分实现）。`otlp.rs` 用 OTLP/HTTP + JSON 编码（规范允许，无需 protobuf/`opentelemetry-otlp`）：请求路径经**有界通道 `try_send`** 投递，队列满即**丢弃并计数**，绝不等待——collector 停摆不能变成认证链路 backpressure。未配置 `MONACA_OTLP_ENDPOINT` 时无通道无任务，`emit` 只是一次 `Option` 分支。导出失败仅记 debug（collector 挂一小时不该刷满运维正在读的日志）；丢弃量经 `monaca_otlp_dropped_total` 出现在**已有的** `/metrics` 里，使静默丢失可见。span 取自 `record_request`——唯一已同时知道路由、租户、状态与耗时的地方；独立中间件会重复测量并最终与 Prometheus 数字不一致 | P1 | OTLP collector 收到 span/metric；负向：collector 不可达不阻塞请求。**已验证**：8 项单测（OTLP 信封结构、`service.name`、纳秒时间戳为**字符串**、traceId/spanId 长度与十六进制、不同请求不同 id、metrics 为 cumulative+monotonic、队列满时丢弃不等待、未配置则不创建导出器）；CI 8/8。**未完成**：真实 collector 收到 payload 的端到端演示（测试脚本的容器/宿主 `/tmp` 路径写错，随后 SSH 通道不稳定），故验收未满足 |
 | R11-03 | WAL 归档 / PITR | 无；RPO=备份间隔（`deploy/backup-all.sh`） | P1 | 恢复到任意时间点演练实测 RPO/RTO |
 | R11-04 | KMS/Vault 托管 KEK（KeyProvider 生产实现） | 仅环境变量 KEK+手动轮换；roadmap 明确排除 | P1 | KMS 故障降级路径明确；负向：无 KMS 权限拒绝启动 |
 | R11-05 | 内部通信 mTLS（/internal/* 共享密钥升级） | M1 计划；现状共享密钥+常量时间比较 | P1 | 无证书 401；负向：错 CN 被拒 |
