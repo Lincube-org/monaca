@@ -8336,3 +8336,199 @@ mod tests {
         assert!(AUDIT_PAGE_PREDICATE.contains("subject_ref = $5 OR subject_type = $5"));
     }
 }
+
+// ---------------------------------------------------------------- groups (R3-03, ADR-0006)
+
+/// One organisation group.
+#[derive(Debug, Clone, FromRow)]
+pub struct GroupRow {
+    /// Row id; its typed form is the `grp_…` id the API uses.
+    pub id: Uuid,
+    /// Unique within the organisation.
+    pub name: String,
+    /// Human-readable label; empty when not set.
+    pub display_name: String,
+    /// Creation time.
+    pub created_at: OffsetDateTime,
+}
+
+impl Store {
+    /// Create a group in one organisation.
+    ///
+    /// A name another group already holds is `AlreadyExists { entity: "group" }`, matching how the
+    /// role methods report the same case.
+    pub async fn create_group(
+        &self,
+        tenant: &TenantRow,
+        org: &OrgRow,
+        name: &str,
+        display_name: &str,
+    ) -> Result<GroupRow, StoreError> {
+        let mut tx = self.begin_org(&org.ctx(tenant)).await?;
+        let row = sqlx::query_as::<_, GroupRow>(
+            "INSERT INTO groups (id, name, display_name) VALUES ($1,$2,$3)
+             RETURNING id, name, display_name, created_at",
+        )
+        .bind(Uuid::now_v7())
+        .bind(name)
+        .bind(display_name)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(|err| unique_conflict(err, "group"))?;
+        tx.commit().await?;
+        Ok(row)
+    }
+
+    /// Every group in one organisation, by name.
+    pub async fn groups(&self, tenant: &TenantRow, org: &OrgRow) -> Result<Vec<GroupRow>, StoreError> {
+        let mut tx = self.begin_org(&org.ctx(tenant)).await?;
+        let rows = sqlx::query_as::<_, GroupRow>(
+            "SELECT id, name, display_name, created_at FROM groups ORDER BY name",
+        )
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.rollback().await?;
+        Ok(rows)
+    }
+
+    /// Delete a group. Members and role bindings go with it (`ON DELETE CASCADE`).
+    pub async fn delete_group(
+        &self,
+        tenant: &TenantRow,
+        org: &OrgRow,
+        group_id: Uuid,
+    ) -> Result<bool, StoreError> {
+        let mut tx = self.begin_org(&org.ctx(tenant)).await?;
+        let result = sqlx::query("DELETE FROM groups WHERE id = $1")
+            .bind(group_id)
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        Ok(result.rows_affected() > 0)
+    }
+
+    /// Add a member. Returns false when the account is already in the group.
+    ///
+    /// The `members` foreign key is what makes membership meaningful: an account that is not in the
+    /// organisation cannot be added to one of its groups, and PostgreSQL rejects it rather than
+    /// leaving a row that grants scopes to a non-member.
+    pub async fn add_group_member(
+        &self,
+        tenant: &TenantRow,
+        org: &OrgRow,
+        group_id: Uuid,
+        account_id: Uuid,
+    ) -> Result<bool, StoreError> {
+        let mut tx = self.begin_org(&org.ctx(tenant)).await?;
+        let result = sqlx::query(
+            "INSERT INTO group_members (group_id, account_id) VALUES ($1,$2)
+             ON CONFLICT (group_id, account_id) DO NOTHING",
+        )
+        .bind(group_id)
+        .bind(account_id)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(result.rows_affected() > 0)
+    }
+
+    /// Remove a member. Returns false when the account was not in the group.
+    pub async fn remove_group_member(
+        &self,
+        tenant: &TenantRow,
+        org: &OrgRow,
+        group_id: Uuid,
+        account_id: Uuid,
+    ) -> Result<bool, StoreError> {
+        let mut tx = self.begin_org(&org.ctx(tenant)).await?;
+        let result = sqlx::query("DELETE FROM group_members WHERE group_id = $1 AND account_id = $2")
+            .bind(group_id)
+            .bind(account_id)
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        Ok(result.rows_affected() > 0)
+    }
+
+    /// The accounts in a group.
+    pub async fn group_members(
+        &self,
+        tenant: &TenantRow,
+        org: &OrgRow,
+        group_id: Uuid,
+    ) -> Result<Vec<Uuid>, StoreError> {
+        let mut tx = self.begin_org(&org.ctx(tenant)).await?;
+        let rows: Vec<(Uuid,)> = sqlx::query_as(
+            "SELECT account_id FROM group_members WHERE group_id = $1 ORDER BY added_at",
+        )
+        .bind(group_id)
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.rollback().await?;
+        Ok(rows.into_iter().map(|(id,)| id).collect())
+    }
+
+    /// Bind a role to a group. False when the binding already existed.
+    pub async fn bind_group_role(
+        &self,
+        tenant: &TenantRow,
+        org: &OrgRow,
+        group_id: Uuid,
+        role_id: Uuid,
+    ) -> Result<bool, StoreError> {
+        let mut tx = self.begin_org(&org.ctx(tenant)).await?;
+        let result = sqlx::query(
+            "INSERT INTO group_roles (group_id, role_id) VALUES ($1,$2)
+             ON CONFLICT (group_id, role_id) DO NOTHING",
+        )
+        .bind(group_id)
+        .bind(role_id)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(result.rows_affected() > 0)
+    }
+
+    /// Unbind a role from a group. False when the binding did not exist.
+    pub async fn unbind_group_role(
+        &self,
+        tenant: &TenantRow,
+        org: &OrgRow,
+        group_id: Uuid,
+        role_id: Uuid,
+    ) -> Result<bool, StoreError> {
+        let mut tx = self.begin_org(&org.ctx(tenant)).await?;
+        let result = sqlx::query("DELETE FROM group_roles WHERE group_id = $1 AND role_id = $2")
+            .bind(group_id)
+            .bind(role_id)
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        Ok(result.rows_affected() > 0)
+    }
+
+    /// Every scope this account holds in this organisation through its groups (ADR-0006 §2).
+    ///
+    /// Group-derived scopes are a *union* with `member_roles`, never a replacement: a group adds
+    /// permissions, it does not take away the ones granted directly. The caller unions this with
+    /// `org_role_scopes`.
+    pub async fn group_role_scopes(
+        &self,
+        tenant: &TenantRow,
+        org: &OrgRow,
+        account_id: Uuid,
+    ) -> Result<Vec<String>, StoreError> {
+        let mut tx = self.begin_org(&org.ctx(tenant)).await?;
+        let rows: Vec<(Vec<String>,)> = sqlx::query_as(
+            "SELECT r.scopes FROM group_members m
+             JOIN group_roles gr ON gr.group_id = m.group_id
+             JOIN roles r ON r.id = gr.role_id
+             WHERE m.account_id = $1",
+        )
+        .bind(account_id)
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.rollback().await?;
+        Ok(rows.into_iter().flat_map(|(scopes,)| scopes).collect())
+    }
+}
