@@ -24,6 +24,22 @@ export type {
 } from "./types.ts";
 export { buildWwwAuthenticate, type BearerError, type ChallengeOptions } from "./www-authenticate.ts";
 export {
+  parseRevocationEvent,
+  RevocationLog,
+  type RevocationEvent,
+  type RevocationLogOptions,
+  type RevocationLookup,
+  type RevocationQuery,
+} from "./revocation.ts";
+export {
+  parseSseRecord,
+  readRevocationStreamOnce,
+  streamRevocations,
+  takeRecords,
+  type RevocationStreamOptions,
+  type SseFrame,
+} from "./revocation-stream.ts";
+export {
   findToolCalls,
   MCP_GUARD_KEY,
   resourceGuard,

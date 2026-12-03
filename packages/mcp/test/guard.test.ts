@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { Hono } from "hono";
 import { MCP_GUARD_KEY, resourceGuard, type McpGuardContext } from "../src/guard.ts";
 import type { ToolAuditRecord, TokenVerifier, VerifiedToken, VerifyExpectations } from "../src/types.ts";
+import type { RevocationLookup } from "../src/revocation.ts";
 
 const META = "http://localhost:8080/.well-known/oauth-protected-resource/mcp/demo";
 const SCOPE_MAP = { list_notes: ["tools:read"], delete_note: ["tools:write"] } as const;
@@ -47,6 +48,7 @@ interface Harness {
 function harness(options: {
   verifier?: TokenVerifier;
   audit?: (entry: ToolAuditRecord) => void;
+  revocations?: RevocationLookup;
 } = {}): Harness {
   const records: ToolAuditRecord[] = [];
   let handled = 0;
@@ -59,6 +61,7 @@ function harness(options: {
       resourceMetadataUrl: META,
       expect: { issuer: "http://localhost:8080/t/demo", audience: "http://localhost:8080/mcp/demo" },
       auditSink: { record: (entry) => (options.audit ?? ((e) => records.push(e)))(entry) },
+      ...(options.revocations === undefined ? {} : { revocations: options.revocations }),
     }),
   );
   app.all("/mcp/demo", (c) => {
@@ -207,5 +210,86 @@ describe("resourceGuard: audit fail-closed", () => {
     const res = await h.app.request(rpc("tools/call", "delete_note"));
     expect(res.status).toBe(503);
     expect(h.handled()).toBe(0);
+  });
+});
+
+describe("resourceGuard: revocation (contract §7.8, R6-04)", () => {
+  const revokedGrant: RevocationLookup = { isRevoked: () => true };
+  const clean: RevocationLookup = { isRevoked: () => false };
+
+  // A verified signature says the token was minted by us. It says nothing about whether the grant
+  // behind it is still alive — and that is the whole reason this hook exists.
+  test("a revoked grant is refused even though the signature verifies", async () => {
+    const built = harness({ revocations: revokedGrant });
+    const res = await built.app.request(rpc("tools/call", "list_notes"));
+    expect(res.status).toBe(401);
+    expect((await res.json() as { monaca_error_code: string }).monaca_error_code).toBe("MONACA_TOKEN_REVOKED");
+    // The route handler must not have run.
+    expect(built.handled()).toBe(0);
+  });
+
+  test("the refusal carries the invalid_token challenge, so the client knows to re-authorize", async () => {
+    const res = await harness({ revocations: revokedGrant }).app.request(rpc("tools/call", "list_notes"));
+    expect(res.headers.get("www-authenticate")).toBe(
+      `Bearer error="invalid_token", resource_metadata="${META}"`,
+    );
+  });
+
+  test("an unrevoked token passes through to the handler", async () => {
+    const built = harness({ revocations: clean });
+    const res = await built.app.request(rpc("tools/call", "list_notes"));
+    expect(res.status).toBe(200);
+    expect(built.handled()).toBe(1);
+  });
+
+  // The lookup is asked about the token's own identifiers; asking about something else (a subject, a
+  // client, a session) would revoke the wrong things.
+  test("the lookup is consulted with the token's grant_id and jti", async () => {
+    const asked: { grantId?: string; jti: string }[] = [];
+    const recording: RevocationLookup = {
+      isRevoked: (query) => {
+        asked.push({ ...query });
+        return false;
+      },
+    };
+    await harness({ revocations: recording }).app.request(rpc("tools/call", "list_notes"));
+    expect(asked).toHaveLength(1);
+    expect(asked[0]?.grantId).toBe("grt_00000000000000000000000001");
+    expect(asked[0]?.jti).toBe("01920000-0000-7000-8000-000000000001");
+  });
+
+  // A token with no grant (a plain user token, or one minted by a non-agent flow) is still revocable,
+  // and the query must not carry `grantId: undefined` as if it were a value.
+  test("a token with no grant_id is queried by jti alone", async () => {
+    const { grantId: _dropped, ...noGrant } = TOKEN;
+    const asked: { grantId?: string; jti: string }[] = [];
+    const recording: RevocationLookup = {
+      isRevoked: (query) => {
+        asked.push({ ...query });
+        return false;
+      },
+    };
+    await harness({ verifier: stubVerifier(noGrant as VerifiedToken), revocations: recording }).app.request(
+      rpc("tools/call", "list_notes"),
+    );
+    expect(asked).toHaveLength(1);
+    expect(asked[0]).not.toHaveProperty("grantId");
+    expect(asked[0]?.jti).toBe("01920000-0000-7000-8000-000000000001");
+  });
+
+  // Revocation is checked before scopes, so a revoked token cannot learn which scopes it would have
+  // needed — the refusal must not become an oracle for the tool's requirements.
+  test("a revoked token is refused before the scope check names anything", async () => {
+    const res = await harness({ revocations: revokedGrant }).app.request(rpc("tools/call", "delete_note"));
+    const body = await res.json() as { detail?: string; monaca_error_code: string };
+    expect(body.monaca_error_code).toBe("MONACA_TOKEN_REVOKED");
+    expect(body.detail ?? "").not.toContain("tools:write");
+  });
+
+  test("no revocations configured means the hook is skipped, not failed closed", async () => {
+    const built = harness();
+    const res = await built.app.request(rpc("tools/call", "list_notes"));
+    expect(res.status).toBe(200);
+    expect(built.handled()).toBe(1);
   });
 });

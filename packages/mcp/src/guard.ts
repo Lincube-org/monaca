@@ -1,6 +1,7 @@
 import type { MiddlewareHandler } from "hono";
 import { extractBearer } from "./bearer.ts";
 import { problemResponse } from "./problem.ts";
+import type { RevocationLookup } from "./revocation.ts";
 import type { GuardLogger, ToolAuditRecord, ToolAuditSink, ToolScopeMap, TokenVerifier, VerifiedToken } from "./types.ts";
 import { buildWwwAuthenticate } from "./www-authenticate.ts";
 
@@ -57,6 +58,15 @@ export interface ResourceGuardOptions {
   /** Receives one record per `tools/call` before the call runs or is refused. */
   readonly auditSink: ToolAuditSink;
   readonly logger?: GuardLogger;
+  /**
+   * The local revocation set (§7.8, R6-04). When supplied, a token whose `grant_id` or `jti` is
+   * revoked is refused with `401 MONACA_TOKEN_REVOKED` even though its signature still verifies —
+   * which is the point: a JWT's validity is not the same question as its right to be honoured.
+   *
+   * Optional, and its absence is honest rather than silent: without it the resource server falls
+   * back to the delegated token's TTL (5 minutes, once per remaining link in a chain).
+   */
+  readonly revocations?: RevocationLookup;
 }
 
 /** `MONACA_VERIFIER_UNAVAILABLE` says nothing about the token; everything else is a rejection. */
@@ -162,7 +172,35 @@ export function resourceGuard(options: ResourceGuardOptions): MiddlewareHandler 
       });
     }
 
-    // --- 3. the JSON-RPC body (cloned: the transport still needs the original stream) ------
+    // --- 3. revocation --------------------------------------------------------------------
+    // A verified signature says the token was minted by us; it says nothing about whether the grant
+    // behind it is still alive. This check is the only thing standing between a revoked grant and a
+    // resource server that keeps honouring it until the TTL drains — which, on a multi-hop chain,
+    // is one TTL per remaining link (§7.6).
+    //
+    // Placed after verification so the revocation lookup never runs on an unauthenticated token, and
+    // before the scope checks so a revoked token cannot even learn which scopes it would have needed.
+    if (options.revocations !== undefined) {
+      const revoked = options.revocations.isRevoked(
+        token.grantId === undefined ? { jti: token.jti } : { grantId: token.grantId, jti: token.jti },
+      );
+      if (revoked) {
+        logger?.debug("mcp guard: token revoked", {
+          path: c.req.path,
+          ...(token.grantId === undefined ? { jti: token.jti } : { grantId: token.grantId }),
+        });
+        return problemResponse({
+          code: "MONACA_TOKEN_REVOKED",
+          status: 401,
+          title: "Token revoked",
+          detail: "The grant or token behind this access token has been revoked.",
+          instance: c.req.path,
+          headers: { "www-authenticate": challenge("invalid_token") },
+        });
+      }
+    }
+
+    // --- 4. the JSON-RPC body (cloned: the transport still needs the original stream) ------
     let body: unknown;
     try {
       body = await c.req.raw.clone().json();
@@ -171,7 +209,7 @@ export function resourceGuard(options: ResourceGuardOptions): MiddlewareHandler 
       body = undefined;
     }
 
-    // --- 4. per-tool scope checks + audit-before-response ---------------------------------
+    // --- 5. per-tool scope checks + audit-before-response ---------------------------------
     // Two passes over the (possibly batched) calls: decide everything first, then audit. A
     // refused batch must never leave a `tool.invoked` record for a call that will not run —
     // the audit log has to say what actually happened.
@@ -251,7 +289,7 @@ export function resourceGuard(options: ResourceGuardOptions): MiddlewareHandler 
       }
     }
 
-    // --- 5. hand the verified token (and parsed body) to the route handler ------------------
+    // --- 6. hand the verified token (and parsed body) to the route handler ------------------
     c.set(MCP_GUARD_KEY, body === undefined ? { token } : { token, body });
     await next();
   };
