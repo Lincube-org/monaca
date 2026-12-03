@@ -314,3 +314,161 @@ pub async fn get_schemas(State(state): State<Arc<AppState>>, Path(slug): Path<St
     require_tenant(&state, &slug).await?;
     Ok(axum::Json(schemas()))
 }
+
+// ---------------------------------------------------------------- user input
+
+/// What a SCIM `User` create or replace supplies, narrowed to what Monaca stores.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScimUserInput {
+    /// The external identity, mapped to the account email (ADR-0007 §3).
+    pub user_name: String,
+    /// IdP-side correlation id, stored verbatim.
+    pub external_id: Option<String>,
+    /// Display label.
+    pub display_name: Option<String>,
+    /// `false` means deactivate; `None` leaves the current state alone.
+    pub active: Option<bool>,
+}
+
+/// Why a `User` body was refused, in SCIM terms.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScimInputError {
+    /// `invalidValue`, `invalidSyntax`, or `invalidPath`.
+    pub scim_type: &'static str,
+    /// Human-readable detail for the error document.
+    pub detail: String,
+}
+
+/// Attributes a client may send that Monaca does not model. Accepted and dropped: an IdP sends its
+/// whole user object, and a 400 on `name.givenName` breaks a sync that is otherwise correct.
+const IGNORED_USER_ATTRIBUTES: &[&str] = &[
+    "name", "nickName", "profileUrl", "title", "userType", "preferredLanguage", "locale",
+    "timezone", "photos", "addresses", "phoneNumbers", "emails", "ims", "roles", "entitlements",
+    "x509Certificates", "password", "groups", "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User",
+];
+
+/// Attributes that carry meaning and must be understood.
+const MODELLED_USER_ATTRIBUTES: &[&str] =
+    &["schemas", "id", "userName", "externalId", "displayName", "active", "meta"];
+
+/// Parse a SCIM `User` body (ADR-0007 §3).
+///
+/// Unknown **top-level** attributes are refused, unlike unmodelled known ones: a typo in `userName`
+/// (`username`) must not be silently ignored, or the sync creates accounts with no identity.
+pub fn parse_user_create(body: &Value) -> Result<ScimUserInput, ScimInputError> {
+    let object = body.as_object().ok_or_else(|| ScimInputError {
+        scim_type: "invalidSyntax",
+        detail: "a User must be a JSON object".into(),
+    })?;
+    for key in object.keys() {
+        if !MODELLED_USER_ATTRIBUTES.contains(&key.as_str())
+            && !IGNORED_USER_ATTRIBUTES.contains(&key.as_str())
+        {
+            return Err(ScimInputError {
+                scim_type: "invalidPath",
+                detail: format!("unknown attribute `{key}`"),
+            });
+        }
+    }
+    let user_name = object.get("userName").and_then(Value::as_str).map(str::trim).ok_or_else(
+        || ScimInputError {
+            scim_type: "invalidValue",
+            detail: "userName is required".into(),
+        },
+    )?;
+    if user_name.is_empty() {
+        return Err(ScimInputError {
+            scim_type: "invalidValue",
+            detail: "userName must not be empty".into(),
+        });
+    }
+    let external_id = optional_string(object.get("externalId"))?;
+    let display_name = optional_string(object.get("displayName"))?;
+    let active = match object.get("active") {
+        None | Some(Value::Null) => None,
+        Some(Value::Bool(value)) => Some(*value),
+        Some(_) => {
+            return Err(ScimInputError {
+                scim_type: "invalidValue",
+                detail: "active must be a boolean".into(),
+            });
+        }
+    };
+    Ok(ScimUserInput {
+        user_name: user_name.to_owned(),
+        external_id,
+        display_name,
+        active,
+    })
+}
+
+fn optional_string(value: Option<&Value>) -> Result<Option<String>, ScimInputError> {
+    match value {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(text)) => Ok(Some(text.clone())),
+        Some(_) => Err(ScimInputError {
+            scim_type: "invalidValue",
+            detail: "expected a string".into(),
+        }),
+    }
+}
+
+#[cfg(test)]
+mod user_input_tests {
+    use super::*;
+
+    #[test]
+    fn a_minimal_user_needs_only_a_user_name() {
+        let parsed = parse_user_create(&json!({"userName": "a@example.com"})).expect("parses");
+        assert_eq!(parsed.user_name, "a@example.com");
+        assert_eq!(parsed.active, None);
+        assert_eq!(parsed.external_id, None);
+    }
+
+    /// The typo that would otherwise create accounts with no identity: `username` is not `userName`.
+    #[test]
+    fn a_misspelled_user_name_is_refused_not_ignored() {
+        let error = parse_user_create(&json!({"username": "a@example.com"})).expect_err("refused");
+        assert_eq!(error.scim_type, "invalidPath");
+        assert!(error.detail.contains("username"), "{}", error.detail);
+    }
+
+    /// An IdP sends its whole object; refusing `name.givenName` would break a correct sync.
+    #[test]
+    fn an_unmodelled_known_attribute_is_accepted() {
+        let parsed = parse_user_create(&json!({
+            "userName": "a@example.com",
+            "name": {"givenName": "A", "familyName": "B"},
+            "phoneNumbers": [{"value": "+1"}],
+        }))
+        .expect("parses");
+        assert_eq!(parsed.user_name, "a@example.com");
+    }
+
+    #[test]
+    fn active_must_be_a_boolean() {
+        let error = parse_user_create(&json!({"userName": "a", "active": "false"})).expect_err("refused");
+        assert_eq!(error.scim_type, "invalidValue");
+    }
+
+    /// `active:false` is how a deactivation arrives, so it must survive parsing as `Some(false)`
+    /// rather than being flattened to `None`.
+    #[test]
+    fn active_false_is_preserved_as_a_deactivation() {
+        let parsed = parse_user_create(&json!({"userName": "a@example.com", "active": false}))
+            .expect("parses");
+        assert_eq!(parsed.active, Some(false));
+    }
+
+    #[test]
+    fn an_empty_user_name_is_refused() {
+        let error = parse_user_create(&json!({"userName": "   "})).expect_err("refused");
+        assert_eq!(error.scim_type, "invalidValue");
+    }
+
+    #[test]
+    fn a_non_object_body_is_refused() {
+        let error = parse_user_create(&json!([1, 2])).expect_err("refused");
+        assert_eq!(error.scim_type, "invalidSyntax");
+    }
+}
