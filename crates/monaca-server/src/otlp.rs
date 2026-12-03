@@ -65,6 +65,21 @@ pub struct CounterPoint {
     pub attributes: Vec<(String, String)>,
 }
 
+/// One audit event, as an OTLP log record needs it.
+#[derive(Debug, Clone)]
+pub struct LogRecord {
+    /// Event time, nanoseconds since the epoch.
+    pub time_unix_nano: u128,
+    /// Severity number per the OTLP enum: `9` = INFO, `13` = WARN.
+    pub severity_number: u8,
+    /// Severity text, the human half of the same field.
+    pub severity_text: &'static str,
+    /// The event action, used as the record body so a log query can group by it.
+    pub body: String,
+    /// Attributes, `(key, value)` with string values.
+    pub attributes: Vec<(String, String)>,
+}
+
 /// What the exporter can carry.
 #[derive(Debug, Clone)]
 pub enum Event {
@@ -72,6 +87,8 @@ pub enum Event {
     Span(SpanRecord),
     /// A snapshot of cumulative counters.
     Counters(Vec<CounterPoint>),
+    /// Audit events pushed as OTLP logs (R10-01).
+    Logs(Vec<LogRecord>),
 }
 
 /// The handle the request path uses. Cheap to clone behind an `Arc`.
@@ -161,6 +178,7 @@ impl Exporter {
             // when the queue is the thing filling up.
             let mut spans = Vec::new();
             let mut counters = Vec::new();
+            let mut logs = Vec::new();
             let mut batch = vec![first];
             while batch.len() < BATCH_SIZE {
                 match rx.try_recv() {
@@ -172,6 +190,7 @@ impl Exporter {
                 match event {
                     Event::Span(span) => spans.push(span),
                     Event::Counters(points) => counters.extend(points),
+                    Event::Logs(records) => logs.extend(records),
                 }
             }
             if !spans.is_empty() {
@@ -181,6 +200,9 @@ impl Exporter {
             if !counters.is_empty() {
                 self.post(&client, "v1/metrics", metrics_body(&self.service, &counters))
                     .await;
+            }
+            if !logs.is_empty() {
+                self.post(&client, "v1/logs", logs_body(&self.service, &logs)).await;
             }
         }
     }
@@ -297,6 +319,28 @@ pub fn metrics_body(service: &str, points: &[CounterPoint]) -> Value {
     })
 }
 
+/// An OTLP/HTTP `ExportLogsServiceRequest` body.
+pub fn logs_body(service: &str, records: &[LogRecord]) -> Value {
+    let log_records: Vec<Value> = records
+        .iter()
+        .map(|record| {
+            json!({
+                "timeUnixNano": record.time_unix_nano.to_string(),
+                "severityNumber": record.severity_number,
+                "severityText": record.severity_text,
+                "body": { "stringValue": record.body },
+                "attributes": attributes(&record.attributes),
+            })
+        })
+        .collect();
+    json!({
+        "resourceLogs": [{
+            "resource": resource(service),
+            "scopeLogs": [{ "scope": { "name": "monaca-server" }, "logRecords": log_records }],
+        }],
+    })
+}
+
 /// A stable-looking hex id derived from the span's timestamps.
 ///
 /// Not a real random id: `traceId` exists to correlate spans, and for a single-span request trace a
@@ -389,6 +433,30 @@ mod tests {
         let second = traces_body("s", &[other]);
         let id = |body: &Value| body["resourceSpans"][0]["scopeSpans"][0]["spans"][0]["traceId"].clone();
         assert_ne!(id(&first), id(&second));
+    }
+
+    /// A log record must carry severity and a body a query can group on; without `body` a collector
+    /// receives an empty record and the audit action is lost.
+    #[test]
+    fn a_logs_body_has_the_otlp_envelope_and_severity() {
+        let body = logs_body(
+            "monaca-server",
+            &[LogRecord {
+                time_unix_nano: 1_700_000_000_000_000_000,
+                severity_number: 13,
+                severity_text: "WARN",
+                body: "grant.created".into(),
+                attributes: vec![("monaca.tenant".into(), "demo".into())],
+            }],
+        );
+        let records = &body["resourceLogs"][0]["scopeLogs"][0]["logRecords"];
+        assert_eq!(records.as_array().map(Vec::len), Some(1));
+        assert_eq!(records[0]["severityNumber"], 13);
+        assert_eq!(records[0]["severityText"], "WARN");
+        assert_eq!(records[0]["body"]["stringValue"], "grant.created");
+        assert_eq!(records[0]["attributes"][0]["key"], "monaca.tenant");
+        // Same reason as the span timestamps: a JSON number loses precision above 2^53.
+        assert!(records[0]["timeUnixNano"].is_string(), "time must be a string");
     }
 
     #[test]

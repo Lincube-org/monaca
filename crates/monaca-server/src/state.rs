@@ -917,6 +917,7 @@ impl AppState {
         if let Some(sink) = &self.syslog {
             sink.push(&org.tenant.slug, event);
         }
+        self.metrics.otlp_audit(&org.tenant.slug, event);
         crate::webhooks::dispatch(self, org.tenant.tenant_id, &org.tenant.db_name, event).await;
         Ok(())
     }
@@ -935,6 +936,7 @@ impl AppState {
         if let Some(sink) = &self.syslog {
             sink.push(&tenant.slug, event);
         }
+        self.metrics.otlp_audit(&tenant.slug, event);
         crate::webhooks::dispatch(self, tenant.tenant_id(), &tenant.db_name, event).await;
         Ok(())
     }

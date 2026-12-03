@@ -94,6 +94,36 @@ impl Metrics {
         }
     }
 
+    /// Push one audit event as an OTLP log record (R10-01), when an exporter is configured.
+    ///
+    /// Severity follows the decision: a refusal is `WARN` so a log query for warnings finds the
+    /// refusals, and an allow is `INFO`.
+    pub fn otlp_audit(&self, tenant: &str, event: &monaca_audit::AuditEvent) {
+        let Some(exporter) = &self.otlp else { return };
+        let (severity_number, severity_text) = match event.decision {
+            monaca_audit::AuditDecision::Deny => (13u8, "WARN"),
+            _ => (9u8, "INFO"),
+        };
+        exporter.emit(crate::otlp::Event::Logs(vec![crate::otlp::LogRecord {
+            time_unix_nano: crate::otlp::unix_nanos(
+                std::time::UNIX_EPOCH
+                    + std::time::Duration::from_secs(u64::try_from(event.at.unix_timestamp()).unwrap_or(0)),
+            ),
+            severity_number,
+            severity_text,
+            body: event.action.clone(),
+            attributes: vec![
+                ("monaca.tenant".to_owned(), tenant.to_owned()),
+                ("monaca.decision".to_owned(), match event.decision {
+                    monaca_audit::AuditDecision::Allow => "allow",
+                    monaca_audit::AuditDecision::Deny => "deny",
+                    monaca_audit::AuditDecision::Info => "info",
+                }.to_owned()),
+                ("monaca.event.id".to_owned(), event.id.to_string()),
+            ],
+        }]));
+    }
+
     /// Events the OTLP exporter had to drop because it could not keep up.
     pub fn otlp_dropped(&self) -> u64 {
         self.otlp.as_ref().map_or(0, |exporter| exporter.dropped())
