@@ -932,3 +932,169 @@ mod filter_and_patch_tests {
         assert_eq!(active_from_patch(&serde_json::json!({})), None);
     }
 }
+
+// ---------------------------------------------------------------- groups
+
+/// What a SCIM `Group` create supplies.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScimGroupInput {
+    /// Mapped to `groups.name` (ADR-0007 §5).
+    pub display_name: String,
+    /// Account ids the client says are members. Absent means "leave membership alone".
+    pub member_ids: Option<Vec<String>>,
+}
+
+/// Attributes a client may send that Monaca does not model on a group.
+const IGNORED_GROUP_ATTRIBUTES: &[&str] = &["externalId", "meta", "members.display"];
+
+/// Attributes that carry meaning.
+const MODELLED_GROUP_ATTRIBUTES: &[&str] =
+    &["schemas", "id", "displayName", "members", "meta", "externalId"];
+
+/// Parse a SCIM `Group` body.
+///
+/// `displayName` is the only required field and becomes the group name. Members are read as `value`
+/// entries of the `members` array; a malformed member entry is refused rather than skipped, because
+/// silently dropping one member makes a group that looks right and grants the wrong thing.
+pub fn parse_group_create(body: &Value) -> Result<ScimGroupInput, ScimInputError> {
+    let object = body.as_object().ok_or_else(|| ScimInputError {
+        scim_type: "invalidSyntax",
+        detail: "a Group must be a JSON object".into(),
+    })?;
+    for key in object.keys() {
+        if !MODELLED_GROUP_ATTRIBUTES.contains(&key.as_str())
+            && !IGNORED_GROUP_ATTRIBUTES.contains(&key.as_str())
+        {
+            return Err(ScimInputError {
+                scim_type: "invalidPath",
+                detail: format!("unknown attribute `{key}`"),
+            });
+        }
+    }
+    let display_name = object
+        .get("displayName")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .ok_or_else(|| ScimInputError {
+            scim_type: "invalidValue",
+            detail: "displayName is required".into(),
+        })?
+        .to_owned();
+    let member_ids = match object.get("members") {
+        None | Some(Value::Null) => None,
+        Some(Value::Array(entries)) => {
+            let mut ids = Vec::with_capacity(entries.len());
+            for entry in entries {
+                let value = entry.get("value").and_then(Value::as_str).ok_or_else(|| {
+                    ScimInputError {
+                        scim_type: "invalidValue",
+                        detail: "every member needs a `value`".into(),
+                    }
+                })?;
+                if value.trim().is_empty() {
+                    return Err(ScimInputError {
+                        scim_type: "invalidValue",
+                        detail: "a member `value` must not be empty".into(),
+                    });
+                }
+                ids.push(value.trim().to_owned());
+            }
+            Some(ids)
+        }
+        Some(_) => {
+            return Err(ScimInputError {
+                scim_type: "invalidValue",
+                detail: "members must be an array".into(),
+            });
+        }
+    };
+    Ok(ScimGroupInput {
+        display_name,
+        member_ids,
+    })
+}
+
+/// Render a group as a SCIM `Group` resource.
+///
+/// `members` is emitted only when non-empty: an empty array would tell an IdP the group has been
+/// emptied, which is a different claim from "this response does not describe membership".
+pub fn group_resource(id: &str, display_name: &str, members: &[(String, String)]) -> Value {
+    let mut resource = json!({
+        "schemas": [GROUP_SCHEMA],
+        "id": id,
+        "displayName": display_name,
+        "meta": {
+            "resourceType": "Group",
+            "location": format!("/scim/v2/Groups/{id}"),
+        },
+    });
+    if !members.is_empty() {
+        resource["members"] = json!(members
+            .iter()
+            .map(|(value, display)| json!({ "value": value, "display": display }))
+            .collect::<Vec<_>>());
+    }
+    resource
+}
+
+#[cfg(test)]
+mod group_mapping_tests {
+    use super::*;
+
+    #[test]
+    fn a_group_needs_only_a_display_name() {
+        let parsed = parse_group_create(&json!({"displayName": "Engineering"})).expect("parses");
+        assert_eq!(parsed.display_name, "Engineering");
+        assert_eq!(parsed.member_ids, None);
+    }
+
+    #[test]
+    fn members_are_read_from_their_value_fields() {
+        let parsed = parse_group_create(&json!({
+            "displayName": "Eng",
+            "members": [{"value": "acc_1", "display": "A"}, {"value": "acc_2"}]
+        }))
+        .expect("parses");
+        assert_eq!(parsed.member_ids, Some(vec!["acc_1".to_owned(), "acc_2".to_owned()]));
+    }
+
+    /// A member with no `value` must be refused, not skipped: skipping silently produces a group
+    /// that looks configured and grants the wrong set of people.
+    #[test]
+    fn a_member_without_a_value_is_refused() {
+        let error = parse_group_create(&json!({
+            "displayName": "Eng",
+            "members": [{"display": "A"}]
+        }))
+        .expect_err("refused");
+        assert_eq!(error.scim_type, "invalidValue");
+    }
+
+    #[test]
+    fn a_blank_display_name_is_refused() {
+        assert!(parse_group_create(&json!({"displayName": "   "})).is_err());
+    }
+
+    #[test]
+    fn a_misspelled_attribute_is_refused() {
+        let error = parse_group_create(&json!({"displayname": "Eng"})).expect_err("refused");
+        assert_eq!(error.scim_type, "invalidPath");
+    }
+
+    #[test]
+    fn the_group_resource_omits_members_when_empty() {
+        let resource = group_resource("grp_1", "Eng", &[]);
+        assert!(resource.get("members").is_none());
+        assert_eq!(resource["schemas"][0], GROUP_SCHEMA);
+        assert_eq!(resource["displayName"], "Eng");
+    }
+
+    #[test]
+    fn the_group_resource_lists_members_when_present() {
+        let members = vec![("acc_1".to_owned(), "A".to_owned())];
+        let resource = group_resource("grp_1", "Eng", &members);
+        assert_eq!(resource["members"][0]["value"], "acc_1");
+        assert_eq!(resource["members"][0]["display"], "A");
+    }
+}

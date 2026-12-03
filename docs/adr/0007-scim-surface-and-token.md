@@ -1,6 +1,6 @@
 # ADR-0007: SCIM 2.0 Surface, Authentication and Account Mapping
 
-- **Status:** Proposed
+- **Status:** Accepted (option 1 chosen; reversible while no SCIM Groups route has shipped)
 - **Date:** 2026-12-04
 - **Deciders:** Monaca Architecture (`docs/requirements.md R3-01`)
 - **Depends on:** ADR-0006 (groups), ADR-0004 (zero-delay revocation)
