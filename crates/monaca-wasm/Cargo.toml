@@ -19,23 +19,23 @@ monaca-core = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 
-# Target-scoped because `js-sys` and `wasm-bindgen`'s JS-facing items exist only for wasm32. Keeping
-# them unconditional makes `cargo` warn about an unused dependency on the host, and — worse — invites
-# someone to reach for a `JsValue` in logic that then cannot be unit-tested without a wasm host.
+# Everything wasm32-only lives in one target table.
+#
+# `js-sys` and `wasm-bindgen`'s JS-facing items exist only for wasm32; declaring them unconditionally
+# makes cargo warn about unused dependencies on the host, and — worse — invites someone to reach for
+# a `JsValue` in logic that then cannot be unit-tested without a wasm host.
+#
+# The three `getrandom` entries are what make the build possible at all. `uuid` (via `monaca-types`)
+# draws randomness, and on wasm32-unknown-unknown there is no platform entropy source: `getrandom`
+# then refuses to compile, which is the single reason a wasm build of a JWT verifier fails. Cargo
+# unifies features per crate version, so enabling the backend feature here fixes every crate in the
+# graph that pulls `getrandom` — the dependency that actually needs it does not have to ask.
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 js-sys = { workspace = true }
 wasm-bindgen = { workspace = true }
+getrandom_02 = { package = "getrandom", version = "0.2", features = ["js"] }
+getrandom_03 = { package = "getrandom", version = "0.3", features = ["wasm_js"] }
+getrandom_04 = { package = "getrandom", version = "0.4", features = ["wasm_js"] }
 
 [lints]
 workspace = true
-
-# `uuid` (via `monaca-types`) draws randomness, which on wasm32-unknown-unknown has no platform
-# source: `getrandom` refuses to build there without an explicit backend, and that refusal is the
-# single reason a wasm build of the verifier fails. Enabling the backend feature on every `getrandom`
-# major version in the graph is what fixes it *for the whole graph*, because cargo unifies features
-# per crate version — the dependency that actually pulls it in does not have to be the one that asks
-# for the backend.
-[target.'cfg(target_arch = "wasm32")'.dependencies]
-getrandom02 = { package = "getrandom", version = "0.2", features = ["js"] }
-getrandom03 = { package = "getrandom", version = "0.3", features = ["wasm_js"] }
-getrandom04 = { package = "getrandom", version = "0.4", features = ["wasm_js"] }
