@@ -247,7 +247,7 @@ pub async fn add_member(
     headers: HeaderMap,
     Path((slug, group, account)): Path<(String, String, String)>,
 ) -> Result<StatusCode, ApiError> {
-    let (tenant, org) = org_for(&state, &headers, &slug).await?;
+    let (tenant, org, admin) = org_for_admin(&state, &headers, &slug).await?;
     let id = parse_group(&group)?;
     let account = AccountId::parse(&account)
         .map_err(|_| ApiError::problem(kinds::INVALID_REQUEST, "not an account id"))?;
@@ -257,6 +257,15 @@ pub async fn add_member(
         .store
         .add_group_member(&tenant, &org, id, account.uuid())
         .await?;
+    audit_group(
+        &state,
+        &tenant,
+        &org,
+        &admin,
+        "group.member.added",
+        json!({ "group_id": group, "account_id": account.to_typed_string() }),
+    )
+    .await;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -273,7 +282,7 @@ pub async fn remove_member(
     headers: HeaderMap,
     Path((slug, group, account)): Path<(String, String, String)>,
 ) -> Result<StatusCode, ApiError> {
-    let (tenant, org) = org_for(&state, &headers, &slug).await?;
+    let (tenant, org, admin) = org_for_admin(&state, &headers, &slug).await?;
     let id = parse_group(&group)?;
     let account = AccountId::parse(&account)
         .map_err(|_| ApiError::problem(kinds::INVALID_REQUEST, "not an account id"))?;
@@ -284,6 +293,15 @@ pub async fn remove_member(
     {
         return Err(ApiError::not_found("group membership"));
     }
+    audit_group(
+        &state,
+        &tenant,
+        &org,
+        &admin,
+        "group.member.removed",
+        json!({ "group_id": group, "account_id": account.to_typed_string() }),
+    )
+    .await;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -300,7 +318,7 @@ pub async fn bind_role(
     headers: HeaderMap,
     Path((slug, group, role)): Path<(String, String, String)>,
 ) -> Result<StatusCode, ApiError> {
-    let (tenant, org) = org_for(&state, &headers, &slug).await?;
+    let (tenant, org, admin) = org_for_admin(&state, &headers, &slug).await?;
     let id = parse_group(&group)?;
     let role = RoleId::parse(&role)
         .map_err(|_| ApiError::problem(kinds::INVALID_REQUEST, "not a role id"))?;
@@ -308,6 +326,15 @@ pub async fn bind_role(
         .store
         .bind_group_role(&tenant, &org, id, role.uuid())
         .await?;
+    audit_group(
+        &state,
+        &tenant,
+        &org,
+        &admin,
+        "group.role.bound",
+        json!({ "group_id": group, "role_id": role.to_typed_string() }),
+    )
+    .await;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -324,7 +351,7 @@ pub async fn unbind_role(
     headers: HeaderMap,
     Path((slug, group, role)): Path<(String, String, String)>,
 ) -> Result<StatusCode, ApiError> {
-    let (tenant, org) = org_for(&state, &headers, &slug).await?;
+    let (tenant, org, admin) = org_for_admin(&state, &headers, &slug).await?;
     let id = parse_group(&group)?;
     let role = RoleId::parse(&role)
         .map_err(|_| ApiError::problem(kinds::INVALID_REQUEST, "not a role id"))?;
@@ -335,6 +362,15 @@ pub async fn unbind_role(
     {
         return Err(ApiError::not_found("group role"));
     }
+    audit_group(
+        &state,
+        &tenant,
+        &org,
+        &admin,
+        "group.role.unbound",
+        json!({ "group_id": group, "role_id": role.to_typed_string() }),
+    )
+    .await;
     Ok(StatusCode::NO_CONTENT)
 }
 
