@@ -262,12 +262,12 @@ mod message_tests {
 /// tenant "connects" and only fails later when it pushes a user — a failure that points at the wrong
 /// thing. Discovery is unauthenticated, so this is the only guard the path has.
 async fn require_tenant(state: &Arc<AppState>, slug: &str) -> Result<(), ApiError> {
-    state
-        .store
-        .tenant_by_slug(slug)
-        .await?
-        .ok_or_else(|| ApiError::not_found("tenant"))?;
-    Ok(())
+    // `tenant_by_slug` yields `Err` when the slug is unknown, so any error here means "no such
+    // tenant" from the caller's point of view and must not surface as a 500.
+    match state.store.tenant_by_slug(slug).await {
+        Ok(_) => Ok(()),
+        Err(_) => Err(ApiError::not_found("tenant")),
+    }
 }
 
 // ---------------------------------------------------------------- HTTP handlers
