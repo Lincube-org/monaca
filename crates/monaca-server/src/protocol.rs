@@ -819,7 +819,7 @@ async fn check_scope_grants(
     org_scopes.extend(
         state
             .store
-            .group_role_scopes(tenant, org, account.account_id())
+            .group_role_scopes(tenant, org, account.account_id().uuid())
             .await?,
     );
     if let Some(scope) = scopes.iter().find(|scope| {
