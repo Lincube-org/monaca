@@ -24,6 +24,7 @@ mod config;
 mod copy;
 mod cors;
 mod otlp;
+mod syslog;
 mod dcr;
 mod delivery;
 mod device;

@@ -74,6 +74,8 @@ pub struct AppState {
     pub ip_limit: crate::ip_limit::IpRateLimiter,
     /// Prometheus text metrics (§6.4).
     pub metrics: Metrics,
+    /// Syslog push for every audit event (R10-01). `None` when `MONACA_SYSLOG_ADDR` is unset.
+    syslog: Option<std::sync::Arc<crate::syslog::SyslogSink>>,
     /// Google's signing keys. Provider-global, so one cache serves every tenant connector.
     google_jwks: Mutex<Option<GoogleJwksCache>>,
     /// Hostname → tenant slug for custom domains that currently serve. Rebuilt from the control
@@ -114,6 +116,10 @@ impl AppState {
             rate_limit: RateLimiter::default(),
             ip_limit: crate::ip_limit::IpRateLimiter::default(),
             metrics: Metrics::with_otlp(otlp_exporter()),
+            syslog: crate::syslog::SyslogConfig::from_env().map(|config| {
+                tracing::info!(addr = %config.addr, "syslog audit push enabled");
+                crate::syslog::SyslogSink::start(&config)
+            }),
             google_jwks: Mutex::new(None),
             domain_routes: RwLock::new(HashMap::new()),
             dns: tokio::sync::OnceCell::new(),
@@ -908,6 +914,9 @@ impl AppState {
             .audit_append(&mut *tx, &org.schema_name, event)
             .await?;
         tx.commit().await?;
+        if let Some(sink) = &self.syslog {
+            sink.push(&org.tenant.slug, event);
+        }
         crate::webhooks::dispatch(self, org.tenant.tenant_id, &org.tenant.db_name, event).await;
         Ok(())
     }
@@ -921,6 +930,11 @@ impl AppState {
         let mut tx = self.store.begin_tenant(tenant).await?;
         self.store.audit_append(&mut *tx, "tenant", event).await?;
         tx.commit().await?;
+        // After the commit, never before: the chain row is the record and syslog is a copy of it, so
+        // a dead daemon must not be able to fail the write.
+        if let Some(sink) = &self.syslog {
+            sink.push(&tenant.slug, event);
+        }
         crate::webhooks::dispatch(self, tenant.tenant_id(), &tenant.db_name, event).await;
         Ok(())
     }
