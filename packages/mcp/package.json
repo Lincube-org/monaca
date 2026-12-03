@@ -17,6 +17,7 @@
     "test": "bun test --pass-with-no-tests"
   },
   "dependencies": {
+    "@cedar-policy/cedar-wasm": "^4.15.0",
     "hono": "^4.13.13",
     "zod": "^4.6.7"
   },

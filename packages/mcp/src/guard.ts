@@ -1,5 +1,6 @@
 import type { MiddlewareHandler } from "hono";
 import { extractBearer } from "./bearer.ts";
+import type { ToolPolicyAuthorizer } from "./cedar.ts";
 import { problemResponse } from "./problem.ts";
 import type { RevocationLookup } from "./revocation.ts";
 import type { GuardLogger, ToolAuditRecord, ToolAuditSink, ToolScopeMap, TokenVerifier, VerifiedToken } from "./types.ts";
@@ -67,6 +68,16 @@ export interface ResourceGuardOptions {
    * back to the delegated token's TTL (5 minutes, once per remaining link in a chain).
    */
   readonly revocations?: RevocationLookup;
+  /**
+   * Tool-level policy (§9, R6-05). Consulted **after** the scope check passes, so a caller that
+   * lacks the coarse scope never reaches the policy engine and never learns what the finer rule
+   * would have said.
+   *
+   * Cedar's default deny applies: when this is configured, a tool with no matching `permit` is
+   * refused. Leaving it unset keeps the M0 behaviour (scope alone), which is why it is optional
+   * rather than a silently-permissive default.
+   */
+  readonly toolPolicies?: ToolPolicyAuthorizer;
 }
 
 /** `MONACA_VERIFIER_UNAVAILABLE` says nothing about the token; everything else is a rejection. */
@@ -209,16 +220,56 @@ export function resourceGuard(options: ResourceGuardOptions): MiddlewareHandler 
       body = undefined;
     }
 
-    // --- 5. per-tool scope checks + audit-before-response ---------------------------------
-    // Two passes over the (possibly batched) calls: decide everything first, then audit. A
-    // refused batch must never leave a `tool.invoked` record for a call that will not run —
-    // the audit log has to say what actually happened.
-    const verdicts = findToolCalls(body).map((call) => {
+    // --- 5. per-tool scope and policy checks + audit-before-response ----------------------
+    // Decide everything first, then audit. A refused batch must never leave a `tool.invoked`
+    // record for a call that will not run — the audit log has to say what actually happened.
+    //
+    // The two gates are ordered coarse-to-fine. Scope is asked first because it is cheap and it is
+    // the answer a caller can act on ("you need `tools:write`"); a caller that fails it never
+    // reaches the policy engine and so never learns what the finer rule would have said. Policy is
+    // asked only for calls that cleared scope, and only when one is configured.
+    type Outcome = "allow" | "unknown_tool" | "insufficient_scope" | "policy_denied";
+    const verdicts: { tool: string; required: readonly string[] | undefined; outcome: Outcome }[] = [];
+    for (const call of findToolCalls(body)) {
       const tool = call.name ?? "";
       const required = scopeMap[tool];
-      return { tool, required, allowed: required !== undefined && scopesCover(token.scope, required) };
-    });
-    const denied = verdicts.filter((verdict) => !verdict.allowed);
+      if (required === undefined) {
+        verdicts.push({ tool, required, outcome: "unknown_tool" });
+        continue;
+      }
+      if (!scopesCover(token.scope, required)) {
+        verdicts.push({ tool, required, outcome: "insufficient_scope" });
+        continue;
+      }
+      if (options.toolPolicies !== undefined) {
+        // The actor is the agent when the token names one, and the account otherwise: a delegated
+        // token's `sub` is the account, so using it would make every agent of one human
+        // indistinguishable to a policy.
+        const principalType = token.act === undefined ? "Account" : "Agent";
+        const principalId = token.act === undefined ? token.sub : token.act.sub;
+        const decision = await options.toolPolicies.authorize({
+          tool,
+          principal: { type: principalType, id: principalId },
+          context: {
+            // `principal_id` is repeated here because Cedar 4 has no `principal.id` operator: a
+            // policy cannot otherwise compare the caller to a fact. It is filled from the verified
+            // token, never from the request, so a caller cannot claim to be someone else.
+            principal_id: principalId,
+            scope: [...token.scope],
+            org: token.org,
+            tid: token.tid,
+            aud: token.aud,
+            ...(token.grantId === undefined ? {} : { grant_id: token.grantId }),
+          },
+        });
+        if (decision !== "allow") {
+          verdicts.push({ tool, required, outcome: "policy_denied" });
+          continue;
+        }
+      }
+      verdicts.push({ tool, required, outcome: "allow" });
+    }
+    const denied = verdicts.filter((verdict) => verdict.outcome !== "allow");
 
     const auditUnavailable = (tool: string, error: unknown): Response => {
       logger?.error("mcp guard: audit write failed", { tool, error });
@@ -238,7 +289,9 @@ export function resourceGuard(options: ResourceGuardOptions): MiddlewareHandler 
           decision: "deny",
           tool: verdict.tool,
           requiredScopes: verdict.required ?? [],
-          reason: verdict.required === undefined ? "unknown_tool" : "insufficient_scope",
+          // The verdict already knows *why*; recomputing it from `required` would report
+          // `insufficient_scope` for a policy denial and make the audit log lie about the cause.
+          reason: verdict.outcome === "allow" ? "insufficient_scope" : verdict.outcome,
           token,
         };
         try {
@@ -251,6 +304,19 @@ export function resourceGuard(options: ResourceGuardOptions): MiddlewareHandler 
       const first = denied[0];
       const tool = first?.tool ?? "";
       const required = first?.required;
+      if (first?.outcome === "policy_denied") {
+        // Deliberately no scope list: the caller holds the required scope and still may not call
+        // this tool, so naming scopes would point them at a fix that does not exist.
+        logger?.debug("mcp guard: tool policy denied", { tool });
+        return problemResponse({
+          code: "MONACA_POLICY_DENIED",
+          status: 403,
+          title: "Denied by policy",
+          detail: `Tool "${tool}" is not permitted for this caller by the configured policy.`,
+          instance: c.req.path,
+          headers: { "www-authenticate": challenge() },
+        });
+      }
       if (required === undefined) {
         // Not in the fixed tool map: not authorised, and no scope can be named for it.
         logger?.debug("mcp guard: unknown tool denied", { tool });

@@ -24,6 +24,14 @@ export type {
 } from "./types.ts";
 export { buildWwwAuthenticate, type BearerError, type ChallengeOptions } from "./www-authenticate.ts";
 export {
+  cedarToolPolicy,
+  CedarToolPolicy,
+  type CedarToolPolicyOptions,
+  type ToolPolicyAuthorizer,
+  type ToolPolicyDecision,
+  type ToolPolicyQuery,
+} from "./cedar.ts";
+export {
   parseRevocationEvent,
   RevocationLog,
   type RevocationEvent,

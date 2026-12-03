@@ -3,6 +3,7 @@ import { Hono } from "hono";
 import { MCP_GUARD_KEY, resourceGuard, type McpGuardContext } from "../src/guard.ts";
 import type { ToolAuditRecord, TokenVerifier, VerifiedToken, VerifyExpectations } from "../src/types.ts";
 import type { RevocationLookup } from "../src/revocation.ts";
+import type { ToolPolicyAuthorizer, ToolPolicyQuery } from "../src/cedar.ts";
 
 const META = "http://localhost:8080/.well-known/oauth-protected-resource/mcp/demo";
 const SCOPE_MAP = { list_notes: ["tools:read"], delete_note: ["tools:write"] } as const;
@@ -49,6 +50,7 @@ function harness(options: {
   verifier?: TokenVerifier;
   audit?: (entry: ToolAuditRecord) => void;
   revocations?: RevocationLookup;
+  toolPolicies?: ToolPolicyAuthorizer;
 } = {}): Harness {
   const records: ToolAuditRecord[] = [];
   let handled = 0;
@@ -62,6 +64,7 @@ function harness(options: {
       expect: { issuer: "http://localhost:8080/t/demo", audience: "http://localhost:8080/mcp/demo" },
       auditSink: { record: (entry) => (options.audit ?? ((e) => records.push(e)))(entry) },
       ...(options.revocations === undefined ? {} : { revocations: options.revocations }),
+      ...(options.toolPolicies === undefined ? {} : { toolPolicies: options.toolPolicies }),
     }),
   );
   app.all("/mcp/demo", (c) => {
@@ -287,6 +290,151 @@ describe("resourceGuard: revocation (contract §7.8, R6-04)", () => {
   });
 
   test("no revocations configured means the hook is skipped, not failed closed", async () => {
+    const built = harness();
+    const res = await built.app.request(rpc("tools/call", "list_notes"));
+    expect(res.status).toBe(200);
+    expect(built.handled()).toBe(1);
+  });
+});
+describe("resourceGuard: tool-level policy (contract §9, R6-05)", () => {
+  const allowAll: ToolPolicyAuthorizer = { authorize: () => "allow" };
+  const denyAll: ToolPolicyAuthorizer = { authorize: () => "deny" };
+
+  test("a policy denial is 403 MONACA_POLICY_DENIED and the handler never runs", async () => {
+    const built = harness({ toolPolicies: denyAll });
+    const res = await built.app.request(rpc("tools/call", "list_notes"));
+    expect(res.status).toBe(403);
+    expect((await res.json() as { monaca_error_code: string }).monaca_error_code).toBe("MONACA_POLICY_DENIED");
+    expect(built.handled()).toBe(0);
+  });
+
+  // The requirement's negative case: a policy refusal must be audited, and audited as a *policy*
+  // refusal — reporting `insufficient_scope` would send an operator looking at the wrong thing.
+  test("a policy denial writes a tool.denied record with reason policy_denied", async () => {
+    const built = harness({ toolPolicies: denyAll });
+    await built.app.request(rpc("tools/call", "list_notes"));
+    expect(built.records).toHaveLength(1);
+    const record = built.records[0];
+    expect(record?.action).toBe("tool.denied");
+    expect(record?.decision).toBe("deny");
+    expect(record?.tool).toBe("list_notes");
+    expect(record?.reason).toBe("policy_denied");
+  });
+
+  // The denial must not name scopes: the caller holds them, so a scope list would point at a fix
+  // that does not exist.
+  test("a policy denial does not name the scopes the caller already holds", async () => {
+    const res = await harness({ toolPolicies: denyAll }).app.request(rpc("tools/call", "list_notes"));
+    const body = await res.json() as { detail?: string };
+    expect(body.detail ?? "").not.toContain("tools:read");
+    // And the challenge is the plain one, not `insufficient_scope`.
+    expect(res.headers.get("www-authenticate")).toBe(`Bearer resource_metadata="${META}"`);
+  });
+
+  test("a policy that allows leaves the call untouched", async () => {
+    const built = harness({ toolPolicies: allowAll });
+    const res = await built.app.request(rpc("tools/call", "list_notes"));
+    expect(res.status).toBe(200);
+    expect(built.handled()).toBe(1);
+    expect(built.records[0]?.action).toBe("tool.invoked");
+  });
+
+  // Scope is the coarse gate and is asked first, so a caller without it never reaches the policy
+  // engine — it must not learn what the finer rule would have said.
+  test("a caller that fails the scope check never reaches the policy engine", async () => {
+    const asked: string[] = [];
+    const recording: ToolPolicyAuthorizer = {
+      authorize: (query) => {
+        asked.push(query.tool);
+        return "allow";
+      },
+    };
+    const res = await harness({ toolPolicies: recording }).app.request(rpc("tools/call", "delete_note"));
+    expect(res.status).toBe(403);
+    expect((await res.json() as { monaca_error_code: string }).monaca_error_code).toBe("MONACA_INSUFFICIENT_SCOPE");
+    expect(asked).toEqual([]);
+  });
+
+  // The policy must see the *agent* as principal when the token is delegated, or every agent of one
+  // human becomes indistinguishable and a per-agent rule cannot be written.
+  test("a delegated token is presented to the policy as the agent, not the account", async () => {
+    const seen: ToolPolicyQuery[] = [];
+    const recording: ToolPolicyAuthorizer = {
+      authorize: (query) => {
+        seen.push(query);
+        return "allow";
+      },
+    };
+    await harness({ toolPolicies: recording }).app.request(rpc("tools/call", "list_notes"));
+    expect(seen[0]?.principal).toEqual({ type: "Agent", id: "agt_00000000000000000000000001" });
+    // The account remains reachable through the context, and the identity is repeated as
+    // `principal_id` because Cedar 4 has no `principal.id` operator.
+    expect(seen[0]?.context?.["principal_id"]).toBe("agt_00000000000000000000000001");
+  });
+
+  test("an undelegated token is presented as the account", async () => {
+    const { act: _dropped, ...noAct } = TOKEN;
+    const seen: ToolPolicyQuery[] = [];
+    const recording: ToolPolicyAuthorizer = {
+      authorize: (query) => {
+        seen.push(query);
+        return "allow";
+      },
+    };
+    await harness({ verifier: stubVerifier(noAct as VerifiedToken), toolPolicies: recording }).app.request(
+      rpc("tools/call", "list_notes"),
+    );
+    expect(seen[0]?.principal).toEqual({ type: "Account", id: TOKEN.sub });
+  });
+
+  test("the token's facts reach the policy as context", async () => {
+    const seen: ToolPolicyQuery[] = [];
+    const recording: ToolPolicyAuthorizer = {
+      authorize: (query) => {
+        seen.push(query);
+        return "allow";
+      },
+    };
+    await harness({ toolPolicies: recording }).app.request(rpc("tools/call", "list_notes"));
+    expect(seen[0]?.context).toMatchObject({
+      scope: ["tools:read"],
+      org: TOKEN.org,
+      tid: TOKEN.tid,
+      aud: TOKEN.aud,
+      grant_id: "grt_00000000000000000000000001",
+    });
+  });
+
+  // A batch is decided whole: one policy denial refuses the batch, and no call is audited as invoked.
+  test("one policy denial in a batch refuses the whole batch", async () => {
+    const selective: ToolPolicyAuthorizer = {
+      authorize: (query) => (query.tool === "delete_note" ? "deny" : "allow"),
+    };
+    const built = harness({ toolPolicies: selective });
+    const res = await built.app.request(
+      new Request("http://test/mcp/demo", {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: "Bearer t" },
+        body: JSON.stringify([
+          { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "list_notes" } },
+          { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "delete_note" } },
+        ]),
+      }),
+    );
+    expect(res.status).toBe(403);
+    expect(built.handled()).toBe(0);
+    expect(built.records.map((record) => record.action)).toEqual(["tool.denied"]);
+  });
+
+  // An authorizer may be async (a remote policy service, say); the guard must await it.
+  test("an async authorizer is awaited", async () => {
+    const asyncDeny: ToolPolicyAuthorizer = { authorize: async () => "deny" };
+    const res = await harness({ toolPolicies: asyncDeny }).app.request(rpc("tools/call", "list_notes"));
+    expect(res.status).toBe(403);
+    expect((await res.json() as { monaca_error_code: string }).monaca_error_code).toBe("MONACA_POLICY_DENIED");
+  });
+
+  test("no toolPolicies configured keeps the M0 behaviour", async () => {
     const built = harness();
     const res = await built.app.request(rpc("tools/call", "list_notes"));
     expect(res.status).toBe(200);
