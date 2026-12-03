@@ -806,3 +806,51 @@ fn active_from_patch(body: &Value) -> Option<bool> {
         operation.get("value")?.as_bool()
     })
 }
+
+/// `DELETE /t/{tenant}/scim/v2/Users/{id}` — deactivation, not deletion.
+///
+/// RFC 7644 lets a service either delete or deactivate; ADR-0007 chose deactivation because an
+/// identity provider's "remove this person" must leave an audit trail and must not silently free the
+/// email for an unrelated account. So this answers `204` and behaves exactly like
+/// `PATCH {"active": false}`, including revoking the sessions and refresh tokens.
+#[utoipa::path(
+    delete,
+    path = "/t/{tenant}/scim/v2/Users/{id}",
+    tag = "scim",
+    summary = "Deactivate a user",
+    responses(
+        (status = 204, description = "The user is deactivated."),
+        (status = 404, description = "No such user in this tenant."),
+    )
+)]
+pub async fn delete_user(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path((slug, id)): Path<(String, String)>,
+) -> Result<Response, ApiError> {
+    let (tenant, _admin) = scim_admin(&state, &headers, &slug).await?;
+    let account_id = monaca_types::AccountId::parse(&id).map_err(|_| ApiError::not_found("user"))?;
+    let existing = state
+        .store
+        .account_by_id(&tenant, account_id)
+        .await?
+        .ok_or_else(|| ApiError::not_found("user"))?;
+    if existing.state != "disabled" {
+        if !state
+            .store
+            .set_account_state(&tenant, account_id, "disabled")
+            .await?
+        {
+            return Err(ApiError::not_found("user"));
+        }
+        state
+            .store
+            .revoke_account_sessions(&tenant, account_id)
+            .await?;
+        state
+            .store
+            .revoke_account_refresh_tokens(&tenant, account_id)
+            .await?;
+    }
+    Ok(StatusCode::NO_CONTENT.into_response())
+}
