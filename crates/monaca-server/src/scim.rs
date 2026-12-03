@@ -16,6 +16,9 @@
 use std::sync::Arc;
 
 use axum::extract::{Path, State};
+use axum::http::{HeaderMap, StatusCode};
+use axum::Json;
+use monaca_types::TypedId;
 use axum::response::{IntoResponse, Response};
 use serde_json::{Value, json};
 
@@ -541,4 +544,81 @@ mod user_resource_tests {
         let resource = user_resource("acc_1", "a@example.com", "", false, None);
         assert_eq!(resource["active"], false);
     }
+}
+
+// ---------------------------------------------------------------- Users
+
+/// `POST /t/{tenant}/scim/v2/Users`.
+///
+/// Authentication today requires a **full management** API key, which is broader than the
+/// `scim:users` scope ADR-0007 specifies. That narrowing is a follow-up: the key path
+/// (`principal_from_key`) maps a key to a management tier, and adding a SCIM tier touches the tier
+/// enum used by every other endpoint. Shipping the wider check first keeps the endpoint honest about
+/// what it currently accepts rather than advertising a scope it does not enforce.
+#[utoipa::path(
+    post,
+    path = "/t/{tenant}/scim/v2/Users",
+    tag = "scim",
+    summary = "Create a user",
+    responses(
+        (status = 201, description = "The user that was created."),
+        (status = 409, description = "A user with this userName already exists."),
+    )
+)]
+pub async fn create_user(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(slug): Path<String>,
+    Json(body): Json<Value>,
+) -> Result<Response, ApiError> {
+    let (tenant, _admin) = crate::api_keys::principal_from_key(
+        &state,
+        &headers,
+        crate::api_keys::ManagementAccess::Full,
+        false,
+    )
+    .await?;
+    // The key's tenant and the path's tenant must be the same fact stated twice. A mismatch is a
+    // configuration error on the client side, and answering 401 is what ADR-0007 §2 requires.
+    if tenant.slug != slug {
+        return Err(ApiError::problem(
+            crate::error::kinds::UNAUTHORIZED,
+            "this key does not belong to that tenant",
+        ));
+    }
+    let input = parse_user_create(&body).map_err(|error| {
+        ApiError::problem(crate::error::kinds::INVALID_REQUEST, error.detail)
+    })?;
+    let account = state
+        .store
+        .create_account(
+            &tenant,
+            monaca_types::AccountId::new(),
+            &input.user_name,
+            input.display_name.as_deref().unwrap_or(""),
+            None,
+            false,
+            None,
+            None,
+            None,
+        )
+        .await
+        .map_err(|err| match err {
+            monaca_store::StoreError::AlreadyExists { .. } => ApiError::problem(
+                crate::error::kinds::CONFLICT,
+                "a user with this userName already exists",
+            ),
+            other => other.into(),
+        })?;
+    // `active` defaults to true on create: an IdP that omits it means "provisioned and usable", and
+    // creating a disabled account from an omitted field would leave the user unable to sign in.
+    let active = input.active.unwrap_or(true);
+    let resource = user_resource(
+        &monaca_types::AccountId::from_uuid(account.account_id).to_typed_string(),
+        &account.email,
+        account.display_name.as_str(),
+        active,
+        input.external_id.as_deref(),
+    );
+    Ok((StatusCode::CREATED, Json(resource)).into_response())
 }
