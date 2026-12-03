@@ -437,6 +437,31 @@ const SURFACE: &[(&str, &[&str], &str)] = &[
         "Withdraw an agent grant",
     ),
     (
+        "/v1/orgs/{org}/groups",
+        &["get", "post"],
+        "Organisation groups",
+    ),
+    (
+        "/v1/orgs/{org}/groups/{group}",
+        &["delete"],
+        "Delete an organisation group",
+    ),
+    (
+        "/v1/orgs/{org}/groups/{group}/members",
+        &["get"],
+        "Group members",
+    ),
+    (
+        "/v1/orgs/{org}/groups/{group}/members/{account}",
+        &["put", "delete"],
+        "Add or remove a group member",
+    ),
+    (
+        "/v1/orgs/{org}/groups/{group}/roles/{role}",
+        &["put", "delete"],
+        "Bind or unbind a group role",
+    ),
+    (
         "/t/{tenant}/oauth2/bc-authorize",
         &["post"],
         "Start a backchannel (CIBA) approval",
@@ -1102,6 +1127,26 @@ pub fn account_routes() -> Router<Arc<AppState>> {
         .route(
             "/t/{tenant}/account/agent-grants/{grant}",
             delete(crate::agent_grants::withdraw_agent_grant),
+        )
+        .route(
+            "/v1/orgs/{org}/groups",
+            get(crate::groups::list_groups).post(crate::groups::create_group),
+        )
+        .route(
+            "/v1/orgs/{org}/groups/{group}",
+            delete(crate::groups::delete_group),
+        )
+        .route(
+            "/v1/orgs/{org}/groups/{group}/members",
+            get(crate::groups::list_members),
+        )
+        .route(
+            "/v1/orgs/{org}/groups/{group}/members/{account}",
+            put(crate::groups::add_member).delete(crate::groups::remove_member),
+        )
+        .route(
+            "/v1/orgs/{org}/groups/{group}/roles/{role}",
+            put(crate::groups::bind_role).delete(crate::groups::unbind_role),
         )
         .route(
             "/t/{tenant}/oauth2/bc-authorize",
