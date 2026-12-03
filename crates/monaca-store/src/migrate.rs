@@ -426,6 +426,11 @@ const ORG: &[(i64, &str, &str)] = &[
         "organization roles and member role assignments (M1)",
         include_str!("../migrations/org_2.sql"),
     ),
+    (
+        3,
+        "user groups, membership and role bindings (R3-03)",
+        include_str!("../migrations/org_3.sql"),
+    ),
 ];
 
 /// Apply the control-plane set.
