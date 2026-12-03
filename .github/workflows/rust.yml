@@ -781,6 +781,10 @@ jobs:
   wasm:
     name: wasm core (differential vs the napi build)
     runs-on: ubuntu-latest
+    # The same-process parity run needs the *native* binding for this platform, which the build
+    # matrix produces. Depending on it is the honest dependency: parity against the napi build cannot
+    # be checked without the napi build.
+    needs: build
     steps:
       - uses: actions/checkout@v4
 
@@ -805,6 +809,12 @@ jobs:
 
       - name: Install JS dependencies
         run: bun install --frozen-lockfile
+
+      - name: Native binding for the parity run
+        uses: actions/download-artifact@v4
+        with:
+          name: binding-x86_64-unknown-linux-gnu
+          path: packages/core
 
       # `monaca-wasm`'s unit tests run on the **host** target and assert every wasm entry point
       # equals the corresponding `monaca-core` function. That is the logic half of the differential;
@@ -836,6 +846,25 @@ jobs:
       # shape wrong would pass every Rust test and fail here.
       - name: differential against the wasm build
         run: node scripts/wasm-differential.mjs ./target/wasm-differential/monaca_wasm.js
+
+      # R8-08's literal acceptance: both builds, one process, identical inputs. Expected-value
+      # checking above proves the wasm build matches the contract; this proves the two builds agree
+      # with each other, including on cases nobody thought to enumerate.
+      - name: same-process parity with the native build
+        run: |
+          node scripts/wasm-native-parity.mjs \
+            packages/core/monaca-core.linux-x64-gnu.node \
+            ./target/wasm-differential/monaca_wasm.js
+
+      # The wasm artifact is platform-independent, which is the point: one build serves every
+      # consumer that cannot run a `.node` binary (edge runtimes, browsers).
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wasm-core
+          path: |
+            target/wasm-differential/monaca_wasm.js
+            target/wasm-differential/monaca_wasm_bg.wasm
+          if-no-files-found: error
   bench:
     name: bench (smoke)
     needs: [build]

@@ -302,6 +302,18 @@ interface PlatformPlan {
   downloads: Download[];
 }
 
+/**
+ * Downloads that are not platform-specific, so they are always fetched (R8-08).
+ *
+ * The wasm build is the portable implementation of the same surface as the `.node`. It is fetched on
+ * every platform, including ones that have no native build at all, because that is exactly the case
+ * it exists for.
+ */
+const PORTABLE_DOWNLOADS: Download[] = [
+  { artifact: "wasm-core", file: "monaca_wasm.js", dest: "packages/core/monaca_wasm.js" },
+  { artifact: "wasm-core", file: "monaca_wasm_bg.wasm", dest: "packages/core/monaca_wasm_bg.wasm" },
+];
+
 function platformPlan(): PlatformPlan {
   const platform = `${process.platform}/${process.arch}`;
 
@@ -323,11 +335,14 @@ function platformPlan(): PlatformPlan {
     };
   }
 
-  throw new CliError(
-    `No CI artifacts are built for ${platform}.\n\n` +
+  // Not an error any more: the wasm artifact is portable and is appended to every plan, so this
+  // platform gets a working implementation (R8-08). Only the native binary is missing.
+  warn(
+    `No native binding is built for ${platform}; only the wasm artifact will be fetched.\n` +
       `rust.yml builds x86_64-pc-windows-msvc and x86_64-unknown-linux-gnu ` +
       `(packages/core/package.json "napi".targets).`,
   );
+  return { downloads: [] };
 }
 
 /** `codegen` is one artifact with three destinations (§10.5), so it is handled separately. */
@@ -377,7 +392,9 @@ async function downloadArtifact(runId: number, artifact: string, dir: string): P
 async function main(): Promise<number> {
   const opts = parseArgs(process.argv.slice(2));
   const repo = await preflight();
-  const plan = platformPlan();
+  // Portable artifacts are appended to whatever the platform needs, so one run's wasm build
+  // lands next to the native binary and the loader can pick either.
+  const plan: PlatformPlan = { downloads: [...platformPlan().downloads, ...PORTABLE_DOWNLOADS] };
   const head = await gitHead();
 
   log(`monaca fetch:native — ${repo}`);
