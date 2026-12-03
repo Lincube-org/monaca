@@ -16,7 +16,11 @@ use crate::error::{ErrorCode, TokenError};
 use crate::jwks::{IssuerKeys, KeySet};
 
 /// Construction options — §4.2 `VerifierOptions`.
-#[derive(Debug, Clone)]
+///
+/// `Deserialize` is what lets the wasm binding (R8-08) accept the same options object the napi path
+/// takes, instead of re-declaring the field list a second time and letting the two drift.
+#[derive(Debug, Clone, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct VerifierOptions {
     /// Permitted clock skew in seconds. Defaults to [`DEFAULT_CLOCK_SKEW_SECS`].
     pub clock_skew_secs: u64,

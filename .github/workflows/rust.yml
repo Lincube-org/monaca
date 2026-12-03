@@ -778,6 +778,55 @@ jobs:
   # fixture. The full 200-tenant profile is meant for a workstation; CI proves the script runs
   # on a clean Linux runner and archives a report.
   # ---------------------------------------------------------------------------------------
+  wasm:
+    name: wasm core (differential vs the napi build)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.3.x
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: wasm
+
+      # The CLI version must match the `wasm-bindgen` crate exactly; a mismatch is a hard error from
+      # wasm-bindgen rather than a silent behaviour change, but pinning both keeps CI from moving
+      # under an unrelated `cargo update`.
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-bindgen-cli@0.2.129
+
+      - name: Install JS dependencies
+        run: bun install --frozen-lockfile
+
+      # `monaca-wasm`'s unit tests run on the **host** target and assert every wasm entry point
+      # equals the corresponding `monaca-core` function. That is the logic half of the differential;
+      # what it cannot cover is the marshalling, which is what the Node run below does.
+      - name: wasm bindings agree with the core (host tests)
+        run: cargo test -p monaca-wasm
+
+      - name: build wasm32-unknown-unknown
+        run: cargo build -p monaca-wasm --release --target wasm32-unknown-unknown
+
+      - name: generate the nodejs glue
+        run: |
+          mkdir -p target/wasm-differential
+          wasm-bindgen --target nodejs --out-dir target/wasm-differential \
+            target/wasm32-unknown-unknown/release/monaca_wasm.wasm
+          ls -la target/wasm-differential
+
+      # Mints a real ES256 token with `jose`, verifies it through the wasm build, and asserts both
+      # the claims and the `MONACA_*` codes on the JS `Error`. A wasm build that marshals the error
+      # shape wrong would pass every Rust test and fail here.
+      - name: differential against the wasm build
+        run: node scripts/wasm-differential.mjs ./target/wasm-differential/monaca_wasm.js
   bench:
     name: bench (smoke)
     needs: [build]
