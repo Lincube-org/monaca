@@ -681,11 +681,20 @@ pub async fn list_users(
 /// Returns `None` for any other attribute or operator so the caller can refuse it: a parser that
 /// accepted whatever it was given would silently answer the wrong question.
 fn parse_user_name_filter(filter: &str) -> Option<String> {
-    let (attribute, rest) = filter.split_once(" eq ")?;
-    if !attribute.trim().eq_ignore_ascii_case("userName") {
+    // Tokenised rather than split on a literal `" eq "`: SCIM attribute names and operators are
+    // case-insensitive (RFC 7644 §3.4.2.2), so `userName EQ "x"` must work, and a literal split
+    // would answer 400 to a client that is entirely within its rights.
+    let mut parts = filter.split_whitespace();
+    let attribute = parts.next()?;
+    let operator = parts.next()?;
+    let value = parts.next()?;
+    if parts.next().is_some() {
         return None;
     }
-    let value = rest.trim().trim_matches('"').trim();
+    if !attribute.eq_ignore_ascii_case("userName") || !operator.eq_ignore_ascii_case("eq") {
+        return None;
+    }
+    let value = value.trim_matches('"');
     if value.is_empty() {
         return None;
     }
@@ -867,13 +876,12 @@ mod filter_and_patch_tests {
         );
     }
 
-    /// The attribute name is matched case-insensitively, as SCIM attribute names are.
+    /// Attribute names and operators are matched case-insensitively, as RFC 7644 requires.
     #[test]
-    fn the_attribute_name_is_case_insensitive() {
+    fn the_attribute_and_operator_are_case_insensitive() {
         assert_eq!(
-            parse_user_name_filter("username EQ \"a@example.com\""),
-            None,
-            "only the `eq ` spelling with spaces is supported"
+            parse_user_name_filter("userName EQ \"a@example.com\""),
+            Some("a@example.com".to_owned())
         );
         assert_eq!(
             parse_user_name_filter("USERNAME eq \"a@example.com\""),
