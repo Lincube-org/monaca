@@ -13,7 +13,13 @@
 //! The module is currently unreferenced by the router; the routes land in the next change.
 #![allow(dead_code)]
 
+use std::sync::Arc;
+
+use axum::extract::{Path, State};
 use serde_json::{Value, json};
+
+use crate::error::ApiError;
+use crate::state::AppState;
 
 /// The SCIM schema URN for a user.
 pub const USER_SCHEMA: &str = "urn:ietf:params:scim:schemas:core:2.0:User";
@@ -250,6 +256,20 @@ mod message_tests {
     }
 }
 
+/// Refuse a discovery request for a tenant that does not exist.
+///
+/// Without this the endpoint answers `200` for any string, so an IdP configured with a misspelled
+/// tenant "connects" and only fails later when it pushes a user — a failure that points at the wrong
+/// thing. Discovery is unauthenticated, so this is the only guard the path has.
+async fn require_tenant(state: &Arc<AppState>, slug: &str) -> Result<(), ApiError> {
+    state
+        .store
+        .tenant_by_slug(slug)
+        .await?
+        .ok_or_else(|| ApiError::not_found("tenant"))?;
+    Ok(())
+}
+
 // ---------------------------------------------------------------- HTTP handlers
 
 /// `GET /t/{tenant}/scim/v2/ServiceProviderConfig`.
@@ -264,8 +284,9 @@ mod message_tests {
     summary = "SCIM service provider configuration",
     responses((status = 200, description = "The capabilities this SCIM service supports."))
 )]
-pub async fn get_service_provider_config() -> axum::Json<Value> {
-    axum::Json(service_provider_config())
+pub async fn get_service_provider_config(State(state): State<Arc<AppState>>, Path(slug): Path<String>) -> Result<axum::Json<Value>, ApiError> {
+    require_tenant(&state, &slug).await?;
+    Ok(axum::Json(service_provider_config()))
 }
 
 /// `GET /t/{tenant}/scim/v2/ResourceTypes`.
@@ -276,8 +297,9 @@ pub async fn get_service_provider_config() -> axum::Json<Value> {
     summary = "SCIM resource types",
     responses((status = 200, description = "The resource types this service exposes."))
 )]
-pub async fn get_resource_types() -> axum::Json<Value> {
-    axum::Json(resource_types())
+pub async fn get_resource_types(State(state): State<Arc<AppState>>, Path(slug): Path<String>) -> Result<axum::Json<Value>, ApiError> {
+    require_tenant(&state, &slug).await?;
+    Ok(axum::Json(resource_types()))
 }
 
 /// `GET /t/{tenant}/scim/v2/Schemas`.
@@ -288,6 +310,7 @@ pub async fn get_resource_types() -> axum::Json<Value> {
     summary = "SCIM schemas",
     responses((status = 200, description = "The schemas this service implements."))
 )]
-pub async fn get_schemas() -> axum::Json<Value> {
-    axum::Json(schemas())
+pub async fn get_schemas(State(state): State<Arc<AppState>>, Path(slug): Path<String>) -> Result<axum::Json<Value>, ApiError> {
+    require_tenant(&state, &slug).await?;
+    Ok(axum::Json(schemas()))
 }
