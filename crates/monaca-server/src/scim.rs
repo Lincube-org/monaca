@@ -312,7 +312,7 @@ pub async fn get_resource_types(State(state): State<Arc<AppState>>, Path(slug): 
     path = "/t/{tenant}/scim/v2/Schemas",
     tag = "scim",
     summary = "SCIM schemas",
-    responses((status = 200, description = "The schemas this service implements."))
+    responses((status = 200, description = "The schemas this service implements.", body = serde_json::Value))
 )]
 pub async fn get_schemas(State(state): State<Arc<AppState>>, Path(slug): Path<String>) -> Result<Response, ApiError> {
     require_tenant(&state, &slug).await?;
