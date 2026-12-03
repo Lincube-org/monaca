@@ -107,8 +107,13 @@ async function expectAgreement(name, token, expect = { issuer: ISSUER, audience:
     );
     return;
   }
-  const left = JSON.stringify(result.native.value);
-  const right = JSON.stringify(result.wasm.value);
+  // Structural comparison, key-sorted: member order is not part of a JSON contract, and comparing
+  // the serialised strings would fail on key order alone while the values are identical. A key
+  // present on one side and absent on the other still fails — that is the case worth catching.
+  const canonical = (value) =>
+    JSON.stringify(Object.fromEntries(Object.entries(value).sort(([a], [b]) => (a < b ? -1 : 1))));
+  const left = canonical(result.native.value);
+  const right = canonical(result.wasm.value);
   check(name, left === right, `\n      native=${left}\n      wasm  =${right}`);
 }
 

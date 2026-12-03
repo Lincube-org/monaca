@@ -92,8 +92,25 @@ pub fn verify_to_json(
         .verify_access_token(token, &expect.issuer, &expect.audience)
         .map_err(WasmError::Token)?;
     // Serialised from the same struct the napi path fills, so a field added to one path cannot be
-    // silently missing from the other.
-    serde_json::to_string(&verified).map_err(|error| WasmError::Argument {
+    // silently missing from the other — but the **names must match §4.2**, and they do not come out
+    // that way on their own: napi camelCases `grant_id` to `grantId` for JS, while serde keeps the
+    // Rust name. A caller swapping implementations would then see the grant vanish, so the rename is
+    // applied here, at the one boundary where the Rust struct becomes a JS-visible object.
+    to_wire_json(&verified)
+}
+
+/// Serialise a verified token into the JS shape §4.2 declares.
+pub fn to_wire_json(verified: &VerifiedToken) -> Result<String, WasmError> {
+    let mut value = serde_json::to_value(verified).map_err(|error| WasmError::Argument {
+        code: "MONACA_SERIALIZE_FAILED",
+        detail: error.to_string(),
+    })?;
+    if let Some(object) = value.as_object_mut() {
+        if let Some(grant) = object.remove("grant_id") {
+            object.insert("grantId".to_owned(), grant);
+        }
+    }
+    serde_json::to_string(&value).map_err(|error| WasmError::Argument {
         code: "MONACA_SERIALIZE_FAILED",
         detail: error.to_string(),
     })
@@ -231,6 +248,29 @@ mod tests {
     //! differential — the Node run in CI covers the marshalling that only exists after a wasm build.
 
     use super::*;
+
+    /// §4.2 names the JS property `grantId`, and napi produces it that way from `grant_id`. The
+    /// wasm path serialises the Rust struct, so without the rename a caller swapping implementations
+    /// would lose the grant silently. The parity harness caught this as a real discrepancy.
+    #[test]
+    fn the_wire_shape_uses_the_contracted_grant_name() {
+        let verified = VerifiedToken {
+            iss: "https://issuer.example/t/demo".into(),
+            sub: "acc_a".into(),
+            aud: "aud".into(),
+            tid: "ten_t".into(),
+            org: "org_o".into(),
+            scope: vec!["tools:read".into()],
+            act: None,
+            grant_id: Some("grt_r".into()),
+            jti: "j".into(),
+            iat: 1,
+            exp: 2,
+        };
+        let json = to_wire_json(&verified).expect("must serialise");
+        assert!(json.contains("\"grantId\":\"grt_r\""), "{json}");
+        assert!(!json.contains("grant_id"), "the Rust name must not leak: {json}");
+    }
 
     #[test]
     fn scope_satisfies_is_the_core_answer() {
