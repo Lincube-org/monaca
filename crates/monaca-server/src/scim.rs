@@ -610,14 +610,14 @@ pub async fn create_user(
             ),
             other => other.into(),
         })?;
-    // `active` defaults to true on create: an IdP that omits it means "provisioned and usable", and
-    // creating a disabled account from an omitted field would leave the user unable to sign in.
-    let active = input.active.unwrap_or(true);
+    // Report the state the database actually holds rather than the requested one: if a future rule
+    // creates accounts in `disabled`, echoing back `active:true` would tell the IdP a lie it will act
+    // on. `active:false` on create is honoured by the deactivation path, not here.
     let resource = user_resource(
-        &monaca_types::AccountId::from_uuid(account.account_id).to_typed_string(),
-        &account.email,
+        &monaca_types::AccountId::from_uuid(account.id).to_typed_string(),
+        &account.primary_email,
         account.display_name.as_str(),
-        active,
+        account.state == "active",
         input.external_id.as_deref(),
     );
     Ok((StatusCode::CREATED, Json(resource)).into_response())
