@@ -1495,7 +1495,11 @@ impl Store {
         .bind(is_tenant_admin)
         .bind(locale)
         .fetch_one(&mut *tx)
-        .await?;
+        .await
+        // A duplicate email is a normal outcome for a sync (the IdP re-sends a user), not a server
+        // fault. Without this it surfaced as `Database` and every caller answered 500 — the SCIM
+        // probe caught it as a duplicate `userName` returning 500 instead of 409.
+        .map_err(|err| unique_conflict(err, "account"))?;
 
         sqlx::query(
             "INSERT INTO tenant.account_identifiers (id, account_id, kind, value, verified_at)
