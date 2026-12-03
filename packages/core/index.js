@@ -103,7 +103,14 @@ if (chosen === null) {
 // `isWasm` is added here rather than read from the binding: the wasm build exports its own, but a
 // uniform answer from the loader is what callers log against.
 if (typeof chosen.isWasm !== "function") {
-  Object.defineProperty(chosen, "isWasm", { value: () => false, enumerable: true });
+  Object.defineProperty(chosen, "isWasm", {
+    value: () => false,
+    enumerable: true,
+    // Writable because the exports below re-assign it; a napi module object has non-configurable
+    // properties, so the re-assignment would throw rather than be quietly ignored.
+    writable: true,
+    configurable: true,
+  });
 }
 
 module.exports = chosen;
