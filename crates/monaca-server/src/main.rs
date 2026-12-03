@@ -52,6 +52,7 @@ mod rate_limit;
 mod resources;
 mod rewrap;
 mod routes;
+mod scim;
 mod saml;
 mod schemas;
 mod session;
