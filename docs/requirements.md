@@ -4,7 +4,7 @@
 > **证据基线**：本文所有"现状"结论来自 2026-11-27 的代码盘点，关键论断经直接 grep 仲裁；文中 `file:line` 均为实测。文档与代码冲突时以代码为准，漂移本身列为需求（R13 域）。
 > **文档关系**：`docs/architecture.md` 是 M0–M4 权威计划；`docs/roadmap.md` 是 M0 后硬化记录（批次 A–M、角色模型、控制台、SAML SP 均已完成）。本文回答：距离"完整的通用统一认证基座"还缺什么、按什么顺序补。
 >
-> **计数口径**：状态列写「已实现」或「已关闭」的行计入完成数；写「部分实现」的行不计入，即使其验收列已满足。当前 **38/77 已实现**，0 行部分实现。用两种措辞是因为早期批次用「已实现」、后期批次用「已关闭」；两种都表示该行的工作已交付并验证，不是状态强弱之分。
+> **计数口径**：状态列写「已实现」或「已关闭」的行计入完成数；写「部分实现」的行不计入，即使其验收列已满足。当前 **38/77 已实现**，1 行部分实现（R3-01）。用两种措辞是因为早期批次用「已实现」、后期批次用「已关闭」；两种都表示该行的工作已交付并验证，不是状态强弱之分。
 
 ---
 
@@ -119,7 +119,7 @@
 
 | 编号 | 需求 | 现状与证据 | 优先级 | 验收要点 |
 |---|---|---|---|---|
-| R3-01 | SCIM 2.0（Users/Groups，Bun 模块调 Rust API） | **未开工；设计已提案（ADR-0007），待决**。决策：认证复用 API key（新 scope `scim:users`），**租户隔离是结构性的**（key 自带租户，路径无租户参数可伪造）；路径 `/t/{tenant}/scim/v2/…`；`User`↔`Account`，`userName`=邮箱；`active:false`/`DELETE` 是**停用而非删除**，必须走 ADR-0004 的零缓存撤销路径让会话立即失效；filter 只支持 `userName eq`/`externalId eq`，其余 `400 invalidFilter`（假装支持却忽略运算符会把「更新正确的用户」变成「更新第一个用户」）；SCIM 只管理人员与组成员，**不暴露角色绑定**，使 SCIM 凭证无法提权。**待决**：SCIM 建的账户是否标记 `source=scim`（建议是，否则 HR 推送与自助改密会互相打架） | P1(企业) | HR 系统推送创建/更新/停用→Monaca 账户与会话同步失效；负向：越权租户 SCIM 被拒 |
+| R3-01 | SCIM 2.0（Users/Groups，Bun 模块调 Rust API） | **已开工：发现端点文档已实现（部分实现）**。`scim.rs` 的 `service_provider_config()`/`resource_types()`/`schemas()` 三个纯函数 + 5 个单测（patch/filter 声明为支持、bulk/sort/etag/changePassword 声明为**不支持**——宣称没有的能力比宣称没有更糟；userName 声明 required+server-unique；每个 schema 自称 URN）。**未接路由**。设计见 ADR-0007：决策：认证复用 API key（新 scope `scim:users`），**租户隔离是结构性的**（key 自带租户，路径无租户参数可伪造）；路径 `/t/{tenant}/scim/v2/…`；`User`↔`Account`，`userName`=邮箱；`active:false`/`DELETE` 是**停用而非删除**，必须走 ADR-0004 的零缓存撤销路径让会话立即失效；filter 只支持 `userName eq`/`externalId eq`，其余 `400 invalidFilter`（假装支持却忽略运算符会把「更新正确的用户」变成「更新第一个用户」）；SCIM 只管理人员与组成员，**不暴露角色绑定**，使 SCIM 凭证无法提权。**待决**：SCIM 建的账户是否标记 `source=scim`（建议是，否则 HR 推送与自助改密会互相打架） | P1(企业) | HR 系统推送创建/更新/停用→Monaca 账户与会话同步失效；负向：越权租户 SCIM 被拒 |
 | R3-02 | LDAP/AD 连接器（认证代理 + 目录同步） | 不存在，**M0–M4 计划外** | P1(企业)/P3 | AD 用户密码校验透传/JIT 开户；负向：LDAP 注入、错域名归属被拒 |
 | R3-03 | 用户组（groups） | **已实现**。ADR-0006：组为 org 级、绑 per-org `roles`（资源 scope，非 `tenant.roles` 的管理权限）、存引用不存副本。`org_3.sql` 三表 + 9 个 store 方法 + `groups.rs` 8 个 handler + 5 条路由（8 操作注册进 OpenAPI）+ 6 个审计动作全部发出。**组→角色/授权映射三层验证**：① 纯函数 `first_ungranted_scope(requested, direct, org_scopes, group_scopes)`，`group_scopes` 为独立参数（合并会被静默删除，独立则编译报错），5 个单测含「同请求无组时必须被拒」；② 真实数据上跑 `group_role_scopes` join → `{tools:read}`，移除成员后 → 0 行；③ HTTP 验收 create/list/重名 409/add member 204/delete 204 全通。**残余**：未签发过一枚真实令牌，故「令牌 `scope` 含 `tools:read`」这一具体产物未直接观测；签发路径调用该函数已由代码确认 | P1 | 组→角色/授权映射已实现；SCIM Groups 可基于此实现 |
 | R3-04 | 账户自定义字段（custom attributes + schema 校验） | 仅固定列 display_name/avatar_url/locale | P1 | 租户定义字段→注册/profile/token claim 透出；负向：类型/长度越界被拒 |
