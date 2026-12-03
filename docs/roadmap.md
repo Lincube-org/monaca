@@ -1567,10 +1567,29 @@ the administrator pasted it, so metadata signing is not verified.
   `Last-Event-ID` wins over `since=0`; a second revoke answers `404` and the log still holds exactly
   one entry.
 
-  **Not done, and the requirement stays partial because of it:** no verifier consumes the stream yet.
-  The napi core has no `setRevokedGrants` and the MCP guard does not consult a revocation set, so
-  "the verifier invalidates within seconds" is proven only at the transport level. The server
-  publishes correctly and provably; the client half is the remaining work.
+  **Not done when the server half shipped, and the requirement stayed partial because of it:** no
+  verifier consumed the stream. That gap is now closed — see the verifier-side paragraph below.
+
+  **The verifier side** (`@monaca/mcp`): `RevocationLog` is the local cache the architecture asks for
+  (§4 — pure, no I/O, no native import) and `streamRevocations` feeds it. The guard takes an optional
+  `revocations: RevocationLookup` and refuses with `401 MONACA_TOKEN_REVOKED` **after** verification
+  and **before** the scope checks — after, so the lookup never runs on an unauthenticated token;
+  before, so a revoked token cannot learn which scopes it would have needed. **Both identifiers are
+  consulted**: `grant_id`, because a grant revocation must reach tokens already minted from it, and
+  `jti`, because a single-token revocation has no grant to match on. Checking one would leave the
+  other kind silently ineffective.
+
+  The cache cannot resurrect a token: an entry carries `expires_at` (the instant past which
+  everything it could affect has expired on its own), only a *live* entry counts as revocation, and
+  pruning is a separate operation with a grace window so a clock a second behind cannot un-revoke
+  anything. The cursor is the `seq` of the last applied event and survives a disconnect; an
+  already-expired event still advances it, or every reconnect would re-fetch that event forever.
+
+  `revocations` is optional, and that is honest rather than silent: without it the resource server
+  falls back to the delegated token's TTL. 30 new unit tests (7 guard, 23 cache/stream) cover the
+  resume-with-`Last-Event-ID` path, malformed frames being skipped without tearing down a working
+  stream, `event: error` surfacing instead of going quiet, and a `503` being retried rather than read
+  as "nothing is revoked".
 
 - **CIBA backchannel approvals (R6-02)**: an agent asks a *human* to approve something, out of band,
   and that human's already-signed-in browser is the approving device. No short code, no second screen
@@ -1891,8 +1910,8 @@ the administrator pasted it, so metadata signing is not verified.
   than a state. Each was checked against the code before the row changed — `hooks.rs` for R8-03, the
   34 `dead_letter`/`replay` references in `webhooks.rs` for R8-04, and `audit-filters.test.ts`'s
   four-tier assertion for R7-01 — rather than inferred from the commit log. With R2-05, R8-07, R8-09
-  and R10-02, R6-03, R6-01 and R6-02 closed in this batch, and R10-01 partial, the table stands at
-  31/77 implemented.
+  and R10-02, R6-03, R6-01, R6-02 and R6-04 closed in this batch, and R10-01 partial, the table
+  stands at 32/77 implemented.
 
 ## Not in these batches
 
