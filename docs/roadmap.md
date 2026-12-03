@@ -1519,6 +1519,53 @@ the administrator pasted it, so metadata signing is not verified.
     signature check, because the mock's secret was scoped to the whole receiver rather than to the
     point the test declared it for.
 
+- **Tool-level Cedar policy (R6-05)**: the scope map answers a coarse question — does the caller hold
+  `tools:write`? That is the right gate for "may this caller touch this server at all" and the wrong
+  gate for "may this caller delete *this* note". A scope string cannot express the second, so every
+  deployment either over-grants or writes the distinction into application code. An optional
+  `toolPolicies` authorizer, evaluated by Cedar, supplies the missing layer.
+
+  **Ordering is coarse-to-fine.** Scope is asked first: it is cheap and its answer is actionable. A
+  caller that fails it never reaches the policy engine and so never learns what the finer rule would
+  have said — a refusal must not become an oracle for the tool's requirements.
+
+  **Default deny**, from Cedar's own semantics: no matching `permit` means deny, and with
+  `toolPolicies` configured an unlisted tool is refused. An unlisted tool is an unconsidered tool.
+
+  **A policy set that does not parse throws at construction.** It must not degrade to "deny
+  everything" quietly, because that is indistinguishable from a working restrictive deployment and
+  the operator would only hear about it from user complaints. **An evaluation error, by contrast, is
+  a denial** reported through `onError`: unlike a parse error it can be request-specific (an
+  attribute of the wrong type for this principal), so failing that one call closed is right and
+  failing the process is not.
+
+  The refusal is `403 MONACA_POLICY_DENIED` with the **plain** challenge — not `insufficient_scope`,
+  and with no `scope=` parameter, because the caller already holds the required scope and naming it
+  would point at a fix that does not exist. The audit record is `tool.denied` with
+  `reason: "policy_denied"`; reporting `insufficient_scope` there would send an operator to the wrong
+  subsystem.
+
+  The principal is the **agent** (`act.sub`) for a delegated token and the account otherwise: using
+  `sub` alone would make every agent of one human indistinguishable, and a per-agent rule
+  unwritable. `context` carries `principal_id`, `scope`, `org`, `tid`, `aud`, `grant_id`.
+  `principal_id` is repeated there because **Cedar 4 has no `principal.id` operator** — without it a
+  policy cannot compare the caller to a fact at all. It is filled from the verified token, never from
+  the request, so the caller cannot claim to be someone else. That makes the motivating rule
+  expressible: `when { context.resource_owner == context.principal_id }`.
+
+  **Two mistakes of mine the tests caught.** The first version omitted `entities`, which Cedar's
+  stateful entry point requires — every evaluation threw, and the fail-closed path turned it into a
+  silent blanket denial. The second was a vacuous test: I asserted `expect(result).toBeDefined()`
+  instead of the decision, which would have passed no matter what the engine did. Both are the kind
+  of thing that looks green and proves nothing.
+
+  **Not done:** Cedar *entity data*, so a policy cannot traverse relationships
+  (`principal in Role::"admins"`). Entity data would have to be fetched per request; the
+  context-based form covers the tool-level rules this requirement asks for. 22 new tests (11 engine,
+  11 guard) cover permit/deny, default deny, ownership, `forbid` overriding `permit`, parse failure
+  throwing, evaluation errors denying and reporting, two authorizers not colliding, the audit reason,
+  and a batch being refused whole.
+
 - **Revocation streaming to verifiers (R6-04, server side)**: access tokens are self-contained JWTs,
   so a resource server cannot read `grants.revoked_at`. Until now the only way it learned a grant had
   been revoked was waiting for the delegated-token TTL to drain — and with multi-hop chains (R6-01)
@@ -1910,8 +1957,8 @@ the administrator pasted it, so metadata signing is not verified.
   than a state. Each was checked against the code before the row changed — `hooks.rs` for R8-03, the
   34 `dead_letter`/`replay` references in `webhooks.rs` for R8-04, and `audit-filters.test.ts`'s
   four-tier assertion for R7-01 — rather than inferred from the commit log. With R2-05, R8-07, R8-09
-  and R10-02, R6-03, R6-01, R6-02 and R6-04 closed in this batch, and R10-01 partial, the table
-  stands at 32/77 implemented.
+  and R10-02, R6-03, R6-01, R6-02, R6-04 and R6-05 closed in this batch, and R10-01 partial, the
+  table stands at 33/77 implemented.
 
 ## Not in these batches
 
