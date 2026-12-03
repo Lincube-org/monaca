@@ -649,16 +649,17 @@ mod tests {
     }
 
     #[test]
-    fn tenant_migrations_are_sequential_through_70() {
+    fn tenant_migrations_are_sequential_through_72() {
         for (idx, (version, _, _)) in TENANT.iter().enumerate() {
             assert_eq!(*version, (idx + 1) as i64);
         }
-        assert_eq!(TENANT.last().map(|t| t.0), Some(70));
+        assert_eq!(TENANT.last().map(|t| t.0), Some(72));
         assert!(TENANT[57].2.contains("client_assertion_replays"));
         assert!(TENANT[57].2.contains("is_active"));
         assert!(TENANT[58].2.contains("session_idle_timeout_secs"));
         assert!(TENANT[58].2.contains("idle_expires_at"));
         assert!(TENANT[68].2.contains("ciba_requests"));
         assert!(TENANT[69].2.contains("revocation_log"));
+        assert!(TENANT[70].2.contains("org_id"));
     }
 }
