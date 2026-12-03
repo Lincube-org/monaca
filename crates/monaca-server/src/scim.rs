@@ -249,3 +249,45 @@ mod message_tests {
         assert_eq!(doc["Resources"].as_array().map(Vec::len), Some(2));
     }
 }
+
+// ---------------------------------------------------------------- HTTP handlers
+
+/// `GET /t/{tenant}/scim/v2/ServiceProviderConfig`.
+///
+/// Discovery is served **unauthenticated**, which RFC 7644 §4 permits and which is also the only
+/// honest choice: the document describes the service's capabilities and contains no tenant data.
+/// Users and Groups — which do carry data — require the `scim:users` key from ADR-0007.
+#[utoipa::path(
+    get,
+    path = "/t/{tenant}/scim/v2/ServiceProviderConfig",
+    tag = "scim",
+    summary = "SCIM service provider configuration",
+    responses((status = 200, description = "The capabilities this SCIM service supports."))
+)]
+pub async fn get_service_provider_config() -> axum::Json<Value> {
+    axum::Json(service_provider_config())
+}
+
+/// `GET /t/{tenant}/scim/v2/ResourceTypes`.
+#[utoipa::path(
+    get,
+    path = "/t/{tenant}/scim/v2/ResourceTypes",
+    tag = "scim",
+    summary = "SCIM resource types",
+    responses((status = 200, description = "The resource types this service exposes."))
+)]
+pub async fn get_resource_types() -> axum::Json<Value> {
+    axum::Json(resource_types())
+}
+
+/// `GET /t/{tenant}/scim/v2/Schemas`.
+#[utoipa::path(
+    get,
+    path = "/t/{tenant}/scim/v2/Schemas",
+    tag = "scim",
+    summary = "SCIM schemas",
+    responses((status = 200, description = "The schemas this service implements."))
+)]
+pub async fn get_schemas() -> axum::Json<Value> {
+    axum::Json(schemas())
+}

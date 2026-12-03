@@ -86,6 +86,10 @@ use crate::state::AppState;
         crate::groups::remove_member,
         crate::groups::bind_role,
         crate::groups::unbind_role,
+        // SCIM discovery (R3-01). Registered in the document so the drift check can see them.
+        crate::scim::get_service_provider_config,
+        crate::scim::get_resource_types,
+        crate::scim::get_schemas,
         crate::orgs::update_org,
         crate::social::list_connectors,
         crate::social::create_connector,
@@ -471,6 +475,21 @@ const SURFACE: &[(&str, &[&str], &str)] = &[
         "/v1/orgs/{org}/groups/{group}/roles/{role}",
         &["put", "delete"],
         "Bind or unbind a group role",
+    ),
+    (
+        "/t/{tenant}/scim/v2/ServiceProviderConfig",
+        &["get"],
+        "SCIM service provider configuration",
+    ),
+    (
+        "/t/{tenant}/scim/v2/ResourceTypes",
+        &["get"],
+        "SCIM resource types",
+    ),
+    (
+        "/t/{tenant}/scim/v2/Schemas",
+        &["get"],
+        "SCIM schemas",
     ),
     (
         "/t/{tenant}/oauth2/bc-authorize",
@@ -1158,6 +1177,18 @@ pub fn account_routes() -> Router<Arc<AppState>> {
         .route(
             "/v1/orgs/{org}/groups/{group}/roles/{role}",
             put(crate::groups::bind_role).delete(crate::groups::unbind_role),
+        )
+        .route(
+            "/t/{tenant}/scim/v2/ServiceProviderConfig",
+            get(crate::scim::get_service_provider_config),
+        )
+        .route(
+            "/t/{tenant}/scim/v2/ResourceTypes",
+            get(crate::scim::get_resource_types),
+        )
+        .route(
+            "/t/{tenant}/scim/v2/Schemas",
+            get(crate::scim::get_schemas),
         )
         .route(
             "/t/{tenant}/oauth2/bc-authorize",
