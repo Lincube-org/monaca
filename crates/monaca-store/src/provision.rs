@@ -235,6 +235,15 @@ impl Store {
                     "ALTER DEFAULT PRIVILEGES IN SCHEMA tenant \
                      GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO {role}"
                 ),
+                // A `bigserial` primary key is backed by a sequence, and table DML rights do not
+                // imply the right to call `nextval` on it. Without this, an INSERT into a table with
+                // a serial key fails as `permission denied for sequence …` — which is how the
+                // revocation log (R6-04) first broke `POST /oauth2/revoke` with a 500.
+                format!("GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA tenant TO {role}"),
+                format!(
+                    "ALTER DEFAULT PRIVILEGES IN SCHEMA tenant \
+                     GRANT USAGE, SELECT ON SEQUENCES TO {role}"
+                ),
             ] {
                 sqlx::query(q(statement)).execute(&pool).await?;
             }

@@ -202,6 +202,24 @@ pub async fn migrate(store: &Store) -> anyhow::Result<()> {
         // connector write path maintains the index from here on.
         store.reconcile_delivery_connector_index(&tenant).await?;
     }
+
+    // Re-apply the request-path role's grants after every migration.
+    //
+    // `provision_app_role` used to run only in `bootstrap`, which meant a migration that introduced
+    // a table with a `bigserial` key handed the app role table rights but not sequence rights — and
+    // every INSERT into it failed as `permission denied for sequence …`. That is not a hypothetical:
+    // it is how the revocation log (R6-04) first broke `POST /oauth2/revoke` with a 500 on an
+    // upgraded deployment while a freshly bootstrapped one worked.
+    //
+    // Running it here makes `migrate` sufficient to bring an existing deployment up to date. The
+    // password is not needed for a re-grant, so an empty `MONACA_APP_DB_PASSWORD` is skipped rather
+    // than treated as an error — `migrate` must stay runnable in a context that has no app password.
+    let app_user = std::env::var("MONACA_APP_DB_USER").unwrap_or_else(|_| "monaca_app".to_owned());
+    let app_password = std::env::var("MONACA_APP_DB_PASSWORD").unwrap_or_default();
+    if !app_password.is_empty() {
+        store.provision_app_role(&app_user, &app_password).await?;
+        tracing::info!(role = %app_user, "app role grants re-applied");
+    }
     Ok(())
 }
 
