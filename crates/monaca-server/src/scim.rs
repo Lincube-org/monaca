@@ -473,3 +473,72 @@ mod user_input_tests {
         assert_eq!(error.scim_type, "invalidSyntax");
     }
 }
+
+/// Render an account as a SCIM `User` resource (RFC 7643 §4.1).
+///
+/// `meta.location` is relative: the tenant is in the request path, so an absolute URL would bake in
+/// a host that may differ from the one the client used, and a client comparing it would see a
+/// mismatch that is not a real one.
+pub fn user_resource(
+    id: &str,
+    user_name: &str,
+    display_name: &str,
+    active: bool,
+    external_id: Option<&str>,
+) -> Value {
+    let mut resource = json!({
+        "schemas": [USER_SCHEMA],
+        "id": id,
+        "userName": user_name,
+        "active": active,
+        "meta": {
+            "resourceType": "User",
+            "location": format!("/scim/v2/Users/{id}"),
+        },
+    });
+    if !display_name.is_empty() {
+        resource["displayName"] = json!(display_name);
+    }
+    if let Some(external_id) = external_id {
+        resource["externalId"] = json!(external_id);
+    }
+    resource
+}
+
+#[cfg(test)]
+mod user_resource_tests {
+    use super::*;
+
+    #[test]
+    fn a_user_names_its_schema_and_round_trips_the_identity() {
+        let resource = user_resource("acc_1", "a@example.com", "A", true, Some("ext-9"));
+        assert_eq!(resource["schemas"][0], USER_SCHEMA);
+        assert_eq!(resource["id"], "acc_1");
+        assert_eq!(resource["userName"], "a@example.com");
+        assert_eq!(resource["externalId"], "ext-9");
+        assert_eq!(resource["active"], true);
+    }
+
+    /// An empty display name must be omitted, not emitted as `""`: a client that shows `displayName`
+    /// when present would otherwise render a blank label instead of falling back to `userName`.
+    #[test]
+    fn an_empty_display_name_is_omitted() {
+        let resource = user_resource("acc_1", "a@example.com", "", true, None);
+        assert!(resource.get("displayName").is_none());
+    }
+
+    #[test]
+    fn the_location_is_relative_to_the_resource() {
+        let resource = user_resource("acc_1", "a@example.com", "", true, None);
+        assert_eq!(resource["meta"]["location"], "/scim/v2/Users/acc_1");
+        assert_eq!(resource["meta"]["resourceType"], "User");
+    }
+
+    /// Deactivation must be visible as `active:false`, because that is what an IdP reads back to
+    /// confirm its disable took effect.
+    #[test]
+    fn a_deactivated_user_reads_back_as_inactive() {
+        let resource = user_resource("acc_1", "a@example.com", "", false, None);
+        assert_eq!(resource["active"], false);
+    }
+}
