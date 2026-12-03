@@ -350,6 +350,11 @@ typed_id!(
     "rol"
 );
 typed_id!(
+    /// Organisation group (`grp_…`): a named set of members that holds roles (ADR-0006).
+    GroupId,
+    "grp"
+);
+typed_id!(
     /// API resource (`res_…`): a registered resource indicator and the scopes it defines.
     ResourceId,
     "res"

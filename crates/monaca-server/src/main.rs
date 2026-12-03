@@ -27,6 +27,7 @@ mod cors;
 mod otlp;
 mod syslog;
 mod dcr;
+mod groups;
 mod delivery;
 mod device;
 mod domains;
