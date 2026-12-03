@@ -7378,8 +7378,12 @@ impl Store {
         // on its own. 300 s is `monaca_agent::DELEGATED_TOKEN_TTL_SECS`; it is spelled out here
         // because `monaca-store` does not depend on `monaca-agent` (the dependency runs the other
         // way), and the value is fixed by contract §7.2 rather than configurable.
+        // Explicitly qualified: this runs on an **org** connection whose `search_path` starts at the
+        // org schema, and `grants` lives there. An unqualified `revocation_log` would fall through
+        // to `tenant` only because `tenant` is also on the path, which is a coincidence of the org
+        // connection setup rather than a guarantee.
         sqlx::query(
-            "INSERT INTO revocation_log (kind, target, expires_at)
+            "INSERT INTO tenant.revocation_log (kind, target, expires_at)
              VALUES ('grant', $1, now() + interval '300 seconds')",
         )
         .bind(grant_id.uuid())

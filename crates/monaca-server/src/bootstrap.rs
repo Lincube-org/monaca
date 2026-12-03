@@ -201,6 +201,12 @@ pub async fn migrate(store: &Store) -> anyhow::Result<()> {
         // Upgrade path for connectors created before the control-plane index existed. The
         // connector write path maintains the index from here on.
         store.reconcile_delivery_connector_index(&tenant).await?;
+
+        // Same reason as the app role below, one level down: an org role's tenant-schema grants are
+        // an enumerated list fixed at provisioning time, so a table added by a later migration is not
+        // writable by orgs that already existed.
+        let granted = store.regrant_org_roles(&tenant).await?;
+        tracing::info!(tenant = %tenant.slug, statements = granted, "org role grants re-applied");
     }
 
     // Re-apply the request-path role's grants after every migration.
