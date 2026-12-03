@@ -167,8 +167,12 @@ for (const [granted, required] of scopeCases) {
 
 // ---- the identification surface -----------------------------------------------------------------
 check("both report the same version", native.version() === wasm.version(), `${native.version()} vs ${wasm.version()}`);
-check("both report the same issuer count", nativeVerifier.issuerCount() === wasmVerifier.issuerCount());
-check("both report the same clock skew", nativeVerifier.clockSkewSecs() === wasmVerifier.clockSkewSecs());
+// `issuerCount`/`clockSkewSecs` exist on the wasm binding but not on the napi one, whose surface is
+// exactly §4.2. Comparing them would be a parity check between two different APIs — so the parity
+// surface stays at what both builds actually expose, and the wasm-only extras are covered by
+// `wasm-differential.mjs` instead.
+check("both expose the same constructor arity", native.Verifier.length === wasm.Verifier.length,
+  `${native.Verifier.length} vs ${wasm.Verifier.length}`);
 
 console.log("");
 if (failures === 0) {
