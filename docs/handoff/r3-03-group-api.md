@@ -26,10 +26,20 @@ Wire the five routes. That is all that stands between the current state and a wo
 route exists without an OpenAPI response schema, because coverage drops below its floor. **Do not
 lower the floor.** Annotate instead.
 
-So each handler needs `#[utoipa::path(...)]` with at least a `responses(...)` naming a schema, plus
-the type registered in the OpenAPI components. The simplest shape used elsewhere in this repo is a
-`Json<Value>` body with `body = serde_json::Value` in the response list — but prefer a real response
-struct per route, since the whole point of the floor is that clients can generate types.
+**Both halves are required, and I learned this the hard way: an annotation alone is not enough.**
+
+1. `#[utoipa::path(...)]` on the handler with a `responses(...)` that names a `body = …` schema, and
+   that schema type deriving `ToSchema` (done in `groups.rs`: `GroupView`, `GroupList`,
+   `CreateGroupBody`).
+2. **Register the operation in the OpenAPI document** — the measurement is taken over the *generated*
+   document, so a handler that is annotated but never added to whichever `paths(...)` list builds
+   `ApiDoc` contributes nothing and the floor still fails. Find where the existing handlers are listed
+   (search for `routes::tests::the_documented_response_schema_coverage_never_regresses` and the
+   `OpenApi` derive that feeds it) and add the eight group operations there.
+
+With 8 new operations the surface grows from 208 to 216, and the floor is `with_schema*100 >=
+total*22`, i.e. ≥ 48 schemas. The three schemas above take it to 50, which passes with margin.
+Do the arithmetic yourself rather than trusting this note — the numbers move as other work lands.
 
 ### Trap 2 — the router needs `put`
 
