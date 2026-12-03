@@ -242,7 +242,7 @@ pub fn sign_put(
         "AWS4-HMAC-SHA256\n{amz_date}\n{scope}\n{}",
         hex::encode(Sha256::digest(canonical_request.as_bytes())),
     );
-    let signing_key = signing_key(&config.secret_key, date, &config.region);
+    let signing_key = signing_key(&config.secret_key, date, &config.region, "s3");
     let signature = hex::encode(hmac(&signing_key, string_to_sign.as_bytes()));
     let authorization = format!(
         "AWS4-HMAC-SHA256 Credential={}/{scope}, SignedHeaders={signed_headers}, Signature={signature}",
@@ -256,10 +256,10 @@ pub fn sign_put(
 }
 
 /// `HMAC(key, "AWS4" + secret)` then four more HMACs — the AWS4 key derivation.
-fn signing_key(secret: &str, date: &str, region: &str) -> Vec<u8> {
+fn signing_key(secret: &str, date: &str, region: &str, service: &str) -> Vec<u8> {
     let k = hmac(format!("AWS4{secret}").as_bytes(), date.as_bytes());
     let k = hmac(&k, region.as_bytes());
-    let k = hmac(&k, b"s3");
+    let k = hmac(&k, service.as_bytes());
     hmac(&k, b"aws4_request")
 }
 
@@ -292,10 +292,14 @@ mod tests {
     #[test]
     fn the_signing_key_matches_the_published_vector() {
         // AWS4-HMAC-SHA256 signing key for 20150830 / us-east-1 / iam, secret "wJalrXUtn…".
+        // The published vector is for the `iam` service, which is why `signing_key` takes the service
+        // as a parameter instead of hard-coding `s3`: a hard-coded service makes the vector untestable
+        // and, worse, hides a wrong service from every other test.
         let key = signing_key(
             "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY",
             "20150830",
             "us-east-1",
+            "iam",
         );
         assert_eq!(
             hex::encode(key),
