@@ -654,11 +654,11 @@ mod tests {
     }
 
     #[test]
-    fn tenant_migrations_are_sequential_through_72() {
+    fn tenant_migrations_are_sequential_through_71() {
         for (idx, (version, _, _)) in TENANT.iter().enumerate() {
             assert_eq!(*version, (idx + 1) as i64);
         }
-        assert_eq!(TENANT.last().map(|t| t.0), Some(72));
+        assert_eq!(TENANT.last().map(|t| t.0), Some(71));
         assert!(TENANT[57].2.contains("client_assertion_replays"));
         assert!(TENANT[57].2.contains("is_active"));
         assert!(TENANT[58].2.contains("session_idle_timeout_secs"));
