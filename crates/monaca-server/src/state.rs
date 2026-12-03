@@ -76,6 +76,8 @@ pub struct AppState {
     pub metrics: Metrics,
     /// Syslog push for every audit event (R10-01). `None` when `MONACA_SYSLOG_ADDR` is unset.
     syslog: Option<std::sync::Arc<crate::syslog::SyslogSink>>,
+    /// Object-storage archival of every audit event (R10-01). `None` when unconfigured.
+    archive: Option<std::sync::Arc<crate::archive::ArchiveSink>>,
     /// Google's signing keys. Provider-global, so one cache serves every tenant connector.
     google_jwks: Mutex<Option<GoogleJwksCache>>,
     /// Hostname → tenant slug for custom domains that currently serve. Rebuilt from the control
@@ -119,6 +121,10 @@ impl AppState {
             syslog: crate::syslog::SyslogConfig::from_env().map(|config| {
                 tracing::info!(addr = %config.addr, "syslog audit push enabled");
                 crate::syslog::SyslogSink::start(&config)
+            }),
+            archive: crate::archive::ArchiveConfig::from_env().map(|config| {
+                tracing::info!(bucket = %config.bucket, "audit archival enabled");
+                crate::archive::ArchiveSink::start(&config)
             }),
             google_jwks: Mutex::new(None),
             domain_routes: RwLock::new(HashMap::new()),
@@ -918,6 +924,9 @@ impl AppState {
             sink.push(&org.tenant.slug, event);
         }
         self.metrics.otlp_audit(&org.tenant.slug, event);
+        if let Some(sink) = &self.archive {
+            sink.emit(sink.object_for(&org.tenant.slug, event));
+        }
         crate::webhooks::dispatch(self, org.tenant.tenant_id, &org.tenant.db_name, event).await;
         Ok(())
     }
@@ -937,6 +946,9 @@ impl AppState {
             sink.push(&tenant.slug, event);
         }
         self.metrics.otlp_audit(&tenant.slug, event);
+        if let Some(sink) = &self.archive {
+            sink.emit(sink.object_for(&tenant.slug, event));
+        }
         crate::webhooks::dispatch(self, tenant.tenant_id(), &tenant.db_name, event).await;
         Ok(())
     }

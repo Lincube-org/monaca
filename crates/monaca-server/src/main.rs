@@ -11,6 +11,7 @@ mod account;
 mod agent_grants;
 mod api_keys;
 mod audit_export;
+mod archive;
 mod bootstrap;
 mod builtin_copy;
 mod captcha;
