@@ -716,3 +716,93 @@ async fn scim_admin(
     }
     Ok((tenant, admin))
 }
+
+/// `PATCH /t/{tenant}/scim/v2/Users/{id}` — the deactivation path.
+///
+/// `active:false` **disables the account and revokes its sessions and refresh tokens in the same
+/// request**. That is the requirement's acceptance ("推送停用 → 会话同步失效"): a PATCH that only
+/// flipped a column would leave a valid session and a refreshable token behind, so the user the IdP
+/// just disabled stays signed in.
+///
+/// Accepts both the RFC 7644 `Operations` form and a plain `{"active": false}` body, because IdPs
+/// differ and refusing one shape breaks an otherwise correct connector.
+#[utoipa::path(
+    patch,
+    path = "/t/{tenant}/scim/v2/Users/{id}",
+    tag = "scim",
+    summary = "Update a user",
+    responses(
+        (status = 200, description = "The updated user."),
+        (status = 404, description = "No such user in this tenant."),
+    )
+)]
+pub async fn patch_user(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path((slug, id)): Path<(String, String)>,
+    Json(body): Json<Value>,
+) -> Result<Response, ApiError> {
+    let (tenant, _admin) = scim_admin(&state, &headers, &slug).await?;
+    let account_id = monaca_types::AccountId::parse(&id)
+        .map_err(|_| ApiError::not_found("user"))?;
+    let active = active_from_patch(&body).ok_or_else(|| {
+        ApiError::problem(
+            crate::error::kinds::INVALID_REQUEST,
+            "the patch must set `active`",
+        )
+    })?;
+    let existing = state
+        .store
+        .account_by_id(&tenant, account_id)
+        .await?
+        .ok_or_else(|| ApiError::not_found("user"))?;
+    let target = if active { "active" } else { "disabled" };
+    if existing.state != target {
+        if !state
+            .store
+            .set_account_state(&tenant, account_id, target)
+            .await?
+        {
+            return Err(ApiError::not_found("user"));
+        }
+        if !active {
+            // Revoking both is deliberate: a session token and a refresh token are two independent
+            // ways back in, and disabling an account while one of them survives is not a disable.
+            state
+                .store
+                .revoke_account_sessions(&tenant, account_id)
+                .await?;
+            state
+                .store
+                .revoke_account_refresh_tokens(&tenant, account_id)
+                .await?;
+        }
+    }
+    let account = state
+        .store
+        .account_by_id(&tenant, account_id)
+        .await?
+        .ok_or_else(|| ApiError::not_found("user"))?;
+    let resource = user_resource(
+        &monaca_types::AccountId::from_uuid(account.id).to_typed_string(),
+        &account.primary_email,
+        account.display_name.as_str(),
+        account.state == "active",
+        None,
+    );
+    Ok(axum::Json(resource).into_response())
+}
+
+/// Read the requested `active` from either a plain body or an `Operations` array.
+fn active_from_patch(body: &Value) -> Option<bool> {
+    if let Some(value) = body.get("active").and_then(Value::as_bool) {
+        return Some(value);
+    }
+    body.get("Operations")?.as_array()?.iter().find_map(|operation| {
+        let path = operation.get("path").and_then(Value::as_str)?;
+        if !path.eq_ignore_ascii_case("active") {
+            return None;
+        }
+        operation.get("value")?.as_bool()
+    })
+}

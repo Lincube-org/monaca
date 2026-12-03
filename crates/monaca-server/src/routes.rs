@@ -92,6 +92,7 @@ use crate::state::AppState;
         crate::scim::get_schemas,
         crate::scim::create_user,
         crate::scim::list_users,
+        crate::scim::patch_user,
         crate::orgs::update_org,
         crate::social::list_connectors,
         crate::social::create_connector,
@@ -497,6 +498,11 @@ const SURFACE: &[(&str, &[&str], &str)] = &[
         "/t/{tenant}/scim/v2/Users",
         &["get", "post"],
         "SCIM users: look up or create",
+    ),
+    (
+        "/t/{tenant}/scim/v2/Users/{id}",
+        &["patch"],
+        "SCIM update a user",
     ),
     (
         "/t/{tenant}/oauth2/bc-authorize",
@@ -1200,6 +1206,10 @@ pub fn account_routes() -> Router<Arc<AppState>> {
         .route(
             "/t/{tenant}/scim/v2/Users",
             get(crate::scim::list_users).post(crate::scim::create_user),
+        )
+        .route(
+            "/t/{tenant}/scim/v2/Users/{id}",
+            patch(crate::scim::patch_user),
         )
         .route(
             "/t/{tenant}/oauth2/bc-authorize",
