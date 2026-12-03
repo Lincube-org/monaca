@@ -4,7 +4,7 @@
 > **证据基线**：本文所有"现状"结论来自 2026-11-27 的代码盘点，关键论断经直接 grep 仲裁；文中 `file:line` 均为实测。文档与代码冲突时以代码为准，漂移本身列为需求（R13 域）。
 > **文档关系**：`docs/architecture.md` 是 M0–M4 权威计划；`docs/roadmap.md` 是 M0 后硬化记录（批次 A–M、角色模型、控制台、SAML SP 均已完成）。本文回答：距离"完整的通用统一认证基座"还缺什么、按什么顺序补。
 >
-> **计数口径**：状态列写「已实现」或「已关闭」的行计入完成数；写「部分实现」的行不计入，即使其验收列已满足。当前 **34/77 已实现**，2 行部分实现（R10-01、R11-02）。用两种措辞是因为早期批次用「已实现」、后期批次用「已关闭」；两种都表示该行的工作已交付并验证，不是状态强弱之分。
+> **计数口径**：状态列写「已实现」或「已关闭」的行计入完成数；写「部分实现」的行不计入，即使其验收列已满足。当前 **36/77 已实现**，1 行部分实现（R10-01）。用两种措辞是因为早期批次用「已实现」、后期批次用「已关闭」；两种都表示该行的工作已交付并验证，不是状态强弱之分。
 
 ---
 
@@ -203,7 +203,7 @@
 | 编号 | 需求 | 现状与证据 | 优先级 | 验收要点 |
 |---|---|---|---|---|
 | R11-01 | `/healthz` 探 DB + 独立 `/readyz` | **已实现**：`/healthz` 是纯存活（恒 200），`/readyz` 以 2 秒超时执行 `SELECT 1` 探控制库，不可达返回 503 `{"status":"unavailable","db":"error"}` | P0(缺陷) | 断库→非 200；负向：恢复后自动回 200。**已关闭** |
-| R11-02 | OTLP tracing/metrics 导出 | **已实现导出器，真实 collector 未验证**（部分实现）。`otlp.rs` 用 OTLP/HTTP + JSON 编码（规范允许，无需 protobuf/`opentelemetry-otlp`）：请求路径经**有界通道 `try_send`** 投递，队列满即**丢弃并计数**，绝不等待——collector 停摆不能变成认证链路 backpressure。未配置 `MONACA_OTLP_ENDPOINT` 时无通道无任务，`emit` 只是一次 `Option` 分支。导出失败仅记 debug（collector 挂一小时不该刷满运维正在读的日志）；丢弃量经 `monaca_otlp_dropped_total` 出现在**已有的** `/metrics` 里，使静默丢失可见。span 取自 `record_request`——唯一已同时知道路由、租户、状态与耗时的地方；独立中间件会重复测量并最终与 Prometheus 数字不一致 | P1 | OTLP collector 收到 span/metric；负向：collector 不可达不阻塞请求。**已验证**：8 项单测（OTLP 信封结构、`service.name`、纳秒时间戳为**字符串**、traceId/spanId 长度与十六进制、不同请求不同 id、metrics 为 cumulative+monotonic、队列满时丢弃不等待、未配置则不创建导出器）；CI 8/8。**未完成**：真实 collector 收到 payload 的端到端演示。两次尝试均败在**测试环境**而非代码：第一次 collector 在宿主、检查在容器内读 `/tmp`，读的是空文件；第二次 HK 上 5432 已被长期运行的 dev 栈 postgres 占用，改用 5433 后仍连到认证失败的实例。代码侧 CI 8/8 与 8 项单测已过，缺的只是一次干净环境下的落地验证 |
+| R11-02 | OTLP tracing/metrics 导出 | **已实现**。`otlp.rs` 用 OTLP/HTTP + JSON 编码（规范允许，无需 protobuf/`opentelemetry-otlp`）：请求路径经**有界通道 `try_send`** 投递，队列满即**丢弃并计数**，绝不等待——collector 停摆不能变成认证链路 backpressure。未配置 `MONACA_OTLP_ENDPOINT` 时无通道无任务，`emit` 只是一次 `Option` 分支。导出失败仅记 debug（collector 挂一小时不该刷满运维正在读的日志）；丢弃量经 `monaca_otlp_dropped_total` 出现在**已有的** `/metrics` 里，使静默丢失可见。span 取自 `record_request`——唯一已同时知道路由、租户、状态与耗时的地方；独立中间件会重复测量并最终与 Prometheus 数字不一致 | P1 | OTLP collector 收到 span/metric；负向：collector 不可达不阻塞请求。**已验证**：8 项单测（OTLP 信封结构、`service.name`、纳秒时间戳为**字符串**、traceId/spanId 长度与十六进制、不同请求不同 id、metrics 为 cumulative+monotonic、队列满时丢弃不等待、未配置则不创建导出器）；CI 8/8。**端到端已验证**：collector 收到 4 个 `/v1/traces` POST，`service.name=monaca-server`，span name `meta`、kind 2（SERVER）、status 1，纳秒时间戳为字符串，traceId/spanId 为 32/16 位十六进制，三个属性齐全；**负向**：杀掉 collector 后 20 次请求全部 `200`、总耗时 342 ms，`/metrics` 仍 `200` 且 `monaca_otlp_dropped_total` 可见 |
 | R11-03 | WAL 归档 / PITR | 无；RPO=备份间隔（`deploy/backup-all.sh`） | P1 | 恢复到任意时间点演练实测 RPO/RTO |
 | R11-04 | KMS/Vault 托管 KEK（KeyProvider 生产实现） | 仅环境变量 KEK+手动轮换；roadmap 明确排除 | P1 | KMS 故障降级路径明确；负向：无 KMS 权限拒绝启动 |
 | R11-05 | 内部通信 mTLS（/internal/* 共享密钥升级） | M1 计划；现状共享密钥+常量时间比较 | P1 | 无证书 401；负向：错 CN 被拒 |
@@ -229,7 +229,7 @@
 |---|---|---|---|
 | R13-01 | README 状态停留在"M0 walk-through complete" | **已实现**：`README.md` 状态行现为「M0 + hardening batches A–N & Batch O complete; Batch P underway」 | 更新状态与能力摘要 |
 | R13-02 | roadmap 称 SAML SLO 未实现 | roadmap SAML 节 "Known limits"；实际 `saml.rs:343,366` 已实现双绑定 SLO | 更正 roadmap |
-| R13-03 | roadmap 批次 B 宣称 OTLP 导出 | crates 内 `otlp` 零匹配 | 更正为"未实现"或补实现（R11-02） |
+| R13-03 | roadmap 批次 B 宣称 OTLP 导出 | **已关闭**：该宣称原本与代码不符（`otlp` 零匹配），现由 R11-02 补齐——`crates/monaca-server/src/otlp.rs` 实现 OTLP/HTTP+JSON 导出并通过端到端验证。本行是**文档与实现对齐**的记录，不另计实现 |
 | R13-04 | README 宣称 SDK 含 agent helpers | **已实现**：`packages/sdk/src/agent.ts` 导出 `signClientAssertion` / `exchangeAgentToken`，README 与契约已同步 | 随 R8-01 | 与 R8-01 一并验收。**已关闭** |
 | R13-05 | discovery 虚标 front-channel logout | **已实现**：`discovery.rs` 返回 `false` 并有断言锁定 | 见 R1-03（已关闭） |
 | R13-06 | 架构布局中的 threat-model.md 缺失、adr/ 空 | **已实现**：两者均已存在（ADR 0001–0005） | 见 R10-03（已关闭） |
