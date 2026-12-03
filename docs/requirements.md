@@ -121,7 +121,7 @@
 |---|---|---|---|---|
 | R3-01 | SCIM 2.0（Users/Groups，Bun 模块调 Rust API） | 不存在（全库无 scim）。M4 计划 | P1(企业) | HR 系统推送创建/更新/停用→Monaca 账户与会话同步失效；负向：越权租户 SCIM 被拒 |
 | R3-02 | LDAP/AD 连接器（认证代理 + 目录同步） | 不存在，**M0–M4 计划外** | P1(企业)/P3 | AD 用户密码校验透传/JIT 开户；负向：LDAP 注入、错域名归属被拒 |
-| R3-03 | 用户组（groups） | **未开工，前置设计问题未决**。实现前必须先定：**组绑定哪一套角色**。代码里同时存在两套 —— `create_role` 写 `tenant.roles`（`name/description/permissions`），而 `org_2.sql` 在**每个 org schema** 里也建了 `roles`（`name/description/scopes`）。我起初按 org schema 写了 `org_3.sql`（groups/group_members/group_roles），随后发现外键指向的是错的那张 `roles`，**已撤回** —— 建在错地基上的组授权比没有更糟，因为外键看起来正确却什么都授不出去。同时需定：组是 org 级还是 tenant 级（成员关系在 org，角色在 tenant）。这两点定了之后 schema 与 API 都是机械工作 | P1 | 组→角色/授权映射；SCIM Groups 依赖此项。**未开工** |
+| R3-03 | 用户组（groups） | **未开工；设计已提案，待决**。`ADR-0006` 查清了两套 `roles` **不是重复而是两个轴**：`tenant.roles.permissions` 是管理 API 权限（`management:*`），per-org `roles.scopes` 是资源 scope（`tools:*`）且已由 `member_roles` 绑定到账户。据此提案：**组为 org 级**（成员关系在 org，退租须带走）、**绑定 per-org `roles`**，有效组角色 = `member_roles ∪ 所在组的角色`，在**签发令牌时**解析（验证端不需要知道组）。绑定存引用不存副本，故移出组只需一次 `DELETE`。**待决**：组是否能绑定其他 org 的角色（建议不能，且应由复合外键而非约定来保证）。ADR 批准后 schema 与 API 是机械工作 | P1 | 组→角色/授权映射；SCIM Groups 依赖此项。**未开工** |
 | R3-04 | 账户自定义字段（custom attributes + schema 校验） | 仅固定列 display_name/avatar_url/locale | P1 | 租户定义字段→注册/profile/token claim 透出；负向：类型/长度越界被拒 |
 | R3-05 | 用户批量导入/导出（CSV/JSON，含 dry-run） | 不存在 | P1 | 导入幂等可回滚、导出含审计；负向：超配额部分失败的处置明确 |
 | R3-06 | 账户合并/迁移（社交重复账户、跨 org） | 不存在 | P2 | 合并后凭证/会话/grant/审计归属正确；负向：合并不能绕过邮箱唯一性 |
