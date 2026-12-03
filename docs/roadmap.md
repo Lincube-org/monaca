@@ -1519,6 +1519,59 @@ the administrator pasted it, so metadata signing is not verified.
     signature check, because the mock's secret was scoped to the whole receiver rather than to the
     point the test declared it for.
 
+- **Revocation streaming to verifiers (R6-04, server side)**: access tokens are self-contained JWTs,
+  so a resource server cannot read `grants.revoked_at`. Until now the only way it learned a grant had
+  been revoked was waiting for the delegated-token TTL to drain — and with multi-hop chains (R6-01)
+  that is one full TTL **per remaining link**, so the deepest chain is the slowest to die.
+
+  `tenant.revocation_log` is an **append-only, monotonically numbered log**, not a set of "currently
+  revoked" rows, and that distinction is the feature: a set can only answer "what is revoked now",
+  and a revocation pruned from a set is indistinguishable from one that never happened — so a
+  reconnecting verifier would silently keep honouring a grant it never heard was revoked. `seq`
+  (`bigserial`) is the cursor; `id:` carries it; `Last-Event-ID` resumes from it and `?since=` does
+  the same for non-`EventSource` clients. **The header wins when both are present**, because a browser
+  sends `Last-Event-ID` automatically and a client cannot override it per retry — honouring the stale
+  `?since=` would replay from the original position on every reconnect.
+
+  **The log row is written inside `revoke_grant` itself**, in the caller's transaction. `grants` lives
+  in the org schema, so the revoke happens on the org connection; publishing from anywhere else would
+  mean the `UPDATE` and its publication are no longer one transaction. That property is what makes "a
+  grant cannot become revoked without a verifier being told" true rather than aspirational.
+  `revoke_access_token` does the same for a single `jti`, and only for a **new** revocation, so a
+  repeated RFC 7009 call does not make every verifier re-process it.
+
+  **Replay and live are the same query** — `WHERE seq > cursor ORDER BY seq` — so there is no
+  in-memory ring that could drift from the database and no window between "catch up" and "subscribe"
+  in which a revocation could be lost. The stream **polls** rather than listening on a channel: a
+  channel is faster but only within one process, so a revocation applied on instance A would never
+  reach a verifier connected to instance B. Polling the table is the version that stays correct when
+  the deployment grows a second replica.
+
+  An unreadable store emits `event: error` rather than going quiet, because silence must not be
+  indistinguishable from "nothing was revoked".
+
+  **Two real defects surfaced here, both 500s on the revoke path, both invisible to the unit tests.**
+  First, a `bigserial` primary key needs `USAGE` on its sequence, and table DML rights do not imply
+  it — `permission denied for sequence revocation_log_seq_seq`. Second and more interesting: the log
+  is written on the **org** connection, and an org role's tenant-schema grants are an enumerated list
+  fixed at provisioning time, so a table added by a later migration is not writable by orgs that
+  already existed — `permission denied for table revocation_log`. The first broke a fresh bootstrapped
+  deployment, the second a migrated one, and a fresh deployment testing alone would have hidden the
+  second. Both are now re-granted from `migrate`, so bringing a deployment up to date is one command
+  rather than "and remember to re-run bootstrap".
+
+  Verified on HK, 8/8: stream requires the internal secret (401 without, 401 wrong); a fresh
+  subscriber with no revocations gets nothing; revoke → `204`, and the stream delivers
+  `id: 1 / event: revoke / data {kind: grant, id: grt_…, seq: 1}` within seconds; `?since=1` yields
+  nothing new; **a reconnect with `since=0` replays the revocation the client missed**;
+  `Last-Event-ID` wins over `since=0`; a second revoke answers `404` and the log still holds exactly
+  one entry.
+
+  **Not done, and the requirement stays partial because of it:** no verifier consumes the stream yet.
+  The napi core has no `setRevokedGrants` and the MCP guard does not consult a revocation set, so
+  "the verifier invalidates within seconds" is proven only at the transport level. The server
+  publishes correctly and provably; the client half is the remaining work.
+
 - **CIBA backchannel approvals (R6-02)**: an agent asks a *human* to approve something, out of band,
   and that human's already-signed-in browser is the approving device. No short code, no second screen
   — that is the difference from the device flow, and it is why the account centre owns the approval.
