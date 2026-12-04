@@ -28,6 +28,7 @@ pub use jwk::{jwk_thumbprint, verify_embedded_jwk};
 pub use jws::{
     SigningKeyPair, decode_unverified, verify_jws, verify_jws_with_audience, verify_rs256_jws,
 };
+pub use fingerprint::sha256_hex;
 pub use keys::{
     EnvKeyProvider, Jwks, generate_pkcs8_der, open, open_any, public_jwk_from_der, rewrap, seal,
 };
