@@ -4,7 +4,7 @@
 > **证据基线**：本文所有"现状"结论来自 2026-11-27 的代码盘点，关键论断经直接 grep 仲裁；文中 `file:line` 均为实测。文档与代码冲突时以代码为准，漂移本身列为需求（R13 域）。
 > **文档关系**：`docs/architecture.md` 是 M0–M4 权威计划；`docs/roadmap.md` 是 M0 后硬化记录（批次 A–M、角色模型、控制台、SAML SP 均已完成）。本文回答：距离"完整的通用统一认证基座"还缺什么、按什么顺序补。
 >
-> **计数口径**：状态列写「已实现」或「已关闭」的行计入完成数；写「部分实现」的行不计入，即使其验收列已满足。当前 **55/77 已实现，无部分实现行。**用两种措辞是因为早期批次用「已实现」、后期批次用「已关闭」；两种都表示该行的工作已交付并验证，不是状态强弱之分。
+> **计数口径**：状态列写「已实现」或「已关闭」的行计入完成数；写「部分实现」的行不计入，即使其验收列已满足。当前 **56/77 已实现，无部分实现行。**用两种措辞是因为早期批次用「已实现」、后期批次用「已关闭」；两种都表示该行的工作已交付并验证，不是状态强弱之分。
 
 ---
 
@@ -112,7 +112,7 @@
 | R2-01 | 会话空闲超时（sliding expiration） | 已实现（`tenant_59` `session_idle_timeout_secs` + `sessions.idle_expires_at`、活跃请求滑动续期受绝对 `expires_at` 封顶、到期冻结防复活） | P0 | 空闲超阈值后会话失效、refresh 被拒；活跃会话滑动续期；负向：篡改 last_seen 不延长绝对上限 |
 | R2-02 | 手机号作为账户标识符 + 短信验证码登录 | **已实现**（ADR-0005 推翻 `tenant_49`）：`account_identifiers` 恢复 `phone` kind，值统一 E.164，只在短信码兑换成功后写入（`verified_at` 恒有值）；`phone_sign_in_enabled` 与 `sign_up_identifiers` 里的 `phone` 是两个独立开关；手机号首次账户用 RFC 2606 保留的 `{e164}@phone.invalid` 占位地址；换绑只走登录态下的 `/account/phone/verify`，撞号 409 | P0(国内) | 手机号注册/登录/换绑全流程；负向：未验证手机号不能登录、裸号码被拒、撞号 409 |
 | R2-03 | 中国生态社交 provider：微信（扫码/公众号）、钉钉、飞书、企业微信 | 已实现：`wechat_qr` / `wechat_mp` / `feishu` / `wecom` / `dingtalk` 五个 preset（各自授权参数、token 形态、userinfo 字段映射）；微信无邮箱断言，用 RFC 2606 保留的 `{subject}@{provider}.invalid` 占位地址作为账户键。批次 P | P0(国内) | 各 provider 走通绑定三策略；负向：伪造 code/错 state 被拒（对齐批次 E 标准） |
-| R2-04 | 自适应/风险驱动认证（异常 IP/设备触发 MFA） | 不存在 | P2 | 风险信号触发 step-up（依赖 R1-05）；负向：低风险不打扰 |
+| R2-04 | 自适应/风险驱动认证（异常 IP/设备触发 MFA） **已实现**（ADR 0011）。新增租户开关 `mfa_adaptive`（`tenant_82`，默认关，故不改变任何既有租户行为）：开启后仅在**信号异常**时才停第二因素。信号两条且需同时「熟悉」才放行——①该浏览器持有本账户有效的「记住我」设备（`mfa_trusted_devices`）；②该账户从当前地址登录过（`tenant.sessions.ip`）。地址由**中间件**统一 stamp（`x-monaca-client-ip`，`insert` 而非 `append`，客户端伪造被覆盖），因此不需要给 11 处调用点改签名。执行点唯一（`finish_sign_in`），`acr_values=2` **短路**风险判定——依赖方要第二因素时风险再低也给；任何查询失败都按「不熟悉」处理（失败即停，而不是静默放行）。**顺带修了一个既有缺陷**：`sessions.ip` 自建表起**从未被写入**（42 行全 NULL），导致任何基于来源地址的判定与审计都不可能成立——现在会话创建时会记录地址。**实机验证（HK）**：注册 totp → 自适应开 + 全新浏览器 → `mfa_required`；验证并 `remember_device` → 仅保留设备 cookie（删掉会话 cookie）再登录 → 日志 `has_device_cookie=true device=true seen_ip=true` 且**直接签发授权码，不再提示**；`acr_values=2` 在 `mfa_enabled=false` 时仍强制 `mfa_enrollment_required` | P2 | 风险信号触发 step-up（依赖 R1-05）；负向：低风险不打扰 |
 | R2-05 | 泄露密码库校验（HIBP k-anonymity 或本地库） | **已实现（本地库）**：`spec/breached-passwords.sha256` 302 条 SHA-256 摘要随二进制编译，`monaca_crypto::is_breached_password` 按摘要二分查找；`password_reject_breached`（迁移 `tenant_68`，默认 true）在设置口令的四个入口拦截，命中即 `400 MONACA_WEAK_PASSWORD`。**纯本地，明文零外发**——不用网络 HIBP 是因为它在请求路径上，第三方故障会变成本地注册故障。刻意不做网络模式，理由记录于契约 §6.2 | P2 | 命中泄露库的密码被拒且不明文外泄查询。**已关闭** |
 
 ### R3 用户目录与组织
