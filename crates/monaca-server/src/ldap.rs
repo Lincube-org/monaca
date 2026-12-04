@@ -320,6 +320,23 @@ fn decode_element(input: &[u8]) -> Result<BerElement<'_>, LdapError> {
     })
 }
 
+/// The protocolOp tag of an LDAPMessage.
+///
+/// A frame starts with the LDAPMessage SEQUENCE (0x30); the operation the caller cares about is its
+/// second child. Matching on the outer tag instead silently turns every response into "unexpected",
+/// which is what the first live run against a real directory did.
+fn protocol_op_tag(frame: &[u8]) -> Result<u8, LdapError> {
+    let envelope = decode_element(frame)?;
+    if envelope.tag != 0x30 {
+        return Err(LdapError::Malformed("LDAPMessage is not a SEQUENCE"));
+    }
+    let children = decode_children(envelope.content)?;
+    if children.len() < 2 {
+        return Err(LdapError::Malformed("LDAPMessage has no protocolOp"));
+    }
+    Ok(children[1].0)
+}
+
 fn decode_children(content: &[u8]) -> Result<Vec<(u8, &[u8])>, LdapError> {
     let mut children = Vec::new();
     let mut offset = 0;
@@ -813,8 +830,7 @@ async fn exchange(
             return Err(LdapError::Malformed("too many search responses"));
         }
         let frame = framed.next_message().await?;
-        let element = decode_element(&frame)?;
-        match element.tag {
+        match protocol_op_tag(&frame)? {
             0x64 => {
                 entries.push(parse_search_entry(&frame)?);
                 if entries.len() > 2 {
@@ -2145,6 +2161,13 @@ mod tests {
         let (id, code) = parse_bind_response(&bind).expect("bind");
         assert_eq!(id, 3);
         assert_eq!(code, 0);
+
+        // The search loop dispatches on the protocolOp tag, and that tag is the second child of
+        // the LDAPMessage — not the frame's outer 0x30. Reading it from the outer tag made every
+        // real response "unexpected"; these three frames are what the directory actually sends.
+        assert_eq!(protocol_op_tag(&entry).expect("entry tag"), 0x64);
+        assert_eq!(protocol_op_tag(&done).expect("done tag"), 0x65);
+        assert_eq!(protocol_op_tag(&bind).expect("bind tag"), 0x61);
     }
 
     #[test]
