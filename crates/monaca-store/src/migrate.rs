@@ -414,7 +414,7 @@ const TENANT: &[(i64, &str, &str)] = &[
     (
         72,
         "SCIM API keys bound to one organisation (R3-01, ADR-0007)",
-        include_str!("../migrations/tenant_72.sql"),
+        include_str!("../migrations/tenant_71.sql"),
     ),
 ];
 
