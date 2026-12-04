@@ -4063,6 +4063,12 @@ pub async fn token(
         GrantType::Ciba => {
             ciba_grant(state, tenant, request, client, &endpoint, dpop).await
         }
+        // R4-06: the exchange itself lands in the next slice. Until then the grant is refused
+        // explicitly rather than silently treated as another one.
+        GrantType::JwtBearer => Err(ApiError::token(
+            TokenErrorCode::UnsupportedGrantType,
+            "jwt-bearer is not enabled on this deployment yet",
+        )),
     }
 }
 
