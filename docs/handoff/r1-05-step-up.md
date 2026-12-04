@@ -90,3 +90,26 @@ TOTP secret and verifies a code). On the HK box the shape is:
 
 Scripts from the R1-04 round on that box are the template (`/opt/monaca-dev-e2e/r104c.sh`), and
 the receiver trick there (`receiver.py`) is how a side-effect is observed.
+
+## Postscript — the first implementation was reverted
+
+An implementation of every link above was written and merged (commit `cfd6638`): `acr_values` parsed
+in `monaca-oidc`, carried on `Interaction`, enforced in `sign_in`, persisted on `tenant_76`, emitted
+by `merge_acr`. `rust.yml` was green — `check`, `build (linux)`, `build (windows)`, the full
+`nextest` suite.
+
+It also broke the sign-in flow. The same probe script against the previous binary: `authorize` ->
+`sign-in` returns `200` with a `redirect_to` carrying a code. Against the new binary, with **and**
+without `acr_values`: `409 interaction already consumed` on an interaction created seconds earlier.
+
+It was reverted (`f27f2b0`). Root cause not yet found; the candidates are the new `acr_requires_multi`
+branch in `sign_in`, the `achieved_acr` call in `complete_sign_in` (it reads `mfa_satisfied` **after**
+`consume_interaction`), and the serde shape of the new `Interaction` field. What is certain is that
+no test in the workspace exercises `authorize` -> `sign-in`, which is why a green suite proved
+nothing here.
+
+**Do this first next time:** before touching any of the seven links, add the missing integration test
+— one that drives `authorize` -> `sign-in` against a live server and asserts a code comes back. Then
+the regression above becomes a red test instead of a discovery made on a verification box after the
+merge. The probe used is `/opt/monaca-dev-e2e/r105c.sh` (server + client + one authorize + one sign-in).
+
