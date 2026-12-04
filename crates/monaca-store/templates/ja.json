@@ -1,0 +1,62 @@
+{
+  "sign_up": {
+    "channel": "email",
+    "subject": "{{tenant}} の確認コード",
+    "body": "{{code}} を入力してアカウント作成を完了してください。コードの有効期限は {{expires_in}} 分です。"
+  },
+  "sign_in": {
+    "channel": "email",
+    "subject": "{{tenant}} のサインインコード",
+    "body": "{{code}} を入力してサインインしてください。コードの有効期限は {{expires_in}} 分です。"
+  },
+  "password_reset": {
+    "channel": "email",
+    "subject": "{{tenant}} のパスワードを再設定",
+    "body": "{{code}} を入力して新しいパスワードを設定してください。コードの有効期限は {{expires_in}} 分です。"
+  },
+  "email_change": {
+    "channel": "email",
+    "subject": "新しい {{tenant}} のメールアドレスの確認",
+    "body": "{{code}} を入力してこのアドレスをアカウントで使用してください。コードの有効期限は {{expires_in}} 分です。"
+  },
+  "delete_account": {
+    "channel": "email",
+    "subject": "{{tenant}} アカウントの削除",
+    "body": "{{code}} を入力してアカウントを削除してください。この操作は取り消せません。コードの有効期限は {{expires_in}} 分です。"
+  },
+  "sign_in_link": {
+    "channel": "email",
+    "subject": "{{tenant}} のサインインリンク",
+    "body": "{{url}} を開いてサインインしてください。リンクの有効期限は {{expires_in}} 分です。"
+  },
+  "email_changed": {
+    "channel": "email",
+    "subject": "{{tenant}} のメールアドレスが変更されました",
+    "body": "{{tenant}} アカウントのメールアドレスが変更されました。心当たりがない場合は管理者に連絡してください。"
+  },
+  "password_changed": {
+    "channel": "email",
+    "subject": "{{tenant}} のパスワードが変更されました",
+    "body": "{{tenant}} アカウントのパスワードが変更されました。心当たりがない場合は今すぐ再設定してください。"
+  },
+  "account_deleted": {
+    "channel": "email",
+    "subject": "{{tenant}} のアカウントが削除されました",
+    "body": "{{tenant}} アカウントは削除されました。心当たりがない場合は管理者に連絡してください。"
+  },
+  "invitation": {
+    "channel": "email",
+    "subject": "{{tenant}} の {{org}} への招待",
+    "body": "管理者が {{tenant}} の {{org}} への参加を招待しました。このアドレスでサインインして招待を承認してください。"
+  },
+  "sms_verification": {
+    "channel": "sms",
+    "subject": "{{tenant}} の確認コード",
+    "body": "{{tenant}} のコードは {{code}} です。有効期限は {{expires_in}} 分です。"
+  },
+  "phone_sign_in": {
+    "channel": "sms",
+    "subject": "{{tenant}} のサインインコード",
+    "body": "{{tenant}} のサインインコードは {{code}} です。有効期限は {{expires_in}} 分です。心当たりがない場合はこのメッセージを無視してください。"
+  }
+}

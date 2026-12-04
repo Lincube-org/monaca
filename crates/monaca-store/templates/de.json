@@ -1,0 +1,62 @@
+{
+  "sign_up": {
+    "channel": "email",
+    "subject": "Ihr Bestätigungscode für {{tenant}}",
+    "body": "Geben Sie {{code}} ein, um die Kontoerstellung abzuschließen. Der Code läuft in {{expires_in}} Minuten ab."
+  },
+  "sign_in": {
+    "channel": "email",
+    "subject": "Ihr Anmeldecode für {{tenant}}",
+    "body": "Geben Sie {{code}} ein, um sich anzumelden. Der Code läuft in {{expires_in}} Minuten ab."
+  },
+  "password_reset": {
+    "channel": "email",
+    "subject": "Passwort für {{tenant}} zurücksetzen",
+    "body": "Geben Sie {{code}} ein, um ein neues Passwort zu wählen. Der Code läuft in {{expires_in}} Minuten ab."
+  },
+  "email_change": {
+    "channel": "email",
+    "subject": "Neue E-Mail-Adresse für {{tenant}} bestätigen",
+    "body": "Geben Sie {{code}} ein, um diese Adresse für Ihr Konto zu verwenden. Der Code läuft in {{expires_in}} Minuten ab."
+  },
+  "delete_account": {
+    "channel": "email",
+    "subject": "Konto bei {{tenant}} löschen",
+    "body": "Geben Sie {{code}} ein, um Ihr Konto zu löschen. Dies kann nicht rückgängig gemacht werden. Der Code läuft in {{expires_in}} Minuten ab."
+  },
+  "sign_in_link": {
+    "channel": "email",
+    "subject": "Ihr Anmeldelink für {{tenant}}",
+    "body": "Öffnen Sie {{url}}, um sich anzumelden. Der Link läuft in {{expires_in}} Minuten ab."
+  },
+  "email_changed": {
+    "channel": "email",
+    "subject": "E-Mail-Adresse für {{tenant}} geändert",
+    "body": "Die E-Mail-Adresse Ihres Kontos bei {{tenant}} wurde geändert. Falls Sie das nicht waren, wenden Sie sich an Ihre Administration."
+  },
+  "password_changed": {
+    "channel": "email",
+    "subject": "Passwort für {{tenant}} geändert",
+    "body": "Das Passwort Ihres Kontos bei {{tenant}} wurde geändert. Falls Sie das nicht waren, setzen Sie es jetzt zurück."
+  },
+  "account_deleted": {
+    "channel": "email",
+    "subject": "Konto bei {{tenant}} gelöscht",
+    "body": "Ihr Konto bei {{tenant}} wurde gelöscht. Falls Sie das nicht waren, wenden Sie sich an Ihre Administration."
+  },
+  "invitation": {
+    "channel": "email",
+    "subject": "Einladung zu {{org}} auf {{tenant}}",
+    "body": "Eine Administration hat Sie eingeladen, {{org}} auf {{tenant}} beizutreten. Melden Sie sich mit dieser Adresse an, um die Einladung anzunehmen."
+  },
+  "sms_verification": {
+    "channel": "sms",
+    "subject": "Bestätigungscode für {{tenant}}",
+    "body": "Ihr Code für {{tenant}} lautet {{code}}. Er läuft in {{expires_in}} Minuten ab."
+  },
+  "phone_sign_in": {
+    "channel": "sms",
+    "subject": "Anmeldecode für {{tenant}}",
+    "body": "Ihr Anmeldecode für {{tenant}} lautet {{code}}. Er läuft in {{expires_in}} Minuten ab. Wenn Sie sich nicht anmelden wollten, ignorieren Sie diese Nachricht."
+  }
+}

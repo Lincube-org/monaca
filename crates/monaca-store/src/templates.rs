@@ -24,6 +24,9 @@ pub struct BuiltinTemplate {
 const LOCALES: &[(&str, &str)] = &[
     ("en", include_str!("../templates/en.json")),
     ("zh-cn", include_str!("../templates/zh-cn.json")),
+    ("ja", include_str!("../templates/ja.json")),
+    ("ko", include_str!("../templates/ko.json")),
+    ("de", include_str!("../templates/de.json")),
 ];
 
 /// Every built-in row for every locale, in resource order.
@@ -69,7 +72,7 @@ mod tests {
         let purposes: std::collections::BTreeSet<&str> =
             rows.iter().map(|row| row.purpose.as_str()).collect();
         assert_eq!(purposes.len(), 12);
-        for locale in ["en", "zh-cn"] {
+        for locale in ["en", "zh-cn", "ja", "ko", "de"] {
             for purpose in &purposes {
                 assert!(
                     rows.iter()
