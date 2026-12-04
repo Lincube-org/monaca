@@ -5379,6 +5379,11 @@ impl Store {
     }
 
     /// Pin (or clear) the TLS certificate fingerprint a client authenticates with (R1-08).
+    ///
+    /// The pin and the auth method move together in one statement: a client with a fingerprint but
+    /// the method still `client_secret_basic` would ignore its certificate, and a client with
+    /// `tls_client_auth` but no fingerprint could not authenticate at all. Clearing the pin returns
+    /// the client to a secret, which it still has.
     pub async fn set_client_tls_cert(
         &self,
         tenant: &TenantRow,
@@ -5386,9 +5391,19 @@ impl Store {
         fingerprint: Option<&str>,
     ) -> Result<(), StoreError> {
         let pool = self.tenant_pool(&tenant.db_name).await?;
-        sqlx::query("UPDATE tenant.clients SET tls_client_cert_sha256 = $2 WHERE id = $1")
+        let method = if fingerprint.is_some() {
+            "tls_client_auth"
+        } else {
+            "client_secret_basic"
+        };
+        sqlx::query(
+            "UPDATE tenant.clients
+                SET tls_client_cert_sha256 = $2, token_auth_method = $3
+              WHERE id = $1",
+        )
             .bind(id)
             .bind(fingerprint)
+            .bind(method)
             .execute(&pool)
             .await?;
         Ok(())
