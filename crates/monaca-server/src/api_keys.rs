@@ -70,6 +70,13 @@ pub struct CreateApiKeyBody {
     /// expired is a legitimate way to hand out a credential that must be replaced before use.
     #[serde(default)]
     pub expires_at: Option<String>,
+    /// The organisation this key acts in, for SCIM Groups (ADR-0007 option 1).
+    ///
+    /// Optional because every non-SCIM key works across the whole tenant. A key that carries it can
+    /// be used on `/scim/v2/Groups`; a key without it is refused there with `400`, rather than
+    /// silently acting on "the first organisation".
+    #[serde(default)]
+    pub org: Option<String>,
 }
 
 /// A generated credential: the plaintext exists only in the response that created it.
@@ -484,6 +491,17 @@ pub async fn create_api_key(
         },
     };
 
+    let org_id = match body.org.as_deref().map(str::trim) {
+        None | Some("") => None,
+        Some(raw) => Some(
+            monaca_types::OrgId::parse(raw)
+                .map_err(|_| {
+                    ApiError::problem(kinds::INVALID_REQUEST, "org must be an `org_…` id")
+                })?
+                .uuid(),
+        ),
+    };
+
     let key_id = generate_key_id();
     let secret = GeneratedSecret::draw();
     let row = state
@@ -498,6 +516,7 @@ pub async fn create_api_key(
             access_name(access),
             expires_at,
             principal.actor_uuid,
+            org_id,
         )
         .await?;
 

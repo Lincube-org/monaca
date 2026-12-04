@@ -7947,12 +7947,15 @@ impl Store {
         access: &str,
         expires_at: Option<OffsetDateTime>,
         created_by: Uuid,
+        // The organisation a SCIM key acts in (ADR-0007 option 1). Not part of `ApiKeyRow`: only the
+        // SCIM path needs it, and widening the row would force every existing query to carry it.
+        org_id: Option<Uuid>,
     ) -> Result<ApiKeyRow, StoreError> {
         let pool = self.tenant_pool(&tenant.db_name).await?;
         sqlx::query_as::<_, ApiKeyRow>(
             "INSERT INTO tenant.api_keys
-               (id, key_id, secret_hash, name, account_id, scopes, access, expires_at, created_by)
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+               (id, key_id, secret_hash, name, account_id, scopes, access, expires_at, created_by, org_id)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
              RETURNING id, key_id, name, account_id, scopes, access, expires_at, last_used_at,
                        revoked_at, created_at",
         )
@@ -7965,6 +7968,7 @@ impl Store {
         .bind(access)
         .bind(expires_at)
         .bind(created_by)
+        .bind(org_id)
         .fetch_one(&pool)
         .await
         .map_err(|err| unique_conflict(err, "api_key"))
