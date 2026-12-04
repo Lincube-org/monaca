@@ -243,6 +243,8 @@ pub struct SignInExperienceRow {
     pub mfa_policy: String,
     /// Whether a browser may be remembered past the second factor.
     pub mfa_trusted_devices_enabled: bool,
+    /// Step up only on risk, instead of on every sign-in (R2-04).
+    pub mfa_adaptive: bool,
     /// How long a remembered browser keeps its trust, in days (1–365).
     pub mfa_trusted_device_ttl_days: i32,
     /// The shortest password every entrance accepts, in characters.
@@ -1801,7 +1803,7 @@ impl Store {
         Ok(sqlx::query_as::<_, SignInExperienceRow>(
             "SELECT sign_up_enabled, password_sign_in_enabled, email_code_sign_in_enabled,
                     phone_sign_in_enabled, passkey_sign_in_enabled, single_sign_on_enabled, mfa_enabled, mfa_policy,
-                    mfa_trusted_devices_enabled, mfa_trusted_device_ttl_days,
+                    mfa_trusted_devices_enabled, mfa_trusted_device_ttl_days, mfa_adaptive,
                     password_min_length, password_min_character_types, password_reject_user_info,
                     password_reject_repetition_and_sequence, password_rejected_words,
                     session_ttl_secs, session_idle_timeout_secs, refresh_token_ttl_secs,
@@ -1894,7 +1896,7 @@ impl Store {
              WHERE singleton
              RETURNING sign_up_enabled, password_sign_in_enabled, email_code_sign_in_enabled,
                        phone_sign_in_enabled, passkey_sign_in_enabled, single_sign_on_enabled, mfa_enabled, mfa_policy,
-                       mfa_trusted_devices_enabled, mfa_trusted_device_ttl_days,
+                       mfa_trusted_devices_enabled, mfa_trusted_device_ttl_days, mfa_adaptive,
                        password_min_length, password_min_character_types,
                        password_reject_user_info, password_reject_repetition_and_sequence,
                        password_rejected_words, session_ttl_secs, session_idle_timeout_secs,
@@ -1965,7 +1967,7 @@ impl Store {
              WHERE singleton
              RETURNING sign_up_enabled, password_sign_in_enabled, email_code_sign_in_enabled,
                        phone_sign_in_enabled, passkey_sign_in_enabled, single_sign_on_enabled, mfa_enabled, mfa_policy,
-                       mfa_trusted_devices_enabled, mfa_trusted_device_ttl_days,
+                       mfa_trusted_devices_enabled, mfa_trusted_device_ttl_days, mfa_adaptive,
                        password_min_length, password_min_character_types,
                        password_reject_user_info, password_reject_repetition_and_sequence,
                        password_rejected_words, session_ttl_secs, session_idle_timeout_secs,

@@ -466,6 +466,11 @@ const TENANT: &[(i64, &str, &str)] = &[
         "Invitation acceptance tokens (R3-07)",
         include_str!("../migrations/tenant_81.sql"),
     ),
+    (
+        82,
+        "Risk-driven step-up flag (R2-04)",
+        include_str!("../migrations/tenant_82.sql"),
+    ),
 ];
 
 /// The org template (§5.7). Applied to a fresh `org_<oshort>` schema and replayed on every
@@ -704,11 +709,11 @@ mod tests {
     }
 
     #[test]
-    fn tenant_migrations_are_sequential_through_81() {
+    fn tenant_migrations_are_sequential_through_82() {
         for (idx, (version, _, _)) in TENANT.iter().enumerate() {
             assert_eq!(*version, (idx + 1) as i64);
         }
-        assert_eq!(TENANT.last().map(|t| t.0), Some(81));
+        assert_eq!(TENANT.last().map(|t| t.0), Some(82));
         assert!(TENANT[57].2.contains("client_assertion_replays"));
         assert!(TENANT[57].2.contains("is_active"));
         assert!(TENANT[58].2.contains("session_idle_timeout_secs"));
@@ -731,5 +736,6 @@ mod tests {
         assert!(TENANT[78].2.contains("tls_client_cert_sha256"));
         assert!(TENANT[79].2.contains("tls_client_auth"));
         assert!(TENANT[80].2.contains("acceptance_token_hash"));
+        assert!(TENANT[81].2.contains("mfa_adaptive"));
     }
 }
