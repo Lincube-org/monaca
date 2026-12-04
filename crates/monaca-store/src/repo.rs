@@ -5025,6 +5025,44 @@ impl Store {
         .await?)
     }
 
+    /// Attach a one-time acceptance token hash to a live invitation (R3-07).
+    pub async fn set_org_invitation_token(
+        &self,
+        tenant: &TenantRow,
+        org: OrgId,
+        id: Uuid,
+        token_hash: &str,
+    ) -> Result<bool, StoreError> {
+        let pool = self.tenant_pool(&tenant.db_name).await?;
+        let result = sqlx::query(
+            "UPDATE tenant.organization_invitations SET acceptance_token_hash = $3
+             WHERE id = $1 AND org_id = $2 AND accepted_at IS NULL AND expires_at > now()",
+        )
+        .bind(id)
+        .bind(org.uuid())
+        .bind(token_hash)
+        .execute(&pool)
+        .await?;
+        Ok(result.rows_affected() > 0)
+    }
+
+    /// A live invitation by its acceptance token hash: id, org, invited email, role, expiry.
+    pub async fn invitation_by_token(
+        &self,
+        tenant: &TenantRow,
+        token_hash: &str,
+    ) -> Result<Option<(Uuid, Uuid, String, String, OffsetDateTime)>, StoreError> {
+        let pool = self.tenant_pool(&tenant.db_name).await?;
+        Ok(sqlx::query_as(
+            "SELECT id, org_id, email, role, expires_at
+               FROM tenant.organization_invitations
+              WHERE acceptance_token_hash = $1 AND accepted_at IS NULL AND expires_at > now()",
+        )
+        .bind(token_hash)
+        .fetch_optional(&pool)
+        .await?)
+    }
+
     /// Mark an invitation accepted; `false` when another sign-in consumed it first.
     ///
     /// Deliberately a tenant-level write: the org role that owns a sign-in transaction has no
