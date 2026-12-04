@@ -769,6 +769,54 @@ missing role-assignment operation. The generated document is 110 paths / 152 ope
 `packages/sdk/src/schema.gen.ts` was regenerated from it. The contract (§6.5) now states the
 coverage precisely: paths/methods complete outside `/internal/*`, response schemas still
 incremental, and `/internal/*` deliberately absent.
+## 现状盘点 — 还剩什么，以及为什么它还没做
+
+**已交付 53/77**（状态列写「已实现」或「已关闭」的行）。下面是剩余项按**阻塞类型**分组，不是按优先级——
+在 P0 已经清零之后，真正决定顺序的是「这一条能不能在本环境拿到可重跑的证据」。
+
+### A. 需要外部服务或基础设施（本仓库改不动）
+
+| 行 | 缺什么 |
+|---|---|
+| R1-09 | OpenID Foundation 一致性套件的运行与存档，依赖外部测试环境 |
+| R11-03 | WAL 归档与 PITR 演练，需要对象存储与可回滚的数据库实例 |
+| R11-04 | KMS/Vault 托管 KEK，需要真实 KMS |
+| R11-06 | 生产边缘分流，需要多进程/多机拓扑 |
+| R12-04 | 真实负载均衡下的多实例验收，需要跨机部署 |
+
+### B. 需要先落契约（写代码之前必须先定义语义）
+
+| 行 | 待定义 |
+|---|---|
+| R1-10 | Client ID Metadata Documents 的 M2 契约形状尚未定义 |
+| R12-06 | 缓存失效的**延迟上限**必须先写进契约，否则「实测吊销传播」没有判定标准 |
+
+### C. 大型特性（一轮做不完，需按切片推进）
+
+R5-01（Cedar 策略引擎）、R5-02（实例级 RBAC/ABAC）、R5-03（管理 API 细粒度权限）、
+R3-06（账户合并）、R4-01（SAML IdP 模式）、R4-06（工作负载身份联邦）、R6-06（审计链批量封签）、
+R2-04（风险驱动认证）。
+
+其中 **R4-06** 是唯一能在本环境端到端验证的（本地 mock IdP 签外部 JWT），应优先。
+
+### D. 协议补充（单条、可验证，但要动 authorize/token 主链）
+
+R1-08（mTLS 客户端认证与 cnf 绑定）、R3-07（邀请显式接受）、R4-02（IdP-initiated SSO）、
+R4-03（SAML 签名 AuthnRequest）、R4-04（加密断言）、R4-05（CAS）、R6-07（Biscuit）。
+
+**动主链的改动请先读 docs/handoff/r1-05-step-up.md**：那里记着两个只有实机才能发现、
+单测完全覆盖不到的 bug（消费顺序、mfa_satisfied 从未置位），以及「派发 CI 后必须读到最后」。
+
+### E. 部署与工具
+
+R12-01（Helm chart）、R12-03（mailer 暖连接集）。
+
+### 已经验证过、不要再重复验证的
+
+- **R12-05**：SET LOCAL 在 PgBouncer 事务模式下的语义，四条结果在 docs/architecture.md 的连接池一节。
+- **R11-07**：限流配置的 5 秒每进程窗口与共享计数器行，docs/contracts/m0.md §6.2。
+- **R7-02**：控制台只读守卫由 use-can-write.test.ts 的四条断言守着，其中一条专门防「把刷新按钮也禁掉」。
+
 
 ## 验证纪律 — 从 R1-05 的两次返工里提炼
 
