@@ -338,7 +338,7 @@ fn map_bytes<'a>(entries: &'a [(Cbor, Cbor)], key: &str) -> Result<&'a [u8], Cry
         .ok_or_else(|| malformed(format!("`{key}` is missing from the CBOR map")))
 }
 
-fn map_int_bytes<'a>(entries: &'a [(Cbor, Cbor)], key: i64) -> Result<&'a [u8], CryptoError> {
+fn map_int_bytes(entries: &[(Cbor, Cbor)], key: i64) -> Result<&[u8], CryptoError> {
     let wanted = int_key(key);
     entries
         .iter()
