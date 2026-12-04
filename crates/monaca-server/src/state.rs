@@ -78,8 +78,11 @@ pub struct AppState {
     syslog: Option<std::sync::Arc<crate::syslog::SyslogSink>>,
     /// Object-storage archival of every audit event (R10-01). `None` when unconfigured.
     archive: Option<std::sync::Arc<crate::archive::ArchiveSink>>,
-    /// Google's signing keys. Provider-global, so one cache serves every tenant connector.
-    google_jwks: Mutex<Option<GoogleJwksCache>>,
+    /// Signing keys fetched from an absolute JWKS URL, keyed by that URL.
+    ///
+    /// One map serves every consumer — the Google connector and, later, workload identity
+    /// federation (R4-06). Provider-global, so one entry serves every tenant that trusts it.
+    jwks_cache: Mutex<HashMap<String, GoogleJwksCache>>,
     /// Hostname → tenant slug for custom domains that currently serve. Rebuilt from the control
     /// plane on an interval and after a management write; a request-path read takes only this
     /// lock, so host routing never adds a database round trip.
@@ -126,7 +129,7 @@ impl AppState {
                 tracing::info!(bucket = %config.bucket, "audit archival enabled");
                 crate::archive::ArchiveSink::start(&config)
             }),
-            google_jwks: Mutex::new(None),
+            jwks_cache: Mutex::new(HashMap::new()),
             domain_routes: RwLock::new(HashMap::new()),
             dns: tokio::sync::OnceCell::new(),
         }))
@@ -480,21 +483,24 @@ impl AppState {
     /// A failed fetch does not discard a usable stale copy: providers do occasionally have short
     /// outages, and the alternative is refusing every Google sign-in. A caller that forced a
     /// refresh still verifies against the stale set, so an unknown `kid` remains refused.
-    pub async fn google_jwks(&self, force_refresh: bool) -> Result<Arc<Vec<Value>>, ApiError> {
+    pub async fn jwks_at(
+        &self,
+        url: &str,
+        force_refresh: bool,
+    ) -> Result<Arc<Vec<Value>>, ApiError> {
         let now = self.now();
-        let mut cache = self.google_jwks.lock().await;
+        let mut cache = self.jwks_cache.lock().await;
         if !force_refresh
-            && let Some(entry) = cache.as_ref()
+            && let Some(entry) = cache.get(url)
             && now - entry.fetched_at < time::Duration::seconds(GOOGLE_JWKS_TTL_SECS)
         {
             return Ok(Arc::clone(&entry.keys));
         }
 
-        let url = self.config.google_jwks_url();
         let fetched = async {
             let response = self
                 .http
-                .get(&url)
+                .get(url)
                 .header(reqwest::header::ACCEPT, "application/json")
                 .send()
                 .await
@@ -527,15 +533,18 @@ impl AppState {
 
         match fetched {
             Ok(keys) => {
-                cache.replace(GoogleJwksCache {
-                    keys: Arc::clone(&keys),
-                    fetched_at: now,
-                });
+                cache.insert(
+                    url.to_owned(),
+                    GoogleJwksCache {
+                        keys: Arc::clone(&keys),
+                        fetched_at: now,
+                    },
+                );
                 Ok(keys)
             }
             Err(reason) => {
-                if let Some(entry) = cache.as_ref() {
-                    tracing::warn!(reason, "using the stale Google JWKS");
+                if let Some(entry) = cache.get(url) {
+                    tracing::warn!(reason, "using the stale JWKS");
                     return Ok(Arc::clone(&entry.keys));
                 }
                 Err(ApiError::problem(
@@ -544,6 +553,12 @@ impl AppState {
                 ))
             }
         }
+    }
+
+    /// Google's signing keys — the URL-keyed cache, addressed by the configured endpoint.
+    pub async fn google_jwks(&self, force_refresh: bool) -> Result<Arc<Vec<Value>>, ApiError> {
+        self.jwks_at(&self.config.google_jwks_url(), force_refresh)
+            .await
     }
 
     /// Store a freshly minted interaction and its expiry.
