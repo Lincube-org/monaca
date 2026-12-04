@@ -1098,7 +1098,7 @@ mod tests {
         let refused = validate_value(&def, &Value::String(String::from("marketing")));
         assert!(refused.is_err(), "a non-member must be refused");
         assert!(
-            refused.unwrap_or_default().contains("allowed values"),
+            refused.err().unwrap_or_default().contains("allowed values"),
             "the message must name the reason, not the kind"
         );
     }

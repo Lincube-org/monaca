@@ -69,6 +69,7 @@ const EXPORT_FORMATS: &[&str] = &["json", "csv", "ndjson"];
 // ------------------------------------------------------------------ documents
 
 /// A parsed CSV document: the header names and one field vector per record.
+#[derive(Debug)]
 pub(crate) struct CsvTable {
     /// Header names exactly as written (trimmed only when compared).
     pub(crate) header: Vec<String>,
@@ -79,6 +80,7 @@ pub(crate) struct CsvTable {
 /// Why a CSV document was refused. There is no line number here on purpose: the reader reports a
 /// problem with the *document* (ragged, unterminated, unknown column), and a document-level problem
 /// cannot be attributed to one row's values.
+#[derive(Debug)]
 pub(crate) struct CsvError {
     pub(crate) detail: String,
 }
@@ -247,6 +249,7 @@ pub(crate) struct JsonImportBody {
 }
 
 /// The part of a row check that needs no tenant configuration.
+#[derive(Debug)]
 struct ShapeNormalised {
     email: String,
     display_name: String,
@@ -694,6 +697,9 @@ pub struct ImportQuery {
     tag = "management",
     summary = "Import accounts from a CSV or JSON document",
     params(("dry_run" = Option<bool>, Query, description = "Plan the batch and write nothing.")),
+    // The handler takes raw bytes because one endpoint accepts two media types, and neither is
+    // `Json<T>`. utoipa cannot derive a schema from `Bytes`, so the shape is declared here once.
+    request_body = serde_json::Value,
     responses(
         (status = 200, description = "The batch report: what was created, what was unchanged, and every refused row.", body = serde_json::Value),
         (status = 400, description = "A malformed document, or a batch whose rows were refused; nothing was written.", body = serde_json::Value),
