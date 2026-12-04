@@ -5565,7 +5565,7 @@ impl Store {
                (id, client_id, name, kind, secret_hash, token_auth_method, jwks, scopes,
                 post_logout_redirect_uris, cors_allowed_origins, is_third_party, custom_css)
              VALUES ($1,$2,$3,$4,$5,$6,NULL,$7,$8,$9,$10,$11)
-             RETURNING id, client_id, name, kind, secret_hash, token_auth_method, jwks, custom_css,
+             RETURNING id, client_id, name, kind, secret_hash, token_auth_method, jwks, custom_css,\n                       tls_client_cert_sha256,
                        cors_allowed_origins, scopes, is_third_party, created_at",
         )
         .bind(Uuid::now_v7())
