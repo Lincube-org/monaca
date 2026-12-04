@@ -546,7 +546,7 @@ pub async fn authorize_admin_family(
         return Ok((tenant, principal));
     }
     let wanted = format!("monaca:admin:{}", family.as_str());
-    if ceiling.iter().any(|scope| scope == wanted) {
+    if ceiling.iter().any(|scope| scope == &wanted) {
         return Ok((tenant, principal));
     }
     Err(ApiError::problem(
