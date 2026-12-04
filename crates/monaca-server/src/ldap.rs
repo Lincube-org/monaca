@@ -123,6 +123,18 @@ enum LdapError {
 }
 
 impl LdapError {
+    /// The static detail a `Malformed` carries.
+    ///
+    /// `describe()` has to stay a fixed string so the log can never leak a DN or a password, but a
+    /// bare "malformed response" makes a wire defect indistinguishable from a framing one. The
+    /// detail is a compile-time literal chosen by the decoder, so it is safe to log.
+    fn malformed_detail(&self) -> Option<&'static str> {
+        match self {
+            LdapError::Malformed(detail) => Some(detail),
+            _ => None,
+        }
+    }
+
     /// A message safe to log: it never includes a DN, a filter value, or a password.
     fn describe(&self) -> &'static str {
         match self {
@@ -918,6 +930,7 @@ async fn attempt(
             tracing::warn!(
                 connector = row.name.as_str(),
                 reason = err.describe(),
+                detail = err.malformed_detail().unwrap_or("-"),
                 "LDAP/AD connector unusable"
             );
             AuthAttempt::Unavailable
@@ -2091,6 +2104,47 @@ mod tests {
         let again = attribute_values(&parsed.attributes, "mail").expect("mail");
         assert_eq!(again.len(), 1);
         assert_eq!(again[0], "alice@monaca.test");
+    }
+
+    /// The reference directory's exact octets, captured from a live exchange.
+    ///
+    /// The decoder was written from RFC 4511; the first live run rejected this very frame with
+    /// "the directory sent a malformed response". A test over the captured bytes is the only thing
+    /// that keeps the decoder honest against a real server, because a hand-built vector can share
+    /// the author's misreading of the spec.
+    #[test]
+    fn the_reference_directory_frames_parse() {
+        fn hex_bytes(hex: &str) -> Vec<u8> {
+            (0..hex.len() / 2)
+                .map(|i| u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16).expect("hex"))
+                .collect()
+        }
+        let entry = hex_bytes(
+            "305f020102645a04247569643d616c6963652c6f753d75736572732c64633d6d6f6e6163612c\
+             64633d74657374303230130402636e310d040b416c696365205a68616e67301b04046d61696c\
+             31130411616c696365406d6f6e6163612e74657374",
+        );
+        let parsed = parse_search_entry(&entry).expect("the reference entry must parse");
+        assert_eq!(parsed.dn, "uid=alice,ou=users,dc=monaca,dc=test");
+        assert_eq!(
+            attribute_values(&parsed.attributes, "mail").map(|values| values[0].as_str()),
+            Some("alice@monaca.test")
+        );
+        assert_eq!(
+            attribute_values(&parsed.attributes, "cn").map(|values| values[0].as_str()),
+            Some("Alice Zhang")
+        );
+
+        let done = hex_bytes("300c02010265070a010004000400");
+        assert_eq!(
+            parse_search_result_code(&done, 0x65).expect("done"),
+            0
+        );
+
+        let bind = hex_bytes("300c02010361070a010004000400");
+        let (id, code) = parse_bind_response(&bind).expect("bind");
+        assert_eq!(id, 3);
+        assert_eq!(code, 0);
     }
 
     #[test]
