@@ -56,6 +56,49 @@
         ],
         "type": "object"
       },
+      "AccountFieldList": {
+        "description": "An account's whole document, keyed by account so the caller cannot misread whose it is.",
+        "properties": {
+          "account_id": {
+            "description": "The acc_ id these values belong to.",
+            "type": "string"
+          },
+          "items": {
+            "description": "The values, ordered by key.",
+            "items": {
+              "$ref": "#/components/schemas/AccountFieldView"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "account_id",
+          "items"
+        ],
+        "type": "object"
+      },
+      "AccountFieldView": {
+        "description": "One account value as the management API renders it.",
+        "properties": {
+          "key": {
+            "description": "The field this value answers.",
+            "type": "string"
+          },
+          "updated_at": {
+            "description": "RFC 3339 time the document containing it was last written.",
+            "type": "string"
+          },
+          "value": {
+            "description": "The value itself: a string, number or boolean."
+          }
+        },
+        "required": [
+          "key",
+          "value",
+          "updated_at"
+        ],
+        "type": "object"
+      },
       "AccountList": {
         "description": "`GET /v1/accounts`.",
         "properties": {
@@ -485,6 +528,13 @@
             "description": "A human label. Required: an unlabelled machine credential is unmanageable.",
             "type": "string"
           },
+          "org": {
+            "description": "The organisation this key acts in, for SCIM Groups (ADR-0007 option 1).\n\nOptional because every non-SCIM key works across the whole tenant. A key that carries it can\nbe used on `/scim/v2/Groups`; a key without it is refused there with `400`, rather than\nsilently acting on \"the first organisation\".",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "scopes": {
             "description": "The scope ceiling. At least one entry, and each must be a valid scope.",
             "items": {
@@ -635,6 +685,65 @@
           "display_name",
           "client_id",
           "client_secret"
+        ],
+        "type": "object"
+      },
+      "CreateDefinitionBody": {
+        "description": "The body of POST /v1/custom-fields.",
+        "properties": {
+          "allowed_values": {
+            "description": "A closed set of accepted values; omitted accepts any value of the kind.",
+            "items": {},
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "description": {
+            "description": "What the field means, shown next to the input.",
+            "type": "string"
+          },
+          "key": {
+            "description": "The key: lowercase ASCII, digits and underscore, starting with a letter.",
+            "type": "string"
+          },
+          "kind": {
+            "description": "text | number | boolean. Immutable once created.",
+            "type": "string"
+          },
+          "max_length": {
+            "description": "Character ceiling for a text field; refused for the other kinds.",
+            "format": "int32",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "required": {
+            "description": "Whether the account document must contain this key.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "key",
+          "kind"
+        ],
+        "type": "object"
+      },
+      "CreateGroupBody": {
+        "description": "The body of `POST /v1/orgs/{org}/groups`.",
+        "properties": {
+          "display_name": {
+            "description": "Optional label shown in the console.",
+            "type": "string"
+          },
+          "name": {
+            "description": "Unique within the organisation; 1–80 characters.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
         ],
         "type": "object"
       },
@@ -921,6 +1030,157 @@
           "post_logout_redirect_uris",
           "cors_allowed_origins",
           "is_third_party",
+          "created_at"
+        ],
+        "type": "object"
+      },
+      "DefinitionList": {
+        "description": "The list envelope every collection uses.",
+        "properties": {
+          "items": {
+            "description": "The definitions, ordered by key.",
+            "items": {
+              "$ref": "#/components/schemas/DefinitionView"
+            },
+            "type": "array"
+          },
+          "next": {
+            "description": "Always null: definitions are capped, not paginated.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "DefinitionView": {
+        "description": "One definition, as the API renders it and as the validators read it.\n\nThis is the shape both the management API and the validators use on purpose: a validator that\nread the stored row instead would have to know that allowed_values is JSON.",
+        "properties": {
+          "allowed_values": {
+            "description": "The closed set of accepted values; null accepts any value of the kind.",
+            "items": {},
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "created_at": {
+            "description": "RFC 3339 creation time.",
+            "type": "string"
+          },
+          "description": {
+            "description": "What the field means; never used for validation.",
+            "type": "string"
+          },
+          "key": {
+            "description": "The key, which is also the member name in the monaca:attributes claim.",
+            "type": "string"
+          },
+          "kind": {
+            "description": "text | number | boolean.",
+            "type": "string"
+          },
+          "max_length": {
+            "description": "Character ceiling for a text field; null for the other kinds.",
+            "format": "int32",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "required": {
+            "description": "Whether the account document must contain this key.",
+            "type": "boolean"
+          },
+          "updated_at": {
+            "description": "RFC 3339 last edit time.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "kind",
+          "description",
+          "required",
+          "created_at",
+          "updated_at"
+        ],
+        "type": "object"
+      },
+      "FieldError": {
+        "description": "One refused field, as the 400 response lists it.",
+        "properties": {
+          "code": {
+            "description": "A stable machine name: unknown_field, invalid_value or missing_required_field.",
+            "type": "string"
+          },
+          "field": {
+            "description": "The field key the problem is about.",
+            "type": "string"
+          },
+          "message": {
+            "description": "What is wrong, in a form the caller can act on.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "field",
+          "code",
+          "message"
+        ],
+        "type": "object"
+      },
+      "GroupList": {
+        "description": "`{\"items\":[…],\"next\":null}` — the list envelope every collection uses.",
+        "properties": {
+          "items": {
+            "description": "The groups in this organisation.",
+            "items": {
+              "$ref": "#/components/schemas/GroupView"
+            },
+            "type": "array"
+          },
+          "next": {
+            "description": "Always `null`: groups are not paginated yet.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "GroupView": {
+        "description": "One group as the API renders it — also the OpenAPI response schema (R8-09 floor).",
+        "properties": {
+          "created_at": {
+            "description": "RFC 3339 creation time.",
+            "type": "string"
+          },
+          "display_name": {
+            "description": "Label shown in the console; empty when unset.",
+            "type": "string"
+          },
+          "id": {
+            "description": "`grp_…` id.",
+            "type": "string"
+          },
+          "name": {
+            "description": "Unique within the organisation.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "display_name",
           "created_at"
         ],
         "type": "object"
@@ -1585,6 +1845,76 @@
         ],
         "type": "object"
       },
+      "SelfFieldList": {
+        "description": "The signed-in account's own custom fields.",
+        "properties": {
+          "items": {
+            "description": "Every definition the tenant has, each with this account's value when set.",
+            "items": {
+              "$ref": "#/components/schemas/SelfFieldView"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "SelfFieldView": {
+        "description": "One definition merged with this account's value, for the account's own profile page.\n\nThe definitions are included because the page renders a form and has no management credential\nto read them with. Definitions are schema metadata, not other accounts' data.",
+        "properties": {
+          "allowed_values": {
+            "description": "The closed set of accepted values.",
+            "items": {},
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "description": {
+            "description": "What the field means.",
+            "type": "string"
+          },
+          "key": {
+            "description": "The field key.",
+            "type": "string"
+          },
+          "kind": {
+            "description": "text | number | boolean.",
+            "type": "string"
+          },
+          "max_length": {
+            "description": "Character ceiling for a text field.",
+            "format": "int32",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "required": {
+            "description": "Whether a value is required before the document is accepted.",
+            "type": "boolean"
+          },
+          "updated_at": {
+            "description": "RFC 3339 time this value was last written, or null when it has none.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "value": {
+            "description": "This account's value, or null when it has none."
+          }
+        },
+        "required": [
+          "key",
+          "kind",
+          "description",
+          "required"
+        ],
+        "type": "object"
+      },
       "SessionList": {
         "description": "`GET /v1/accounts/{id}/sessions`.",
         "properties": {
@@ -1653,6 +1983,15 @@
           "expires_at",
           "last_seen_at"
         ],
+        "type": "object"
+      },
+      "SetValuesBody": {
+        "description": "The body of PUT /v1/accounts/{id}/custom-fields.\n\nThe member is the complete document: a key that is absent is removed, which is what makes the\nwrite replace-all rather than a merge. An absent values member is the same as an empty one, so\nclearing every value is an explicit request rather than a trick of a dropped body.",
+        "properties": {
+          "values": {
+            "description": "The account document, as an object keyed by field key."
+          }
+        },
         "type": "object"
       },
       "SigningKeyList": {
@@ -1974,6 +2313,42 @@
         },
         "type": "object"
       },
+      "UpdateDefinitionBody": {
+        "description": "The body of PATCH /v1/custom-fields/{key}.\n\nEvery member is optional. For max_length and allowed_values the outer Option means the member was\nabsent (leave it alone) and the inner Option means it was explicitly null (clear it) — a single\nOption cannot tell those apart, and clearing a length is a legitimate edit.",
+        "properties": {
+          "allowed_values": {
+            "description": "A new allowed-value set, null to clear it; omitted leaves it unchanged.",
+            "items": {},
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "description": {
+            "description": "A new description; omitted leaves it unchanged.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "max_length": {
+            "description": "A new character ceiling, null to clear it; omitted leaves it unchanged.",
+            "format": "int32",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "required": {
+            "description": "A new required flag; omitted leaves it unchanged.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
       "UpdateHookBody": {
         "description": "`PATCH /v1/hooks/{hook}` body. At least one member is required.",
         "properties": {
@@ -2242,6 +2617,54 @@
         "summary": "Signed-in account"
       }
     },
+    "/t/{tenant}/account/agent-grants": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "See docs/contracts/m0.md for the body."
+          }
+        },
+        "summary": "Agent grants the signed-in account delegated"
+      },
+      "post": {
+        "responses": {
+          "200": {
+            "description": "See docs/contracts/m0.md for the body."
+          }
+        },
+        "summary": "Agent grants the signed-in account delegated"
+      }
+    },
+    "/t/{tenant}/account/agent-grants/{grant}": {
+      "delete": {
+        "responses": {
+          "200": {
+            "description": "See docs/contracts/m0.md for the body."
+          }
+        },
+        "summary": "Withdraw an agent grant"
+      }
+    },
+    "/t/{tenant}/account/approvals": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "See docs/contracts/m0.md for the body."
+          }
+        },
+        "summary": "Approvals waiting for the signed-in account"
+      }
+    },
+    "/t/{tenant}/account/approvals/{id}": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "See docs/contracts/m0.md for the body."
+          }
+        },
+        "summary": "Approve or refuse a backchannel request"
+      }
+    },
     "/t/{tenant}/account/authorized-apps": {
       "get": {
         "responses": {
@@ -2260,6 +2683,47 @@
           }
         },
         "summary": "Withdraw an authorized application"
+      }
+    },
+    "/t/{tenant}/account/custom-fields": {
+      "get": {
+        "description": "Cookie-authenticated and parameterless on purpose: the account is taken from the session and\nthere is no account parameter, so reading somebody else's attributes has no shape this endpoint\ncan be given.",
+        "operationId": "get_self_values",
+        "parameters": [
+          {
+            "description": "The tenant slug.",
+            "in": "path",
+            "name": "tenant",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SelfFieldList"
+                }
+              }
+            },
+            "description": "Every definition, with this account's value when set."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "No live session cookie."
+          }
+        },
+        "summary": "Read the signed-in account's custom field values",
+        "tags": [
+          "account"
+        ]
       }
     },
     "/t/{tenant}/account/deletion": {
@@ -2300,6 +2764,16 @@
           }
         },
         "summary": "Verify an email change"
+      }
+    },
+    "/t/{tenant}/account/export": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "See docs/contracts/m0.md for the body."
+          }
+        },
+        "summary": "Export the signed-in account's own data"
       }
     },
     "/t/{tenant}/account/mfa/backup-codes": {
@@ -2560,6 +3034,91 @@
         "summary": "Consent"
       }
     },
+    "/t/{tenant}/interaction/{iid}/ldap/{connector}": {
+      "post": {
+        "operationId": "ldap_sign_in",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "tenant",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "iid",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "connector",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {}
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "The interaction advanced; redirect_to carries the authorization code."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Missing login or password, or an empty password (never sent to a directory)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "The directory refused the credentials or could not be used."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "The resolved address is outside the connector's domain."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "No such connector in this tenant."
+          }
+        },
+        "summary": "Sign in with an LDAP/AD directory password",
+        "tags": [
+          "ldap"
+        ]
+      }
+    },
     "/t/{tenant}/interaction/{iid}/mfa/enroll": {
       "post": {
         "responses": {
@@ -2750,6 +3309,16 @@
         "summary": "Authorization request"
       }
     },
+    "/t/{tenant}/oauth2/bc-authorize": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "See docs/contracts/m0.md for the body."
+          }
+        },
+        "summary": "Start a backchannel (CIBA) approval"
+      }
+    },
     "/t/{tenant}/oauth2/device/verify": {
       "post": {
         "responses": {
@@ -2854,6 +3423,416 @@
           }
         },
         "summary": "UserInfo"
+      }
+    },
+    "/t/{tenant}/scim/v2/Groups": {
+      "get": {
+        "operationId": "list_scim_groups",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "tenant",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "A ListResponse of groups."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "The key is not bound to an organisation."
+          }
+        },
+        "summary": "List the groups of the key's organisation",
+        "tags": [
+          "scim"
+        ]
+      },
+      "post": {
+        "operationId": "create_scim_group",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "tenant",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {}
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "The group that was created."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "An invalid body, or an unbound key."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "A group with this displayName already exists."
+          }
+        },
+        "summary": "Create a group",
+        "tags": [
+          "scim"
+        ]
+      }
+    },
+    "/t/{tenant}/scim/v2/Groups/{id}": {
+      "delete": {
+        "operationId": "delete_scim_group",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "tenant",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "The group and its memberships are gone."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "No such group in this organisation."
+          }
+        },
+        "summary": "Delete a group",
+        "tags": [
+          "scim"
+        ]
+      }
+    },
+    "/t/{tenant}/scim/v2/ResourceTypes": {
+      "get": {
+        "operationId": "get_resource_types",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "tenant",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "The resource types this service exposes."
+          }
+        },
+        "summary": "SCIM resource types",
+        "tags": [
+          "scim"
+        ]
+      }
+    },
+    "/t/{tenant}/scim/v2/Schemas": {
+      "get": {
+        "operationId": "get_schemas",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "tenant",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "The schemas this service implements."
+          }
+        },
+        "summary": "SCIM schemas",
+        "tags": [
+          "scim"
+        ]
+      }
+    },
+    "/t/{tenant}/scim/v2/ServiceProviderConfig": {
+      "get": {
+        "description": "Discovery is served **unauthenticated**, which RFC 7644 §4 permits and which is also the only\nhonest choice: the document describes the service's capabilities and contains no tenant data.\nUsers and Groups — which do carry data — require the `scim:users` key from ADR-0007.",
+        "operationId": "get_service_provider_config",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "tenant",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "The capabilities this SCIM service supports."
+          }
+        },
+        "summary": "SCIM service provider configuration",
+        "tags": [
+          "scim"
+        ]
+      }
+    },
+    "/t/{tenant}/scim/v2/Users": {
+      "get": {
+        "description": "Only `userName eq \"…\"` is supported, because it is the one query an IdP runs before creating a\nuser — \"does this person exist already\". A filter the service does not implement is refused with\n`invalidFilter` rather than ignored: silently ignoring an operator would turn \"look up this user\"\ninto \"return the first user\", and an IdP would then update the wrong account.",
+        "operationId": "list_users",
+        "parameters": [
+          {
+            "description": "userName eq \"…\"",
+            "in": "query",
+            "name": "filter",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "tenant",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "A ListResponse with the matching user, or none."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "An unsupported filter."
+          }
+        },
+        "summary": "List or look up users",
+        "tags": [
+          "scim"
+        ]
+      },
+      "post": {
+        "description": "Authentication today requires a **full management** API key, which is broader than the\n`scim:users` scope ADR-0007 specifies. That narrowing is a follow-up: the key path\n(`principal_from_key`) maps a key to a management tier, and adding a SCIM tier touches the tier\nenum used by every other endpoint. Shipping the wider check first keeps the endpoint honest about\nwhat it currently accepts rather than advertising a scope it does not enforce.",
+        "operationId": "create_user",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "tenant",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {}
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "The user that was created."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "A user with this userName already exists."
+          }
+        },
+        "summary": "Create a user",
+        "tags": [
+          "scim"
+        ]
+      }
+    },
+    "/t/{tenant}/scim/v2/Users/{id}": {
+      "delete": {
+        "description": "RFC 7644 lets a service either delete or deactivate; ADR-0007 chose deactivation because an\nidentity provider's \"remove this person\" must leave an audit trail and must not silently free the\nemail for an unrelated account. So this answers `204` and behaves exactly like\n`PATCH {\"active\": false}`, including revoking the sessions and refresh tokens.",
+        "operationId": "delete_user",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "tenant",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "The user is deactivated."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "No such user in this tenant."
+          }
+        },
+        "summary": "Deactivate a user",
+        "tags": [
+          "scim"
+        ]
+      },
+      "patch": {
+        "description": "`active:false` **disables the account and revokes its sessions and refresh tokens in the same\nrequest**. That is the requirement's acceptance (\"推送停用 → 会话同步失效\"): a PATCH that only\nflipped a column would leave a valid session and a refreshable token behind, so the user the IdP\njust disabled stays signed in.\n\nAccepts both the RFC 7644 `Operations` form and a plain `{\"active\": false}` body, because IdPs\ndiffer and refusing one shape breaks an otherwise correct connector.",
+        "operationId": "patch_user",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "tenant",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {}
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "The updated user."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "No such user in this tenant."
+          }
+        },
+        "summary": "Update a user",
+        "tags": [
+          "scim"
+        ]
       }
     },
     "/t/{tenant}/sign-in-copy": {
@@ -3074,6 +4053,145 @@
         ]
       }
     },
+    "/v1/accounts/export": {
+      "get": {
+        "operationId": "export_accounts",
+        "parameters": [
+          {
+            "description": "json (default), csv or ndjson.",
+            "in": "query",
+            "name": "format",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "The accounts as one document: JSON by default, or text/csv or application/x-ndjson. Answered with content-disposition attachment and cache-control no-store."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "The format is not one of json, csv or ndjson."
+          }
+        },
+        "summary": "Export every account in the tenant",
+        "tags": [
+          "management"
+        ]
+      }
+    },
+    "/v1/accounts/import": {
+      "post": {
+        "description": "The body is `text/csv` (see `CSV_COLUMNS`) or `application/json` with an `accounts` array.\n`dry_run=true` runs the same transaction and rolls it back. An apply requires an\n`Idempotency-Key` header; a replay with the same key answers from the stored report, and the\nsame key with a different body is `409`.",
+        "operationId": "import_accounts",
+        "parameters": [
+          {
+            "description": "Plan the batch and write nothing.",
+            "in": "query",
+            "name": "dry_run",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {}
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "The batch report: what was created, what was unchanged, and every refused row."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "A malformed document, or a batch whose rows were refused; nothing was written."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "The batch would exceed the tenant's account quota; nothing was written."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "The Idempotency-Key was used for a different request."
+          }
+        },
+        "summary": "Import accounts from a CSV or JSON document",
+        "tags": [
+          "management"
+        ]
+      }
+    },
+    "/v1/accounts/imports/{job}": {
+      "get": {
+        "operationId": "get_import_job",
+        "parameters": [
+          {
+            "description": "The imp_ id an import answered with.",
+            "in": "path",
+            "name": "job",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "The report the batch was answered with."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "No such import in this tenant."
+          }
+        },
+        "summary": "Read a stored account import report",
+        "tags": [
+          "management"
+        ]
+      }
+    },
     "/v1/accounts/{id}": {
       "delete": {
         "responses": {
@@ -3161,6 +4279,127 @@
         "summary": "Update an account",
         "tags": [
           "management"
+        ]
+      }
+    },
+    "/v1/accounts/{id}/custom-fields": {
+      "get": {
+        "operationId": "get_account_values",
+        "parameters": [
+          {
+            "description": "The acc_ id.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountFieldList"
+                }
+              }
+            },
+            "description": "The account's values, ordered by key."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "The id is not an account id."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Missing or invalid management credential."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "No such account in this tenant."
+          }
+        },
+        "summary": "Read an account's custom field values",
+        "tags": [
+          "custom-fields"
+        ]
+      },
+      "put": {
+        "description": "Replace-all, because that is the only shape in which removing a key is expressible. The trade is\nthat a partial document drops what it omits, which is why the response returns the stored\ndocument rather than an echo of the request.",
+        "operationId": "put_account_values",
+        "parameters": [
+          {
+            "description": "The acc_ id.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetValuesBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountFieldList"
+                }
+              }
+            },
+            "description": "The document that was stored."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "One or more fields were refused; errors lists each."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Missing or invalid management credential."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "No such account in this tenant."
+          }
+        },
+        "summary": "Replace an account's custom field values",
+        "tags": [
+          "custom-fields"
         ]
       }
     },
@@ -3478,6 +4717,16 @@
         "summary": "Tenant audit events"
       }
     },
+    "/v1/audit/export": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "See docs/contracts/m0.md for the body."
+          }
+        },
+        "summary": "Export the tenant audit chain as NDJSON"
+      }
+    },
     "/v1/clients": {
       "get": {
         "operationId": "list_clients",
@@ -3773,6 +5022,207 @@
         ]
       }
     },
+    "/v1/custom-fields": {
+      "get": {
+        "operationId": "list_definitions",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DefinitionList"
+                }
+              }
+            },
+            "description": "Every definition, ordered by key."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Missing or invalid management credential."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "The credential lacks a management tier."
+          }
+        },
+        "summary": "List the tenant's custom field definitions",
+        "tags": [
+          "custom-fields"
+        ]
+      },
+      "post": {
+        "operationId": "create_definition",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateDefinitionBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DefinitionView"
+                }
+              }
+            },
+            "description": "The definition that was created."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "The key, kind, length or allowed-value set is invalid."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Missing or invalid management credential."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "A definition with this key already exists."
+          }
+        },
+        "summary": "Define a custom account field",
+        "tags": [
+          "custom-fields"
+        ]
+      }
+    },
+    "/v1/custom-fields/{key}": {
+      "delete": {
+        "operationId": "delete_definition",
+        "parameters": [
+          {
+            "description": "The field key.",
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "The definition and every value that answered it are gone."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Missing or invalid management credential."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "No such definition in this tenant."
+          }
+        },
+        "summary": "Delete a custom field definition",
+        "tags": [
+          "custom-fields"
+        ]
+      },
+      "patch": {
+        "description": "The key and the kind are immutable. The key is a claim member, so renaming it would silently\nrename a field every downstream token consumer already reads; the kind decides what the stored\nvalues mean, so changing it would leave rows the validator rejects. Both are delete-and-recreate.",
+        "operationId": "update_definition",
+        "parameters": [
+          {
+            "description": "The field key.",
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateDefinitionBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DefinitionView"
+                }
+              }
+            },
+            "description": "The definition after the edit."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "The resulting definition would be invalid."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Missing or invalid management credential."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "No such definition in this tenant."
+          }
+        },
+        "summary": "Edit a custom field definition",
+        "tags": [
+          "custom-fields"
+        ]
+      }
+    },
     "/v1/email-connector": {
       "delete": {
         "responses": {
@@ -3936,6 +5386,189 @@
         "summary": "Update a synchronous hook",
         "tags": [
           "management"
+        ]
+      }
+    },
+    "/v1/ldap-connectors": {
+      "get": {
+        "operationId": "list_ldap_connectors",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Every connector, by slug. No bind password is ever included."
+          }
+        },
+        "summary": "List the tenant's LDAP/AD connectors",
+        "tags": [
+          "ldap"
+        ]
+      },
+      "post": {
+        "operationId": "create_ldap_connector",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {}
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "The connector that was created. The secret is not echoed."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "An invalid field, an unavailable TLS mode, or a non-loopback plaintext URL."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "The connector_id or domain is already taken."
+          }
+        },
+        "summary": "Create an LDAP/AD connector",
+        "tags": [
+          "ldap"
+        ]
+      }
+    },
+    "/v1/ldap-connectors/{connector}": {
+      "delete": {
+        "operationId": "delete_ldap_connector",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "connector",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "The connector is gone. Idempotent: also answered when it did not exist."
+          }
+        },
+        "summary": "Delete an LDAP/AD connector",
+        "tags": [
+          "ldap"
+        ]
+      },
+      "get": {
+        "operationId": "get_ldap_connector",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "connector",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "The connector. has_bind_password replaces the secret."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "No such connector in this tenant."
+          }
+        },
+        "summary": "Read one LDAP/AD connector",
+        "tags": [
+          "ldap"
+        ]
+      },
+      "patch": {
+        "operationId": "update_ldap_connector",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "connector",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {}
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "The updated connector. Omitted bind_password keeps the stored one."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "An invalid field, or an attempt to change connector_id."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "No such connector in this tenant."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "The domain is already owned by another connector."
+          }
+        },
+        "summary": "Update an LDAP/AD connector",
+        "tags": [
+          "ldap"
         ]
       }
     },
@@ -4186,6 +5819,16 @@
         "summary": "Audit events"
       }
     },
+    "/v1/orgs/{org}/audit/export": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "See docs/contracts/m0.md for the body."
+          }
+        },
+        "summary": "Export one org audit chain as NDJSON"
+      }
+    },
     "/v1/orgs/{org}/audit/verify": {
       "get": {
         "responses": {
@@ -4250,6 +5893,304 @@
           }
         },
         "summary": "Revoke a grant"
+      }
+    },
+    "/v1/orgs/{org}/groups": {
+      "get": {
+        "operationId": "list_groups",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "org",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GroupList"
+                }
+              }
+            },
+            "description": "Every group in the organisation."
+          }
+        },
+        "summary": "List the groups of an organisation",
+        "tags": [
+          "groups"
+        ]
+      },
+      "post": {
+        "operationId": "create_group",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "org",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateGroupBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GroupView"
+                }
+              }
+            },
+            "description": "The group that was created."
+          }
+        },
+        "summary": "Create a group in an organisation",
+        "tags": [
+          "groups"
+        ]
+      }
+    },
+    "/v1/orgs/{org}/groups/{group}": {
+      "delete": {
+        "operationId": "delete_group",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "org",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "group",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The group and its bindings are gone."
+          }
+        },
+        "summary": "Delete a group",
+        "tags": [
+          "groups"
+        ]
+      }
+    },
+    "/v1/orgs/{org}/groups/{group}/members": {
+      "get": {
+        "operationId": "list_members",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "org",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "group",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GroupList"
+                }
+              }
+            },
+            "description": "Account ids in the group."
+          }
+        },
+        "summary": "List the members of a group",
+        "tags": [
+          "groups"
+        ]
+      }
+    },
+    "/v1/orgs/{org}/groups/{group}/members/{account}": {
+      "delete": {
+        "operationId": "remove_member",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "org",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "group",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "account",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The account is no longer in the group."
+          }
+        },
+        "summary": "Remove an account from a group",
+        "tags": [
+          "groups"
+        ]
+      },
+      "put": {
+        "description": "`PUT` rather than `POST` because adding a member is idempotent: the same request twice leaves the\ngroup in the same state, which is what a synchronisation job needs.",
+        "operationId": "add_member",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "org",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "group",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "account",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The account is in the group."
+          }
+        },
+        "summary": "Add an account to a group",
+        "tags": [
+          "groups"
+        ]
+      }
+    },
+    "/v1/orgs/{org}/groups/{group}/roles/{role}": {
+      "delete": {
+        "operationId": "unbind_role",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "org",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "group",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "role",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The role is no longer bound."
+          }
+        },
+        "summary": "Unbind a role from a group",
+        "tags": [
+          "groups"
+        ]
+      },
+      "put": {
+        "operationId": "bind_role",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "org",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "group",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "role",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The role is bound to the group."
+          }
+        },
+        "summary": "Bind a role to a group",
+        "tags": [
+          "groups"
+        ]
       }
     },
     "/v1/orgs/{org}/invitations": {

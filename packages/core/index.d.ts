@@ -96,11 +96,3 @@ export interface VerifyExpectations {
 
 /** Version of the native module. */
 export declare function version(): string
-
-/**
- * Whether the loaded implementation is the WebAssembly build rather than the native one (R8-08).
- *
- * Both implement the same surface, so a caller never needs this to decide *how* to call; it exists so
- * a process can log which one answered.
- */
-export declare function isWasm(): boolean
