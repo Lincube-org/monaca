@@ -129,6 +129,10 @@ pub const M0_ACTIONS: &[&str] = &[
     "group.member.removed",
     "group.role.bound",
     "group.role.unbound",
+    // LDAP/AD connector (R3-02, ADR-0008). Emitted by the management handlers.
+    "ldap_connector.created",
+    "ldap_connector.deleted",
+    "ldap_connector.updated",
 ];
 
 /// The `subject.type` values §8.1 allows.
@@ -261,7 +265,7 @@ mod tests {
     #[test]
     fn the_action_list_matches_the_contract() {
         // §8.1's fixed M0 set, spelled out — adding one is a contract change.
-        assert_eq!(M0_ACTIONS.len(), 100);
+        assert_eq!(M0_ACTIONS.len(), 103);
         for action in [
             "account.created",
             "account.updated",

@@ -18,6 +18,7 @@
 //! `t<tshort>_o<oshort>`, each validated against the contract's character class before use.
 
 mod domains;
+mod ldap_connectors;
 mod migrate;
 mod provision;
 mod repo;
@@ -36,6 +37,7 @@ use sqlx::{PgPool, Postgres, Transaction};
 use tokio::sync::{Mutex, OnceCell};
 
 pub use domains::{DomainRouteRow, TenantDomainRow};
+pub use ldap_connectors::{LdapConnectorRow, LdapConnectorUpdate, NewLdapConnector};
 pub use migrate::{MigrationReport, apply_control, apply_tenant};
 pub use provision::{OrgRow, TenantRow};
 pub use repo::{
