@@ -802,15 +802,17 @@ incremental, and `/internal/*` deliberately absent.
 
 ### C. 大型特性（一轮做不完，需按切片推进）
 
-R5-01（Cedar 策略引擎）、R5-02（实例级 RBAC/ABAC）、R5-03（管理 API 细粒度权限）、
-R3-06（账户合并）、R4-01（SAML IdP 模式）、R4-06（工作负载身份联邦）、R6-06（审计链批量封签）、
-R2-04（风险驱动认证）。
+R5-01（Cedar 策略引擎）、R5-02（实例级 RBAC/ABAC）、
+R3-06（账户合并）、R4-01（SAML IdP 模式）、R6-06（审计链批量封签）。
 
-其中 **R4-06** 是唯一能在本环境端到端验证的（本地 mock IdP 签外部 JWT），应优先。
+**已在本环境完成的部分**：R4-06（工作负载身份联邦，ADR 0009）、R5-03（资源族授权，ADR 0010）、
+R2-04（风险驱动 step-up，ADR 0011）——三者都是「本地能造出证据」的类型：mock IdP 签外部 JWT、
+窄凭据打两个资源族、注册 totp 后比较两种浏览器的行为。**下一件同类工作应优先挑仍能这样验证的**，
+而不是挑需要真实基础设施的。
 
 ### D. 协议补充（单条、可验证，但要动 authorize/token 主链）
 
-R1-08（mTLS 客户端认证与 cnf 绑定）、R3-07（邀请显式接受）、R4-02（IdP-initiated SSO）、
+R4-02（IdP-initiated SSO）、
 R4-03（SAML 签名 AuthnRequest）、R4-04（加密断言）、R4-05（CAS）、R6-07（Biscuit）。
 
 **动主链的改动请先读 docs/handoff/r1-05-step-up.md**：那里记着两个只有实机才能发现、
