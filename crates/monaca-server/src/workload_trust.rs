@@ -32,14 +32,6 @@ pub struct CreateWorkloadTrustBody {
     pub agent_id: String,
     /// The `grnt_…` whose permissions a token minted through this relationship carries.
     pub grant_id: String,
-    /// Whether the relationship may authenticate anyone yet. Defaults to enabled.
-    #[serde(default = "default_true")]
-    pub enabled: bool,
-}
-
-/// `enabled` defaults to true: omitting it means "use it now".
-fn default_true() -> bool {
-    true
 }
 
 fn trust_json(row: &monaca_store::WorkloadTrustRow) -> Value {
@@ -104,7 +96,6 @@ pub async fn create_workload_trust(
                 audience,
                 agent_id,
                 grant_id,
-                enabled: body.enabled,
             },
         )
         .await

@@ -44,9 +44,6 @@ pub struct NewWorkloadTrust<'a> {
     pub agent_id: Uuid,
     /// The grant whose permissions a minted token carries.
     pub grant_id: Uuid,
-    /// Whether the row may authenticate anyone. Registering a disabled row is how an operator
-    /// stages a relationship before the platform is ready to use it.
-    pub enabled: bool,
 }
 
 const COLUMNS: &str =
@@ -62,8 +59,8 @@ impl Store {
         let pool = self.tenant_pool(&tenant.db_name).await?;
         let row = sqlx::query_as::<_, WorkloadTrustRow>(q(format!(
             "INSERT INTO tenant.workload_trust
-               (id, issuer, jwks_uri, audience, agent_id, grant_id, enabled)
-             VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING {COLUMNS}"
+               (id, issuer, jwks_uri, audience, agent_id, grant_id)
+             VALUES ($1,$2,$3,$4,$5,$6) RETURNING {COLUMNS}"
         )))
         .bind(Uuid::now_v7())
         .bind(new.issuer)
@@ -71,7 +68,6 @@ impl Store {
         .bind(new.audience)
         .bind(new.agent_id)
         .bind(new.grant_id)
-        .bind(new.enabled)
         .fetch_one(&pool)
         .await?;
         Ok(row)
