@@ -522,6 +522,82 @@ fn normalise_email(raw: &str) -> Option<String> {
     (!local.is_empty() && !domain.is_empty()).then_some(email)
 }
 
+/// `POST /t/{tenant}/invitations/{token}/accept` — accept an invitation with its one-time token.
+///
+/// The token says *which* invitation; the signed-in account's address still decides whether it may
+/// be taken, so a forwarded token gets nobody in. The join reuses the sign-in path's order —
+/// membership, then the org-chain audit event, then the tenant-level acceptance mark — because
+/// `tenant.organization_invitations` is outside the org role's privileges: the mark can only be
+/// written after the membership transaction commits.
+pub async fn accept_invitation(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path((tenant_slug, token)): Path<(String, String)>,
+) -> Result<Response, ApiError> {
+    let (tenant, account) =
+        crate::account::signed_in_account(&state, &tenant_slug, &headers).await?;
+    let token_hash = monaca_crypto::sha256_hex(token.as_bytes());
+    let Some((id, org_id, email, role, _expires)) = state
+        .store
+        .invitation_by_token(&tenant, &token_hash)
+        .await?
+    else {
+        return Err(ApiError::not_found("invitation"));
+    };
+    if !account.primary_email.trim().eq_ignore_ascii_case(&email) {
+        return Err(ApiError::problem(
+            kinds::INSUFFICIENT_SCOPE,
+            "this invitation is for another address",
+        ));
+    }
+    let org = state
+        .store
+        .org_by_id(&tenant, OrgId::from_uuid(org_id))
+        .await?;
+    let org_ctx = org.ctx(&tenant);
+    let mut tx = state.store.begin_org(&org_ctx).await?;
+    state
+        .store
+        .org_member_add(&mut *tx, account.account_id(), &role)
+        .await?;
+    let event = AuditEvent {
+        id: EventId::new(),
+        at: state.now(),
+        action: "org.member.added".into(),
+        actor_chain: vec![AuditActor::account(account.account_id())],
+        subject: AuditSubject {
+            subject_type: AuditActorType::Account,
+            id: Some(account.account_id().to_typed_string()),
+        },
+        decision: AuditDecision::Allow,
+        grant_id: None,
+        jti: None,
+        payload: json!({
+            "org": org.slug,
+            "role": role,
+            "jit": false,
+            "invitation": OrgInvitationId::from_uuid(id).to_typed_string(),
+        }),
+    };
+    state
+        .store
+        .audit_append(&mut *tx, &org_ctx.schema_name, &event)
+        .await?;
+    tx.commit().await?;
+    if !state.store.accept_org_invitation(&tenant, id).await? {
+        return Err(ApiError::problem(
+            kinds::STATE_CONFLICT,
+            "the invitation was already accepted",
+        ));
+    }
+    Ok(Json(json!({
+        "org": org.slug,
+        "role": role,
+        "invitation": OrgInvitationId::from_uuid(id).to_typed_string(),
+    }))
+    .into_response())
+}
+
 fn invitation_json(row: &OrgInvitationRow) -> Value {
     json!({
         "id": row.invitation_id().to_typed_string(),

@@ -798,6 +798,11 @@ const SURFACE: &[(&str, &[&str], &str)] = &[
         "Revoke an invitation",
     ),
     (
+        "/t/{tenant}/invitations/{token}/accept",
+        &["post"],
+        "Accept an invitation",
+    ),
+    (
         "/v1/orgs/{org}/roles",
         &["get", "post"],
         "Organization roles",
@@ -1263,6 +1268,10 @@ pub fn account_routes() -> Router<Arc<AppState>> {
         .route(
             "/t/{tenant}/account",
             get(crate::account::get_account).patch(crate::account::update_account),
+        )
+        .route(
+            "/t/{tenant}/invitations/{token}/accept",
+            post(crate::orgs::accept_invitation),
         )
         .route(
             "/t/{tenant}/account/export",
