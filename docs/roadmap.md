@@ -769,6 +769,15 @@ missing role-assignment operation. The generated document is 110 paths / 152 ope
 `packages/sdk/src/schema.gen.ts` was regenerated from it. The contract (§6.5) now states the
 coverage precisely: paths/methods complete outside `/internal/*`, response schemas still
 incremental, and `/internal/*` deliberately absent.
+### 两条只有编译器才会告诉你的仓库规约
+
+1. **动态拼出来的 SQL 必须走 `q(...)`。** `format!` 直接拼进 `sqlx::query` 会触发自定义 lint
+   （`dynamic SQL strings should be audited for possible injections`），整个 CI 拒绝编译。
+   静态字符串不需要包。R4-06 的存储层因此重写了一次。
+2. **tenant 层迁移不能引用 org schema 的表。** agent、member、grant 这些对象属于 org schema，
+   tenant 层的迁移里写 `REFERENCES agents(id)` 会在建库时失败，连带所有需要建库的测试一起红。
+   跨 schema 的一致性由应用检查（例如换 token 时校验 agent 是否存在），不由外键保证。
+
 ## 现状盘点 — 还剩什么，以及为什么它还没做
 
 **已交付 53/77**（状态列写「已实现」或「已关闭」的行）。下面是剩余项按**阻塞类型**分组，不是按优先级——

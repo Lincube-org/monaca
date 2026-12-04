@@ -136,7 +136,7 @@
 | R4-03 | SAML SP 签名 AuthnRequest | 刻意不签（§2.3） | P2 | 支持 `WantAuthnRequestsSigned=true` 的 IdP 配置并通过 |
 | R4-04 | SAML 加密断言支持 | 刻意拒绝（§2.3） | P2 | SP 解密钥管理+KEK 封装；负向：错钥断言被拒 |
 | R4-05 | CAS 协议（server/validator） | 不存在，计划外 | P3 | 视目标客户（高校/政企）决策 |
-| R4-06 | 工作负载身份联邦（RFC 7523：GitHub Actions/K8s/云 OIDC 换 agent 身份） | M3 计划，未实现 | P1 | 外部 OIDC token 验签→换受限 agent token；负向：错 iss/aud/过期被拒 |
+| R4-06 | 工作负载身份联邦（RFC 7523：GitHub Actions/K8s/云 OIDC 换 agent 身份） | **未实现（进行中）**。已落地：`tenant_77` 建 `tenant.workload_trust`（`issuer` / `jwks_uri` / `audience` / `agent_id` / `scopes` / `enabled`，`UNIQUE(issuer, audience)`）；store 四个方法（insert / list / by issuer+audience / delete）；`POST` 与 `GET /v1/workload-trust` 两个管理端点（issuer 必须 https、`jwks_uri` 必须绝对 URL、`agent_id` 必须 uuid）。设计见 `docs/adr/0009-workload-identity-federation.md`：**信任行绑定一个 agent，调用方不能在换 token 时挑选**；`jwks_uri` 只来自租户配置，令牌里的 `jku` 永不取用。**未做**：`grant_type=urn:ietf:params:oauth:grant-type:jwt-bearer` 的验签与换 token——功能因此对最终用户仍不可用，本行不计入完成数。CI `47379583133` 的 `check` / `test` / `build (linux)` / `codegen` 已绿 | P1 | 外部 OIDC token 验签→换受限 agent token；负向：错 iss/aud/过期被拒 |
 
 ### R5 授权模型
 
