@@ -456,6 +456,11 @@ const TENANT: &[(i64, &str, &str)] = &[
         "mTLS client certificates (R1-08)",
         include_str!("../migrations/tenant_79.sql"),
     ),
+    (
+        80,
+        "mTLS joins the permitted client auth methods (R1-08)",
+        include_str!("../migrations/tenant_80.sql"),
+    ),
 ];
 
 /// The org template (§5.7). Applied to a fresh `org_<oshort>` schema and replayed on every
@@ -694,11 +699,11 @@ mod tests {
     }
 
     #[test]
-    fn tenant_migrations_are_sequential_through_79() {
+    fn tenant_migrations_are_sequential_through_80() {
         for (idx, (version, _, _)) in TENANT.iter().enumerate() {
             assert_eq!(*version, (idx + 1) as i64);
         }
-        assert_eq!(TENANT.last().map(|t| t.0), Some(79));
+        assert_eq!(TENANT.last().map(|t| t.0), Some(80));
         assert!(TENANT[57].2.contains("client_assertion_replays"));
         assert!(TENANT[57].2.contains("is_active"));
         assert!(TENANT[58].2.contains("session_idle_timeout_secs"));
@@ -719,5 +724,6 @@ mod tests {
         assert!(TENANT[76].2.contains("workload_trust"));
         assert!(TENANT[77].2.contains("grant_id"));
         assert!(TENANT[78].2.contains("tls_client_cert_sha256"));
+        assert!(TENANT[79].2.contains("tls_client_auth"));
     }
 }
