@@ -4853,6 +4853,32 @@ async fn agent_token(
         })?;
 
     let requested = request.scope.clone().unwrap_or_default();
+    mint_agent_token(
+        state,
+        tenant,
+        org,
+        agent_id,
+        grant_id,
+        request.resource.clone(),
+        requested,
+    )
+    .await
+}
+
+/// Mint a delegated agent token for an already-authenticated caller — R4-06 shares this with the
+/// `jwt-bearer` exchange, because the difference between the two is *who proved the caller's
+/// identity*, not what the token may carry.
+#[allow(clippy::too_many_arguments)]
+async fn mint_agent_token(
+    state: Arc<AppState>,
+    tenant: TenantRow,
+    org: monaca_store::OrgRow,
+    agent_id: AgentId,
+    grant_id: GrantId,
+    resource: Option<String>,
+    requested: Vec<String>,
+) -> Result<Response, ApiError> {
+    let org_ctx = org.ctx(&tenant);
     let denied = |detail: &str| ApiError::token(TokenErrorCode::InvalidScope, detail.to_owned());
 
     let mut tx = state.store.begin_org(&org_ctx).await?;
@@ -4887,10 +4913,7 @@ async fn agent_token(
         Some(grant_expiry) if grant_expiry < ttl_expiry => grant_expiry,
         _ => ttl_expiry,
     };
-    let aud = request
-        .resource
-        .clone()
-        .unwrap_or_else(|| grant.resource.clone());
+    let aud = resource.unwrap_or_else(|| grant.resource.clone());
 
     // The attenuation algebra is the single authority on what a hop may narrow to (§7.2).
     let parent = Permission {
