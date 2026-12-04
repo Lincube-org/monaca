@@ -4,7 +4,7 @@
 > **证据基线**：本文所有"现状"结论来自 2026-11-27 的代码盘点，关键论断经直接 grep 仲裁；文中 `file:line` 均为实测。文档与代码冲突时以代码为准，漂移本身列为需求（R13 域）。
 > **文档关系**：`docs/architecture.md` 是 M0–M4 权威计划；`docs/roadmap.md` 是 M0 后硬化记录（批次 A–M、角色模型、控制台、SAML SP 均已完成）。本文回答：距离"完整的通用统一认证基座"还缺什么、按什么顺序补。
 >
-> **计数口径**：状态列写「已实现」或「已关闭」的行计入完成数；写「部分实现」的行不计入，即使其验收列已满足。当前 **42/77 已实现**，无部分实现行。用两种措辞是因为早期批次用「已实现」、后期批次用「已关闭」；两种都表示该行的工作已交付并验证，不是状态强弱之分。
+> **计数口径**：状态列写「已实现」或「已关闭」的行计入完成数；写「部分实现」的行不计入，即使其验收列已满足。当前 **43/77 已实现**，无部分实现行。用两种措辞是因为早期批次用「已实现」、后期批次用「已关闭」；两种都表示该行的工作已交付并验证，不是状态强弱之分。
 
 ---
 
@@ -97,7 +97,7 @@
 | R1-01 | 动态客户端注册 DCR（RFC 7591）+ 初始访问令牌策略 | 已实现：`POST /t/{tenant}/oauth2/register`（RFC 7591 元数据校验、公开/机密客户端、审计事件）；租户级 `dcr_require_initial_access_token` 开关、生产环境强制管理令牌、`usage.max_clients` 客户端配额均已落地。M2 计划 | P0 | 匿名/受控自助注册→立即完成 code 流程；负向：无效 redirect_uri、超配额注册被拒 |
 | R1-02 | Device Authorization Grant（RFC 8628） | 已实现：`POST /t/{tenant}/oauth2/device_authorization`、`/device/verify`（含 `/oauth2/device/verify` 别名），token 端点支持 `urn:ietf:params:oauth:grant-type:device_code`，含 `slow_down`/`authorization_pending`/`access_denied`/`expired_token`/单次兑换与跨客户端校验。M2 计划 | P0 | 无浏览器设备发起→用户侧批准→设备拿到 token；负向：过期/拒绝/慢速轮询 `slow_down` |
 | R1-03 | front-channel logout：实现或撤销虚标 | **已实现（撤销虚标路线）**：`discovery.rs` 现返回 `frontchannel_logout_supported:false` 与 `frontchannel_logout_session_supported:false`，并有断言用例锁定该值，声明与实际行为一致 | P0(缺陷) | 若实现：RP 注册 uri→登出时 iframe 触发；若撤销：discovery 改 false 且契约同步。负向：未注册 uri 的 RP 不产生悬挂 iframe。**已关闭** |
-| R1-04 | back-channel logout（OIDC Back-Channel Logout 1.0） | 不存在（全库无 `backchannel_logout_uri`） | P1 | 登出→向已注册 RP 推送 logout token；负向：重放/错 aud 的 logout token 被拒 |
+| R1-04 | back-channel logout（OIDC Back-Channel Logout 1.0） | **已实现**。`tenant_75` 建 `tenant.client_backchannel_logout`（**独立表而非 `clients` 的列**：客户端行在请求路径上每个请求都读，而只有 logout 需要的字段不该跟着走；顺带让「哪些应用可以被回调」成为 schema 直接回答的问题）。端点作为客户端元数据在 `POST/PATCH /v1/clients` 上登记：必须是绝对 http(s)、**不得带 fragment**（token 是 POST 的，fragment 永远不会发给服务器，带上等于静默不投递）；PATCH 里**空串表示清除**、字段缺省表示不动（两者语义不同，否则一次改名会把 back-channel 悄悄关掉）。登出时 `protocol.rs` 用租户签名密钥铸一枚 JWT 并 **fire-and-forget** POST 到端点：本地登出已经发生，RP 宕机或迟缓不得让它等待或失败。**应用解析有两级**：请求里的 `client_id`／`id_token_hint`，都缺席时回落到**建立该会话的 client**——否则用户从账户页点登出就会把所有 RP 留在已失效的会话上。**一次会话结束只发一枚**：只有 `revoke_session` 真撤销了才走到这里，重复登出不会成为投递放大器。**实机验证（HK，18 项断言全过）**：创建带端点的客户端 201 且端点回读；相对 URI / 带 fragment 的 URI 各 400；登录→end-session 200→接收端收到 `logout_token`；解码后 `aud`=该 client、`iss`=租户 issuer、`sid`/`sub`/`jti` 齐备、`events` 含 `http://schemas.openid.net/event/backchannel-logout`、`exp-iat=120s`、**不含 `nonce`/`at_hash`/`email`**（RP 可以据此拒收一枚被拿来冒充 id_token 的令牌）；负向：同一会话重复登出**不再投递**、未登记端点的应用**不投递**。已知边界：DCR 匿名注册暂不接受该字段（需先有端点才有意义，而匿名注册者连客户端都存在后才被人工审核）；SAML/OIDC 上游的连接器不在本条范围内 | P1 | 登出→向已注册 RP 推送 logout token；负向：重放/错 aud 的 logout token 被拒 |
 | R1-05 | step-up 认证：`acr_values`/`acr`/`amr` 声明与重认证 | 全库无 acr/amr；仅 `prompt=login`/`max_age` | P1 | RP 请求高 acr→强制重认证/MFA；token 携带实际 acr/amr；负向：低 acr 会话访问高 acr 资源被拒 |
 | R1-06 | 签名密钥自动轮换（JWKS kid 版本化+重叠期） | 已实现（`tenant_58`、`GET /v1/signing-keys`、`POST /v1/signing-keys/rotate`、`POST/DELETE /v1/signing-keys/{key}/retire`、多实例 DB active check 与可选 `MONACA_SIGNING_KEY_TTL_SECS`） | P0 | 轮换后旧 kid 在重叠期内仍可验签、新 token 用新 kid；负向：重叠期外旧 kid 验签失败 |
 | R1-07 | JAR / request object（RFC 9101） | 不存在（`request_uri` 仅供 PAR） | P2 | 签名 request object 被解析且参数以 object 为准；负向：篡改/错 alg 被拒 |
