@@ -3789,6 +3789,27 @@ async fn end_session_core(
         if let Err(err) = state.audit_tenant(&tenant, &event).await {
             tracing::warn!(%err, "could not append session.logout audit event");
         }
+
+        // R1-04. Fire and forget: the local logout has already happened, and a relying party that
+        // is down or slow must not delay it, fail it, or make the user's browser wait. Only a
+        // session that was actually revoked reaches here, so a repeated logout of an ended session
+        // sends nothing — a logout endpoint must not become a delivery amplifier.
+        if let Some(client_row) = client.as_ref() {
+            let state = Arc::clone(&state);
+            let tenant = tenant.clone();
+            let client_row = client_row.clone();
+            let account = row.account_id;
+            tokio::spawn(async move {
+                crate::backchannel::deliver_logout_token(
+                    state,
+                    tenant,
+                    client_row,
+                    account,
+                    session_id,
+                )
+                .await;
+            });
+        }
     }
 
     let mut response = match redirect_to {

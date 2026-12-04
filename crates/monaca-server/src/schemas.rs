@@ -83,6 +83,8 @@ pub struct ClientView {
     pub redirect_uris: Vec<String>,
     /// RP-initiated-logout targets.
     pub post_logout_redirect_uris: Vec<String>,
+    /// Where a back-channel logout token is POSTed, or `null` when the application has no endpoint.
+    pub backchannel_logout_uri: Option<String>,
     /// Browser origins allowed to call the protocol endpoints.
     pub cors_allowed_origins: Vec<String>,
     /// Application CSS, or `null`.
@@ -112,6 +114,8 @@ pub struct CreatedClientView {
     pub redirect_uris: Vec<String>,
     /// RP-initiated-logout targets.
     pub post_logout_redirect_uris: Vec<String>,
+    /// Where a back-channel logout token is POSTed, or `null` when the application has no endpoint.
+    pub backchannel_logout_uri: Option<String>,
     /// Browser origins allowed to call the protocol endpoints.
     pub cors_allowed_origins: Vec<String>,
     /// Application CSS, or `null`.
@@ -137,6 +141,7 @@ impl CreatedClientView {
             scopes: client.scopes,
             redirect_uris: client.redirect_uris,
             post_logout_redirect_uris: client.post_logout_redirect_uris,
+            backchannel_logout_uri: client.backchannel_logout_uri,
             cors_allowed_origins: client.cors_allowed_origins,
             custom_css: client.custom_css,
             is_third_party: client.is_third_party,

@@ -9,6 +9,7 @@
 
 mod account;
 mod account_bulk;
+mod backchannel;
 mod agent_grants;
 mod api_keys;
 mod audit_export;

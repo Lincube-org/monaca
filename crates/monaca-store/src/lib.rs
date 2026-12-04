@@ -18,6 +18,7 @@
 //! `t<tshort>_o<oshort>`, each validated against the contract's character class before use.
 
 mod account_bulk;
+mod backchannel;
 mod custom_fields;
 mod domains;
 mod ldap_connectors;

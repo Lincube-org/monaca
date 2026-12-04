@@ -45,6 +45,9 @@ pub struct CreateClientBody {
     /// Browser origins that may call the tenant's protocol endpoints from this application.
     #[serde(default)]
     pub cors_allowed_origins: Vec<String>,
+    /// Where a back-channel logout token is POSTed (R1-04). Absolute http(s), no fragment.
+    #[serde(default)]
+    pub backchannel_logout_uri: Option<String>,
     /// A third-party application must show the consent screen.
     #[serde(default)]
     pub is_third_party: bool,
@@ -61,6 +64,9 @@ pub struct CreateClientBody {
 pub struct UpdateClientBody {
     /// New display name.
     pub name: Option<String>,
+    /// Replacement back-channel logout URI; the empty string clears it (R1-04).
+    #[serde(default)]
+    pub backchannel_logout_uri: Option<String>,
     /// Replacement redirect URIs (an empty array clears them).
     pub redirect_uris: Option<Vec<String>>,
     /// Replacement RP-initiated-logout targets.
@@ -129,6 +135,12 @@ pub async fn create_client(
     let post_logout_redirect_uris =
         normalise_uris(&body.post_logout_redirect_uris, "post_logout_redirect_uris")?;
     let cors_allowed_origins = normalise_origins(&body.cors_allowed_origins)?;
+    let backchannel_logout = body
+        .backchannel_logout_uri
+        .as_deref()
+        .map(normalise_backchannel_uri)
+        .transpose()?
+        .flatten();
     let custom_css = match body.custom_css.as_deref() {
         Some(css) => {
             let css = css.trim();
@@ -156,6 +168,16 @@ pub async fn create_client(
         )
         .await?;
 
+    // R1-04. Written after the row exists because the endpoint is keyed by the client's row id:
+    // a client created without one can still be given one later, and a URI without a client would
+    // be an endpoint nothing could ever be logged out of.
+    if let Some(uri) = backchannel_logout.as_deref() {
+        state
+            .store
+            .set_client_backchannel_logout(&tenant, row.id, Some(uri))
+            .await?;
+    }
+
     let event = AuditEvent {
         id: EventId::new(),
         at: state.now(),
@@ -179,7 +201,12 @@ pub async fn create_client(
         tracing::warn!(%err, "could not append client.created audit event");
     }
 
-    let view = client_json(&row, &redirect_uris, &post_logout_redirect_uris);
+    let view = client_json(
+        &row,
+        &redirect_uris,
+        &post_logout_redirect_uris,
+        backchannel_logout.as_deref(),
+    );
     let created = CreatedClientView::from_view(view, secret.map(|(secret, _)| secret));
     Ok((StatusCode::CREATED, Json(created)).into_response())
 }
@@ -200,8 +227,14 @@ pub async fn list_clients(
     let rows = state.store.clients(&tenant).await?;
     let mut items = Vec::with_capacity(rows.len());
     for row in &rows {
-        let (redirect_uris, post_logout) = registered_uris(&state, &tenant, row).await?;
-        items.push(client_json(row, &redirect_uris, &post_logout));
+        let (redirect_uris, post_logout, backchannel) =
+            registered_uris(&state, &tenant, row).await?;
+        items.push(client_json(
+            row,
+            &redirect_uris,
+            &post_logout,
+            backchannel.as_deref(),
+        ));
     }
     Ok(Json(ClientList { items, next: None }))
 }
@@ -225,8 +258,13 @@ pub async fn get_client(
 ) -> Result<Json<ClientView>, ApiError> {
     let (tenant, _) = authorize_admin_read(&state, &headers).await?;
     let row = load_client(&state, &tenant, &client).await?;
-    let (redirect_uris, post_logout) = registered_uris(&state, &tenant, &row).await?;
-    Ok(Json(client_json(&row, &redirect_uris, &post_logout)))
+    let (redirect_uris, post_logout, backchannel) = registered_uris(&state, &tenant, &row).await?;
+    Ok(Json(client_json(
+        &row,
+        &redirect_uris,
+        &post_logout,
+        backchannel.as_deref(),
+    )))
 }
 
 /// `PATCH /v1/clients/{client}` — rename it or replace its URIs, scopes or consent policy.
@@ -304,6 +342,17 @@ pub async fn update_client(
         return Err(ApiError::not_found("client"));
     }
 
+    // R1-04: absent leaves the endpoint alone, an empty string removes it. "Absent" and "empty"
+    // must not mean the same thing here, or a PATCH that renames an application would silently
+    // stop its back-channel logout.
+    if let Some(raw) = body.backchannel_logout_uri.as_deref() {
+        let uri = normalise_backchannel_uri(raw)?;
+        state
+            .store
+            .set_client_backchannel_logout(&tenant, row.id, uri.as_deref())
+            .await?;
+    }
+
     let event = AuditEvent {
         id: EventId::new(),
         at: state.now(),
@@ -323,11 +372,13 @@ pub async fn update_client(
     }
 
     let updated = load_client(&state, &tenant, &client).await?;
-    let (stored_redirects, stored_post_logout) = registered_uris(&state, &tenant, &updated).await?;
+    let (stored_redirects, stored_post_logout, stored_backchannel) =
+        registered_uris(&state, &tenant, &updated).await?;
     Ok(Json(client_json(
         &updated,
         &stored_redirects,
         &stored_post_logout,
+        stored_backchannel.as_deref(),
     )))
 }
 
@@ -443,13 +494,19 @@ async fn registered_uris(
     state: &AppState,
     tenant: &TenantRow,
     row: &ClientRow,
-) -> Result<(Vec<String>, Vec<String>), ApiError> {
+) -> Result<(Vec<String>, Vec<String>, Option<String>), ApiError> {
     let redirect_uris = state.store.client_redirect_uris(tenant, row.id).await?;
     let post_logout = state.store.client_post_logout_uris(tenant, row.id).await?;
-    Ok((redirect_uris, post_logout))
+    let backchannel = state.store.client_backchannel_logout(tenant, row.id).await?;
+    Ok((redirect_uris, post_logout, backchannel))
 }
 
-fn client_json(row: &ClientRow, redirect_uris: &[String], post_logout: &[String]) -> ClientView {
+fn client_json(
+    row: &ClientRow,
+    redirect_uris: &[String],
+    post_logout: &[String],
+    backchannel: Option<&str>,
+) -> ClientView {
     ClientView {
         id: ClientId::from_uuid(row.id).to_typed_string(),
         client_id: row.client_id.clone(),
@@ -459,11 +516,38 @@ fn client_json(row: &ClientRow, redirect_uris: &[String], post_logout: &[String]
         scopes: row.scopes.clone(),
         redirect_uris: redirect_uris.to_vec(),
         post_logout_redirect_uris: post_logout.to_vec(),
+        backchannel_logout_uri: backchannel.map(str::to_owned),
         cors_allowed_origins: row.cors_allowed_origins.clone(),
         custom_css: row.custom_css.clone(),
         is_third_party: row.is_third_party,
         created_at: ts(row.created_at),
     }
+}
+
+/// Validate a back-channel logout URI — R1-04.
+///
+/// The empty string means "remove the endpoint", so this returns `Ok(None)` for it rather than an
+/// error: an operator clearing a field should not have to send `null` and hope. A fragment is
+/// refused because the token is POSTed to this URL — a fragment is never sent to a server, so a URI
+/// carrying one would silently deliver nothing.
+fn normalise_backchannel_uri(raw: &str) -> Result<Option<String>, ApiError> {
+    let uri = raw.trim();
+    if uri.is_empty() {
+        return Ok(None);
+    }
+    if !is_absolute_http_url(uri) {
+        return Err(ApiError::problem(
+            kinds::INVALID_REQUEST,
+            "backchannel_logout_uri must be an absolute http(s) URL",
+        ));
+    }
+    if uri.contains('#') {
+        return Err(ApiError::problem(
+            kinds::INVALID_REQUEST,
+            "backchannel_logout_uri must not carry a fragment: the token is POSTed, and a fragment is never sent to a server",
+        ));
+    }
+    Ok(Some(uri.to_owned()))
 }
 
 /// The protocol id rule: lowercase, digits and `-`, 2–32 characters.
