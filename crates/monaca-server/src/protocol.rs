@@ -4036,15 +4036,51 @@ pub async fn token(
         .map(|(_, secret)| secret.clone())
         .or_else(|| request.client_secret.clone());
 
-    authenticate_client(
-        &state,
-        &tenant,
-        &client,
-        secret.as_deref(),
-        request.client_assertion.as_deref(),
-        &endpoint,
-    )
-    .await?;
+    // mTLS: the certificate was verified by the TLS terminator, which forwards its SHA-256. The
+    // fingerprint must equal the pinned one exactly — a client that presented some other
+    // certificate is a different client, however valid that certificate is. No secret is involved,
+    // so this is checked here rather than in `authenticate_client`, which never sees headers.
+    let tls_authenticated = if client.token_auth_method == "tls_client_auth" {
+        let presented = headers
+            .get("x-client-cert-sha256")
+            .and_then(|value| value.to_str().ok())
+            .map(|value| value.trim().to_ascii_lowercase())
+            .filter(|value| !value.is_empty());
+        let pinned = client
+            .tls_client_cert_sha256
+            .as_deref()
+            .map(|value| value.trim().to_ascii_lowercase())
+            .filter(|value| !value.is_empty())
+            .ok_or_else(|| {
+                ApiError::token(
+                    TokenErrorCode::InvalidClient,
+                    "this client has no TLS certificate registered",
+                )
+            })?;
+        match presented {
+            Some(value) if value == pinned => true,
+            _ => {
+                return Err(ApiError::token(
+                    TokenErrorCode::InvalidClient,
+                    "the presented TLS certificate does not match the registered one",
+                ));
+            }
+        }
+    } else {
+        false
+    };
+
+    if !tls_authenticated {
+        authenticate_client(
+            &state,
+            &tenant,
+            &client,
+            secret.as_deref(),
+            request.client_assertion.as_deref(),
+            &endpoint,
+        )
+        .await?;
+    }
 
     // After the caller is known to be the client, so an unauthenticated request cannot burn a
     // proof's `jti`.
@@ -5613,6 +5649,12 @@ pub(crate) async fn authenticate_client(
             })?;
             check_secret(state, client, secret).await
         }
+        // Reaching this arm means the caller never carried a certificate: the token endpoint
+        // performs the mTLS check itself, because the fingerprint arrives in a header it alone has.
+        "tls_client_auth" => Err(ApiError::token(
+            TokenErrorCode::InvalidClient,
+            "this client authenticates with a TLS certificate",
+        )),
         "private_key_jwt" => {
             let assertion = client_assertion.ok_or_else(|| {
                 ApiError::token(
