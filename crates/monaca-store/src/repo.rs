@@ -967,6 +967,8 @@ pub struct ClientRow {
     pub token_auth_method: String,
     /// Registered public keys for `private_key_jwt`.
     pub jwks: Option<Value>,
+    /// Pinned SHA-256 of the client's TLS certificate, when it authenticates with mTLS (R1-08).
+    pub tls_client_cert_sha256: Option<String>,
     /// Application-specific CSS for the hosted page; falls back to the tenant's.
     pub custom_css: Option<String>,
     /// Browser origins allowed to read this application's protocol responses.
@@ -5367,6 +5369,7 @@ impl Store {
         let pool = self.tenant_pool(&tenant.db_name).await?;
         Ok(sqlx::query_as::<_, ClientRow>(
             "SELECT id, client_id, name, kind, secret_hash, token_auth_method, jwks, custom_css,
+                    tls_client_cert_sha256,
                     cors_allowed_origins, scopes, is_third_party, created_at
              FROM tenant.clients WHERE client_id = $1",
         )
@@ -5384,6 +5387,7 @@ impl Store {
         let pool = self.tenant_pool(&tenant.db_name).await?;
         Ok(sqlx::query_as::<_, ClientRow>(
             "SELECT id, client_id, name, kind, secret_hash, token_auth_method, jwks, custom_css,
+                    tls_client_cert_sha256,
                     cors_allowed_origins, scopes, is_third_party, created_at
              FROM tenant.clients WHERE id = $1",
         )
@@ -5480,6 +5484,7 @@ impl Store {
         let pool = self.tenant_pool(&tenant.db_name).await?;
         Ok(sqlx::query_as::<_, ClientRow>(
             "SELECT id, client_id, name, kind, secret_hash, token_auth_method, jwks, custom_css,
+                    tls_client_cert_sha256,
                     cors_allowed_origins, scopes, is_third_party, created_at
              FROM tenant.clients ORDER BY client_id",
         )
