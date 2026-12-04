@@ -99,7 +99,20 @@ pub async fn create_workload_trust(
             },
         )
         .await
-        .map_err(|err| ApiError::internal(format!("workload trust: {err}")))?;
+        .map_err(|err| {
+            // The schema's UNIQUE (issuer, audience) is the authority on duplicates, so the
+            // constraint name is what distinguishes "already registered" from a real failure.
+            let text = err.to_string();
+            if text.contains("workload_trust_issuer_audience_key") || text.contains("duplicate key")
+            {
+                ApiError::problem(
+                    kinds::CONFLICT,
+                    "this issuer and audience are already registered",
+                )
+            } else {
+                ApiError::internal(format!("workload trust: {text}"))
+            }
+        })?;
     Ok((StatusCode::CREATED, Json(trust_json(&row))).into_response())
 }
 
