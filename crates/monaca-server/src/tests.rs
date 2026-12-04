@@ -1071,3 +1071,216 @@ async fn readyz_answers_200_when_database_is_reachable() {
         serde_json::json!({"status": "ready", "db": "ok"})
     );
 }
+
+/// R3-01 / ADR-0007: a SCIM Groups round trip must preserve membership on the list path, and a
+/// key without an organisation must be refused rather than silently choosing one.
+///
+/// The first assertion is the important one: creating a group with a member and then listing it
+/// used to render `members: []`, which makes every IdP reconciliation sweep believe the group is
+/// empty. The negative assertion proves the org binding is enforced, not merely documented.
+#[tokio::test]
+async fn r3_01_scim_groups_round_trip_members_and_unbound_key_refusal() {
+    use monaca_types::TypedId as _;
+
+    let Some((state, tenant, org, admin, admin_token)) = setup_db_env("scimgrp").await else {
+        return;
+    };
+    let router = crate::routes::router(state.clone());
+    let account_id = admin.account_id().to_typed_string();
+    let org_id = org.org_id().to_typed_string();
+
+    let create_key = |name: &str, org: Option<String>| {
+        // `monaca:admin` is universal for a signed-in tenant administrator, so the key's scope
+        // ceiling is valid without needing a per-tenant role that the scratch tenant never seeds.
+        let mut body = serde_json::json!({
+            "name": name,
+            "scopes": ["monaca:admin"],
+            "access": "full",
+        });
+        if let Some(org) = org {
+            body["org"] = serde_json::Value::String(org);
+        }
+        body.to_string()
+    };
+
+    let bound_response = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/v1/api-keys")
+                .header("authorization", format!("Bearer {admin_token}"))
+                .header("content-type", "application/json")
+                .body(Body::from(create_key("scim-groups", Some(org_id.clone()))))
+                .expect("request"),
+        )
+        .await
+        .expect("router responds");
+    assert_eq!(bound_response.status(), StatusCode::CREATED);
+    let bound_body = json_body(bound_response).await;
+    let bound_key = bound_body["key"]
+        .as_str()
+        .expect("the one-time credential is named `key`")
+        .to_owned();
+
+    let group_body = serde_json::json!({
+        "displayName": "Engineering",
+        "members": [{ "value": account_id }]
+    })
+    .to_string();
+    let create_response = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!("/t/{}/scim/v2/Groups", tenant.slug))
+                .header("authorization", format!("Bearer {bound_key}"))
+                .header("content-type", "application/scim+json")
+                .body(Body::from(group_body))
+                .expect("request"),
+        )
+        .await
+        .expect("router responds");
+    let create_status = create_response.status();
+    let created = json_body(create_response).await;
+    assert_eq!(create_status, StatusCode::CREATED, "body = {created}");
+    assert_eq!(created["members"][0]["value"], account_id);
+    assert!(
+        created["members"][0].get("display").is_none(),
+        "an empty display name must be omitted, not serialized as a blank field"
+    );
+    let group_id = created["id"].as_str().expect("group id").to_owned();
+
+    let list_response = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(format!("/t/{}/scim/v2/Groups", tenant.slug))
+                .header("authorization", format!("Bearer {bound_key}"))
+                .body(Body::empty())
+                .expect("request"),
+        )
+        .await
+        .expect("router responds");
+    assert_eq!(list_response.status(), StatusCode::OK);
+    let list = json_body(list_response).await;
+    assert_eq!(list["totalResults"], 1);
+    let listed = list["Resources"]
+        .as_array()
+        .expect("Resources is an array")
+        .iter()
+        .find(|group| group["id"] == group_id)
+        .expect("the created group is listed");
+    assert_eq!(
+        listed["members"][0]["value"], account_id,
+        "the list response must carry membership, or an IdP sees every group as empty"
+    );
+
+    let unbound_response = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/v1/api-keys")
+                .header("authorization", format!("Bearer {admin_token}"))
+                .header("content-type", "application/json")
+                .body(Body::from(create_key("scim-groups-unbound", None)))
+                .expect("request"),
+        )
+        .await
+        .expect("router responds");
+    assert_eq!(unbound_response.status(), StatusCode::CREATED);
+    let unbound_body = json_body(unbound_response).await;
+    let unbound_key = unbound_body["key"].as_str().expect("key").to_owned();
+
+    let refused = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!("/t/{}/scim/v2/Groups", tenant.slug))
+                .header("authorization", format!("Bearer {unbound_key}"))
+                .header("content-type", "application/scim+json")
+                .body(Body::from(r#"{"displayName":"Wrong org"}"#))
+                .expect("request"),
+        )
+        .await
+        .expect("router responds");
+    assert_eq!(refused.status(), StatusCode::BAD_REQUEST);
+    let refusal = json_body(refused).await;
+    assert!(
+        refusal["detail"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("not bound to an organisation"),
+        "the refusal must say why, got {refusal}"
+    );
+
+    let delete_response = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("DELETE")
+                .uri(format!("/t/{}/scim/v2/Groups/{group_id}", tenant.slug))
+                .header("authorization", format!("Bearer {bound_key}"))
+                .body(Body::empty())
+                .expect("request"),
+        )
+        .await
+        .expect("router responds");
+    assert_eq!(delete_response.status(), StatusCode::NO_CONTENT);
+
+    let empty_response = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(format!("/t/{}/scim/v2/Groups", tenant.slug))
+                .header("authorization", format!("Bearer {bound_key}"))
+                .body(Body::empty())
+                .expect("request"),
+        )
+        .await
+        .expect("router responds");
+    let empty = json_body(empty_response).await;
+    assert_eq!(empty["totalResults"], 0);
+    assert_eq!(empty["Resources"].as_array().map(Vec::len), Some(0));
+
+    // A stale member id must refuse the whole create. Otherwise the group is committed and the
+    // IdP's retry gets a 409 for a group it cannot complete, requiring manual repair.
+    let missing_member = monaca_types::AccountId::new().to_typed_string();
+    let partial = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!("/t/{}/scim/v2/Groups", tenant.slug))
+                .header("authorization", format!("Bearer {bound_key}"))
+                .header("content-type", "application/scim+json")
+                .body(Body::from(
+                    serde_json::json!({
+                        "displayName": "Partial",
+                        "members": [{ "value": missing_member }]
+                    })
+                    .to_string(),
+                ))
+                .expect("request"),
+        )
+        .await
+        .expect("router responds");
+    assert_eq!(partial.status(), StatusCode::BAD_REQUEST);
+    let after_partial = router
+        .oneshot(
+            Request::builder()
+                .uri(format!("/t/{}/scim/v2/Groups", tenant.slug))
+                .header("authorization", format!("Bearer {bound_key}"))
+                .body(Body::empty())
+                .expect("request"),
+        )
+        .await
+        .expect("router responds");
+    let after_partial = json_body(after_partial).await;
+    assert_eq!(
+        after_partial["totalResults"], 0,
+        "a rejected member must roll back the group creation, got {after_partial}"
+    );
+}

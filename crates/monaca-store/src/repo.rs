@@ -8387,6 +8387,46 @@ impl Store {
         Ok(row)
     }
 
+    /// Create a group and all of its memberships in one transaction.
+    ///
+    /// SCIM create carries both the group and its members in one request. Committing the group
+    /// before validating every member leaves a half-created group behind when a member id is
+    /// stale; the IdP then retries and gets a 409 for a group it cannot see as complete. One
+    /// transaction makes the request atomic, and `ON CONFLICT DO NOTHING` keeps duplicate member
+    /// entries idempotent rather than turning a harmless duplicate into a 500.
+    pub async fn create_group_with_members(
+        &self,
+        tenant: &TenantRow,
+        org: &OrgRow,
+        name: &str,
+        display_name: &str,
+        member_ids: &[Uuid],
+    ) -> Result<GroupRow, StoreError> {
+        let mut tx = self.begin_org(&org.ctx(tenant)).await?;
+        let row = sqlx::query_as::<_, GroupRow>(
+            "INSERT INTO groups (id, name, display_name) VALUES ($1,$2,$3)
+             RETURNING id, name, display_name, created_at",
+        )
+        .bind(Uuid::now_v7())
+        .bind(name)
+        .bind(display_name)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(|err| unique_conflict(err, "group"))?;
+        for account_id in member_ids {
+            sqlx::query(
+                "INSERT INTO group_members (group_id, account_id) VALUES ($1,$2)
+                 ON CONFLICT (group_id, account_id) DO NOTHING",
+            )
+            .bind(row.id)
+            .bind(account_id)
+            .execute(&mut *tx)
+            .await?;
+        }
+        tx.commit().await?;
+        Ok(row)
+    }
+
     /// Every group in one organisation, by name.
     pub async fn groups(&self, tenant: &TenantRow, org: &OrgRow) -> Result<Vec<GroupRow>, StoreError> {
         let mut tx = self.begin_org(&org.ctx(tenant)).await?;
@@ -8413,6 +8453,26 @@ impl Store {
             .await?;
         tx.commit().await?;
         Ok(result.rows_affected() > 0)
+    }
+
+    /// Whether an account is a member of this organisation.
+    ///
+    /// SCIM members are account ids supplied by the IdP. Checking before the create transaction
+    /// turns a stale id into a useful 400 instead of a foreign-key failure rendered as a 500.
+    pub async fn account_is_org_member(
+        &self,
+        tenant: &TenantRow,
+        org: &OrgRow,
+        account_id: Uuid,
+    ) -> Result<bool, StoreError> {
+        let mut tx = self.begin_org(&org.ctx(tenant)).await?;
+        let (exists,): (bool,) =
+            sqlx::query_as("SELECT EXISTS (SELECT 1 FROM members WHERE account_id = $1)")
+                .bind(account_id)
+                .fetch_one(&mut *tx)
+                .await?;
+        tx.rollback().await?;
+        Ok(exists)
     }
 
     /// Add a member. Returns false when the account is already in the group.

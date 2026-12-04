@@ -801,16 +801,28 @@ pub async fn list_scim_groups(
 ) -> Result<Response, ApiError> {
     let (tenant, org) = scim_org(&state, &headers, &slug).await?;
     let groups = state.store.groups(&tenant, &org).await?;
-    let resources: Vec<Value> = groups
-        .iter()
-        .map(|group| {
-            group_resource(
-                &monaca_types::GroupId::from_uuid(group.id).to_typed_string(),
-                &group.name,
-                &[],
-            )
-        })
-        .collect();
+    let mut resources = Vec::with_capacity(groups.len());
+    for group in groups {
+        // A SCIM list is how an IdP reconciles membership. Omitting `members` here makes every
+        // group look empty, so the connector either removes everybody or re-adds them on every
+        // sweep. Read membership from `group_members`; an empty group then legitimately omits
+        // the attribute (ADR-0007 §5).
+        let member_ids = state.store.group_members(&tenant, &org, group.id).await?;
+        let members: Vec<(String, String)> = member_ids
+            .into_iter()
+            .map(|id| {
+                (
+                    monaca_types::AccountId::from_uuid(id).to_typed_string(),
+                    String::new(),
+                )
+            })
+            .collect();
+        resources.push(group_resource(
+            &monaca_types::GroupId::from_uuid(group.id).to_typed_string(),
+            &group.name,
+            &members,
+        ));
+    }
     let total = resources.len();
     Ok(axum::Json(list_response(resources, total, 1)).into_response())
 }
@@ -834,23 +846,37 @@ pub async fn create_scim_group(
     Json(body): Json<Value>,
 ) -> Result<Response, ApiError> {
     let (tenant, org) = scim_org(&state, &headers, &slug).await?;
-    let input = parse_group_create(&body).map_err(|error| {
-        ApiError::problem(crate::error::kinds::INVALID_REQUEST, error.detail)
-    })?;
-    let group = state
-        .store
-        .create_group(&tenant, &org, &input.display_name, "")
-        .await?;
+    let input = parse_group_create(&body)
+        .map_err(|error| ApiError::problem(crate::error::kinds::INVALID_REQUEST, error.detail))?;
+    // Validate every member before creating anything. A stale member id must not leave a group
+    // behind that the IdP cannot complete on retry (the retry would hit the name conflict).
+    let mut member_ids = Vec::new();
     let mut members = Vec::new();
+    let mut seen = std::collections::HashSet::new();
     for member in input.member_ids.unwrap_or_default() {
-        let account = monaca_types::AccountId::parse(&member)
-            .map_err(|_| ApiError::problem(crate::error::kinds::INVALID_REQUEST, "not an account id"))?;
-        state
+        let account = monaca_types::AccountId::parse(&member).map_err(|_| {
+            ApiError::problem(crate::error::kinds::INVALID_REQUEST, "not an account id")
+        })?;
+        if !seen.insert(account.uuid()) {
+            continue;
+        }
+        if !state
             .store
-            .add_group_member(&tenant, &org, group.id, account.uuid())
-            .await?;
+            .account_is_org_member(&tenant, &org, account.uuid())
+            .await?
+        {
+            return Err(ApiError::problem(
+                crate::error::kinds::INVALID_REQUEST,
+                format!("member `{member}` is not in this organisation"),
+            ));
+        }
+        member_ids.push(account.uuid());
         members.push((account.to_typed_string(), String::new()));
     }
+    let group = state
+        .store
+        .create_group_with_members(&tenant, &org, &input.display_name, "", &member_ids)
+        .await?;
     let resource = group_resource(
         &monaca_types::GroupId::from_uuid(group.id).to_typed_string(),
         &group.name,
@@ -1187,10 +1213,20 @@ pub fn group_resource(id: &str, display_name: &str, members: &[(String, String)]
         },
     });
     if !members.is_empty() {
-        resource["members"] = json!(members
-            .iter()
-            .map(|(value, display)| json!({ "value": value, "display": display }))
-            .collect::<Vec<_>>());
+        resource["members"] = json!(
+            members
+                .iter()
+                .map(|(value, display)| {
+                    let mut member = json!({ "value": value });
+                    // `display` is optional in RFC 7643 §4.1.2. An empty string is not an absent
+                    // value: IdPs treat it as a populated but blank display name.
+                    if !display.is_empty() {
+                        member["display"] = json!(display);
+                    }
+                    member
+                })
+                .collect::<Vec<_>>()
+        );
     }
     resource
 }
@@ -1253,5 +1289,16 @@ mod group_mapping_tests {
         let resource = group_resource("grp_1", "Eng", &members);
         assert_eq!(resource["members"][0]["value"], "acc_1");
         assert_eq!(resource["members"][0]["display"], "A");
+    }
+
+    #[test]
+    fn the_group_resource_omits_an_empty_member_display() {
+        let members = vec![("acc_1".to_owned(), String::new())];
+        let resource = group_resource("grp_1", "Eng", &members);
+        assert_eq!(resource["members"][0]["value"], "acc_1");
+        assert!(
+            resource["members"][0].get("display").is_none(),
+            "an empty display must be omitted, not serialized as a blank field"
+        );
     }
 }

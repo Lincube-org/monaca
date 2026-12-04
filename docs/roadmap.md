@@ -2022,6 +2022,24 @@ the administrator pasted it, so metadata signing is not verified.
   and R10-02, R6-03, R6-01, R6-02, R6-04, R6-05, R8-08, R11-02 and R13-03 closed in this batch,
   and R10-01 partial, the table stands at 36/77 implemented.
 
+- **R3-01 closed: SCIM Groups now round-trip membership (39/77).** SCIM `Users` was already verified;
+  the remaining `Groups` surface had a defect that only a real request exposed: `GET /Groups` rendered
+  `members` as an empty array even after a group was created with a member. An IdP reconciling from
+  that list would see every group as empty and either remove its members or re-add them on every
+  sweep. The list path now reads `group_members` per group, and group creation validates every member
+  and writes the group plus memberships in one transaction, so a stale member id returns `400`
+  without leaving a half-created group behind. Empty member `display` values are omitted per RFC
+  7643 §4.1.2.
+
+  Evidence: a DB-backed round-trip test asserts that POST response and GET list both carry the member,
+  that an unbound key is refused with `400`, and that a rejected member leaves no group; 36 SCIM tests
+  pass. The final real-HTTP script exercises 17 checks, including `401` without a key, `401` under the
+  wrong tenant slug, `400` for a misspelled or unbound group, `409` for a duplicate, `204` on delete,
+  and `404` on a repeated delete. `docs/requirements.md` now stands at **39/77 implemented** with no
+  partial row. Known follow-ups are recorded in the row: the existing `management:full` key scope is
+  still used instead of ADR-0007's `scim:users`, SCIM errors are still problem+json, and
+  `source=scim` for externally owned accounts remains undecided.
+
 ## Not in these batches
 
 Consent/interaction storage beyond the three state tables, Redis-backed rate limiting (the

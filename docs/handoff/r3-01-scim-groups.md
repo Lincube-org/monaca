@@ -1,9 +1,16 @@
-# Handoff: finish SCIM Groups (R3-01)
+# Handoff: SCIM Groups (R3-01) — closed
 
-- **Status:** SCIM `Users` is complete and verified. SCIM `Groups` has its decision made and its
-  mapping layer written; the routes are not.
-- **Decision:** ADR-0007 option 1 — a SCIM API key is bound to **one organisation**. Reversible while
-  no Groups route has shipped.
+- **Status:** Complete and verified over real HTTP. `docs/requirements.md` counts R3-01 as done;
+  the table stands at 39/77 with no partial row.
+- **Decision:** ADR-0007 option 1 — a SCIM API key is bound to **one organisation**. Shipped in
+  `tenant_71.sql`; a Groups request with an unbound key is `400`.
+- **Fixed while verifying:** `GET /Groups` used to render `members` as an empty array regardless of
+  stored membership. It now reads `group_members` for each group. Group creation validates every
+  member first and writes the group plus memberships in one transaction, so a stale member id cannot
+  leave a half-created group.
+- **Evidence:** `r3_01_scim_groups_round_trip_members_and_unbound_key_refusal` (DB-backed) plus 36
+  SCIM tests pass; `scim-groups-final-e2e.sh` covers 17 HTTP assertions (401/400/409/204/404 and the
+  member round trip). The sections below are retained as the original implementation plan.
 
 ## What exists
 
