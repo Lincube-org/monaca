@@ -39,6 +39,8 @@ pub struct AuthorizeParams {
     pub prompt: Option<String>,
     /// OpenID Connect Core §3.1.2.1: the maximum age of the authentication, in seconds.
     pub max_age: Option<String>,
+    /// OpenID Connect Core §3.1.2.1: the authentication context the client requires.
+    pub acr_values: Option<String>,
     /// RFC 9126: a pushed request to redeem instead of the inline parameters.
     pub request_uri: Option<String>,
     /// RFC 9449 §10: the JWK thumbprint the authorization code is bound to.
@@ -70,6 +72,8 @@ pub struct AuthorizeRequest {
     pub prompt: Vec<String>,
     /// The maximum acceptable age of the authentication, in seconds.
     pub max_age: Option<i64>,
+    /// The highest `acr_values` member the client asked for (`1` or `2`), when it asked.
+    pub acr_values: Option<String>,
     /// RFC 9449 §10 key binding.
     pub dpop_jkt: Option<String>,
 }
@@ -167,6 +171,7 @@ impl AuthorizeParams {
 
         let prompt = parse_prompt(self.prompt.as_deref())?;
         let max_age = parse_max_age(self.max_age.as_deref())?;
+        let acr_values = parse_acr_values(self.acr_values.as_deref())?;
         let dpop_jkt = parse_dpop_jkt(self.dpop_jkt.as_deref())?;
 
         Ok(AuthorizeRequest {
@@ -188,6 +193,7 @@ impl AuthorizeParams {
             organization: self.organization.clone().filter(|value| !value.is_empty()),
             prompt,
             max_age,
+            acr_values,
             dpop_jkt,
         })
     }
@@ -213,6 +219,30 @@ fn parse_prompt(raw: Option<&str>) -> Result<Vec<String>, AuthorizeError> {
         ));
     }
     Ok(prompt)
+}
+
+/// Validate `acr_values` — OpenID Connect Core §3.1.2.1.
+///
+/// Only the two levels this provider can actually assert are accepted, and an unknown member is
+/// refused rather than ignored. Silently answering a lower acr than the client asked for is how a
+/// client ends up gating a high-value action behind a password-only sign-in while believing it
+/// demanded a second factor.
+fn parse_acr_values(raw: Option<&str>) -> Result<Option<String>, AuthorizeError> {
+    let values = raw.unwrap_or_default();
+    let mut highest: Option<u8> = None;
+    for value in values.split_ascii_whitespace() {
+        let level = match value {
+            "1" => 1,
+            "2" => 2,
+            other => {
+                return Err(AuthorizeError::InvalidRequest(format!(
+                    "unsupported acr_values member `{other}`"
+                )));
+            }
+        };
+        highest = Some(highest.map_or(level, |current| current.max(level)));
+    }
+    Ok(highest.map(|level| level.to_string()))
 }
 
 /// Validate `max_age` — OpenID Connect Core §3.1.2.1: a non-negative integer number of seconds.
@@ -288,6 +318,7 @@ mod tests {
             organization: Some("acme".into()),
             prompt: None,
             max_age: None,
+            acr_values: None,
             request_uri: None,
             dpop_jkt: None,
         }

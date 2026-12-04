@@ -47,6 +47,13 @@ pub struct Interaction {
     pub consent_required: bool,
     /// Whether `prompt=consent` asked for the screen even if a grant already covers the scopes.
     pub consent_prompted: bool,
+    /// The highest `acr_values` member the client asked for, when it asked for one.
+    ///
+    /// It rides with the interaction because the requirement has to survive from `authorize` to
+    /// the token exchange, and `#[serde(default)]` keeps interactions written before this field
+    /// existed readable.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub acr_values: Option<String>,
     /// When the interaction stops being usable.
     pub expires_at: OffsetDateTime,
     /// The IdP identity a verified SAML assertion carried, waiting for the session this flow
@@ -159,6 +166,7 @@ mod tests {
             dpop_jkt: None,
             consent_required: false,
             consent_prompted: false,
+            acr_values: None,
             expires_at: OffsetDateTime::from_unix_timestamp(1_767_225_600).expect("ts"),
             saml: None,
         }
