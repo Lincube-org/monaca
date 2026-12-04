@@ -994,6 +994,17 @@ pub struct SigningKeyRow {
     pub public_jwk: Value,
 }
 
+/// The SP's key for signing outgoing SAML AuthnRequests (R4-03, ADR 0012).
+#[derive(Debug, Clone, FromRow)]
+pub struct SamlSpKeyRow {
+    /// Row id; its typed form is the KeyInfo `KeyName`.
+    pub id: Uuid,
+    /// Sealed PKCS#8 DER, RSA-2048.
+    pub private_enc: Vec<u8>,
+    /// The certificate the IdP must be given, PEM encoded.
+    pub cert_pem: String,
+}
+
 /// Lightweight active signing-key metadata for multi-instance cache validation.
 #[derive(Debug, Clone, FromRow)]
 pub struct SigningKeyMetaRow {
@@ -6687,6 +6698,52 @@ impl Store {
     }
 
     // ------------------------------------------------------------- signing keys
+
+    /// The SP's live RSA key, if one has been generated (R4-03).
+    pub async fn active_saml_sp_key(
+        &self,
+        tenant: &TenantRow,
+    ) -> Result<Option<SamlSpKeyRow>, StoreError> {
+        let pool = self.tenant_pool(&tenant.db_name).await?;
+        Ok(sqlx::query_as::<_, SamlSpKeyRow>(
+            "SELECT id, private_enc, cert_pem FROM tenant.saml_sp_keys
+             WHERE retired_at IS NULL
+             LIMIT 1",
+        )
+        .fetch_optional(&pool)
+        .await?)
+    }
+
+    /// Store a freshly generated SP key. The caller seals the private half first.
+    pub async fn insert_saml_sp_key(
+        &self,
+        tenant: &TenantRow,
+        id: Uuid,
+        private_enc: &[u8],
+        cert_pem: &str,
+    ) -> Result<(), StoreError> {
+        let pool = self.tenant_pool(&tenant.db_name).await?;
+        sqlx::query(
+            "INSERT INTO tenant.saml_sp_keys (id, private_enc, cert_pem) VALUES ($1,$2,$3)",
+        )
+        .bind(id)
+        .bind(private_enc)
+        .bind(cert_pem)
+        .execute(&pool)
+        .await?;
+        Ok(())
+    }
+
+    /// Retire the live SP key; `false` when there is none.
+    pub async fn retire_saml_sp_key(&self, tenant: &TenantRow) -> Result<bool, StoreError> {
+        let pool = self.tenant_pool(&tenant.db_name).await?;
+        let result = sqlx::query(
+            "UPDATE tenant.saml_sp_keys SET retired_at = now() WHERE retired_at IS NULL",
+        )
+        .execute(&pool)
+        .await?;
+        Ok(result.rows_affected() > 0)
+    }
 
     /// The tenant's active signing key (`is_active = true`), if provisioned.
     pub async fn active_signing_key(
