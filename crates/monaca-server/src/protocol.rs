@@ -3794,10 +3794,21 @@ async fn end_session_core(
         // is down or slow must not delay it, fail it, or make the user's browser wait. Only a
         // session that was actually revoked reaches here, so a repeated logout of an ended session
         // sends nothing — a logout endpoint must not become a delivery amplifier.
-        if let Some(client_row) = client.as_ref() {
+        //
+        // The application is the one the request named, or — when it named none — the one that
+        // established the session. Without the second half, a logout a user triggered from the
+        // account page (which has no client in hand) would leave every relying party holding a
+        // session that no longer exists.
+        let notifying = match client.as_ref() {
+            Some(client_row) => Some(client_row.clone()),
+            None => match row.client_id {
+                Some(id) => state.store.client_by_id(&tenant, id).await?,
+                None => None,
+            },
+        };
+        if let Some(client_row) = notifying {
             let state = Arc::clone(&state);
             let tenant = tenant.clone();
-            let client_row = client_row.clone();
             let account = row.account_id;
             tokio::spawn(async move {
                 crate::backchannel::deliver_logout_token(
