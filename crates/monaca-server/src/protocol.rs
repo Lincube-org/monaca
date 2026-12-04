@@ -3986,6 +3986,13 @@ pub async fn token(
     let request = TokenRequest::parse(&form)
         .map_err(|code| ApiError::token(code, "the token request is malformed"))?;
 
+    // R4-06: a workload exchange carries no client. It authenticates an external platform, not a
+    // client of this tenant, so it has to dispatch before the client resolution below — which would
+    // otherwise reject the request for a `client_id` this grant never carries.
+    if request.grant_type == GrantType::JwtBearer {
+        return workload_token(state, tenant, request).await;
+    }
+
     let basic = basic_auth(&headers);
     let client_id = match basic
         .as_ref()
