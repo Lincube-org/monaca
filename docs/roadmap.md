@@ -2109,6 +2109,16 @@ the token endpoint with **Basic** rather than form fields, and `/v1/usage` nests
 `users` — so custom fields and bulk import/export are now counted as implemented (41/77) with a
 directory connector still open.
 
+The connector was then exercised against the reference directory mock. Every negative held: a
+non-loopback `ldap://` and any `ldaps://` are refused with the ADR-0008 rationale, the bind secret is
+never echoed, an empty password is refused before a socket is opened, a wrong password is 401, an
+injection candidate comes back 401 with the mock recording `(uid=alice)` rather than a filter
+fragment, and a duplicate connector is 409. The positive path did not: the service bind and the
+search both succeed at the directory, and then `ldap.rs` abandons with "the directory sent a malformed
+response" — the `SearchResultEntry` decoder does not accept the reference encoding. That is a real
+interop defect and the exact reason the row stays partial; re-running the same script after fixing
+the entry parser decides it.
+
 **Four failure modes worth remembering**, because each cost a CI round (10–13 minutes) that a local
 toolchain would have saved:
 
