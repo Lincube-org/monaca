@@ -59,3 +59,27 @@ the connectors that already work.
 
 `R4-04` (encrypted assertions) needs **decryption** keys — a different direction and a different
 lifecycle. It may reuse the table shape but not the rows.
+## Amendment after checking the dependency graph
+
+The first draft assumed the server would **generate** the RSA key. That is not possible here
+without a new dependency: the workspace carries `p256` and `jsonwebtoken` but no RSA or X.509
+generator, and adding one would require regenerating `Cargo.lock` — which this environment cannot
+do, because it has no Rust toolchain. A change that cannot be built here is not a change.
+
+**Therefore the key is operator-supplied, exactly like an agent's public key.**
+
+| piece | amended decision |
+|---|---|
+| who generates | the operator, with `openssl` — the same tool they already need to register the certificate at the IdP |
+| what the API accepts | a PKCS#8 private key (PEM) and its certificate (PEM) |
+| what the server checks | the key is RSA, the certificate's public key matches it, and neither is expired |
+| what the server stores | the private key sealed with the tenant DEK, the certificate as text |
+
+This is not a lesser design. A SAML SP key is a **credential the operator must register elsewhere**
+before it means anything; generating it inside the server would only move one file out of the
+operator's hands and add a second way for the two sides to disagree about which key is live.
+
+The verification plan above is unchanged — the mock IdP still has to validate the signature, and
+case 4 (an IdP that does not ask for a signature gets an unsigned request) is still the regression
+guard.
+
