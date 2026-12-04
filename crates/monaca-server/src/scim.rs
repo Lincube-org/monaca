@@ -710,27 +710,6 @@ async fn scim_admin(
     headers: &HeaderMap,
     slug: &str,
 ) -> Result<(monaca_store::TenantRow, crate::management::AdminPrincipal), ApiError> {
-    let (tenant, admin, _org) = scim_binding(state, headers, slug).await?;
-    Ok((tenant, admin))
-}
-
-/// The tenant, the acting principal, and the organisation a SCIM key is bound to (`None` when the
-/// key is tenant-wide).
-type ScimAuth = (
-    monaca_store::TenantRow,
-    crate::management::AdminPrincipal,
-    Option<uuid::Uuid>,
-);
-
-/// Authentication plus the organisation a SCIM key is bound to.
-///
-/// `None` means the key is tenant-wide. The Groups surface refuses that with 400 rather than
-/// choosing an organisation on the caller's behalf (ADR-0007 option 1).
-async fn scim_binding(
-    state: &Arc<AppState>,
-    headers: &HeaderMap,
-    slug: &str,
-) -> Result<ScimAuth, ApiError> {
     let (tenant, admin) = crate::api_keys::principal_from_key(
         state,
         headers,
@@ -744,17 +723,7 @@ async fn scim_binding(
             "this key does not belong to that tenant",
         ));
     }
-    let org = match headers
-        .get(axum::http::header::AUTHORIZATION)
-        .and_then(|value| value.to_str().ok())
-        .and_then(|value| value.strip_prefix("Bearer "))
-        .and_then(crate::api_keys::parse_credential)
-        .map(|(key_id, _)| key_id.to_owned())
-    {
-        Some(key_id) => state.store.api_key_org(&tenant, &key_id).await?,
-        None => None,
-    };
-    Ok((tenant, admin, org))
+    Ok((tenant, admin))
 }
 
 /// `PATCH /t/{tenant}/scim/v2/Users/{id}` — the deactivation path.
