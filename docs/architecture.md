@@ -74,7 +74,7 @@ mt_<tenant_short> (每租户一个 DB)
 - **身份放在租户级，权限放在组织级**：账号和凭证在 `tenant` schema，一个人用一套登录就能加入多个组织；成员关系、agent、授权、策略、审计都在 `org_*` schema 里物理隔离。token 用 `org` claim 指明当前组织。签名密钥和 issuer 按租户划分。
 - **每个事务的隔离方式**：`BEGIN; SET LOCAL search_path = org_x; SET LOCAL ROLE <org 角色>;`。每个组织有一个独立 PG 角色，只对自己的 schema 和 `tenant.*` 中必要的表有权限；运行时角色 `monaca_app` 是各组织角色的成员。这样即使 search_path 设错，也会被权限挡住（纵深防御）。PG 角色是集群级的，所以角色名统一采用 `t<租户短ID>_o<组织短ID>`。
 - **建租户是一个 saga**：`CREATE DATABASE` 不能放在事务里，所以用状态机 `provisioning→active`，每步幂等、可重试。**建组织**放在单个事务里完成：CREATE SCHEMA、CREATE ROLE、跑 org 迁移、登记组织。所有标识符都用短 ID 并经 `quote_ident`，绝不拼接用户输入。
-- **连接池**：每个租户库对应一个小池，用 LRU 缓存（上限可配，空闲回收）；规模上来后在前面加 PgBouncer 事务模式，`SET LOCAL` 与它兼容。租户和组织的路由表在进程内缓存。
+- **连接池**：每个租户库对应一个小池，用 LRU 缓存（上限可配，空闲回收）；规模上来后在前面加 PgBouncer 事务模式，`SET LOCAL` 与它兼容——**2026-12-05 实测**（`edoburu/pgbouncer`，`POOL_MODE=transaction`，`AUTH_TYPE=scram-sha-256`）：①事务内 `SET LOCAL search_path = tenant` 生效；②`COMMIT` 之后同一条连接的下一个语句回到 `"$user", public`，不泄漏；③`ROLLBACK` 同样丢弃；④任何会话都看不到残留（`pg_settings` 里 `search_path` 不含 `tenant`）。这正是租户/组织上下文所依赖的语义：设置与查询在同一个事务里，事务结束即失效，连接被池复用也不会把上一个租户的 `search_path` 带过去。**未做**：整套服务在 PgBouncer 后的长时间压测，那属于部署验证而非语义验证。租户和组织的路由表在进程内缓存。
 - **迁移**：分三套，`control`、`tenant`、`org`（模板）。由 Rust 编排器逐库、逐 schema 应用，每个 schema 自带 `_migrations` 账本，控制面另存一份汇总。全程遵守 expand/contract，应用代码同时兼容 N 与 N+1 版本。模块迁移（`mod_*` 的 SQL 文件）也交给同一个编排器。
 - **ID**：内部用应用侧生成的 UUIDv7（Rust `uuid` v7），因此 PG 16+ 即可，CI 使用 18。对外暴露带类型前缀的 ID，如 `usr_…`、`agt_…`、`grt_…`、`org_…`。
 - **SQL 访问**：使用 sqlx **运行时**查询（`query_as` + `FromRow`），不用 `query!` 宏。理由：本地不编译，编译期检查和集成测试都在同一轮 CI 里给出反馈，宏不会带来提速，却要求 Windows 构建任务额外拿到 `.sqlx` 离线数据。改由 `#[sqlx::test]` 覆盖每一条查询。
