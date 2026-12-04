@@ -1035,7 +1035,7 @@ pub(crate) async fn finish_sign_in(
         let device = match session::trusted_device_token(headers) {
             Some(token) => state
                 .store
-                .trusted_device(&tenant, &hash_secret(&token))
+                .trusted_device(&tenant, &monaca_crypto::sha256_hex(token.as_bytes()))
                 .await?
                 .is_some_and(|row| row.account_id == account.id),
             None => false,
@@ -1077,7 +1077,7 @@ pub(crate) async fn finish_sign_in(
                 && let Some(token) = session::trusted_device_token(headers)
                 && let Some(device) = state
                     .store
-                    .trusted_device(&tenant, &hash_secret(&token))
+                    .trusted_device(&tenant, &monaca_crypto::sha256_hex(token.as_bytes()))
                     .await?
                 && device.account_id == account.id
             {
@@ -2683,7 +2683,9 @@ async fn issue_trusted_device(
         .insert_trusted_device(
             tenant,
             account.account_id(),
-            &hash_secret(&token),
+            // A deterministic digest, not a password hash: the row is looked *up* by this value,
+            // and a salted hash produces a different string every time it is computed.
+            &monaca_crypto::sha256_hex(token.as_bytes()),
             user_agent.as_deref(),
             state.now() + Duration::seconds(ttl_secs as i64),
         )
