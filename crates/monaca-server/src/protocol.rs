@@ -1053,8 +1053,19 @@ pub(crate) async fn finish_sign_in(
                 .unwrap_or(false),
             None => false,
         };
+        tracing::info!(
+            has_device_cookie = session::trusted_device_token(headers).is_some(),
+            device,
+            seen_ip,
+            "adaptive familiarity"
+        );
         device && seen_ip
     } else {
+        tracing::info!(
+            mfa_adaptive = experience.mfa_adaptive,
+            trusted_devices_enabled = experience.mfa_trusted_devices_enabled,
+            "adaptive familiarity skipped"
+        );
         true
     };
     // A relying party that asks for a second factor still gets one regardless of risk, so
