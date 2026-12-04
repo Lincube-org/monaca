@@ -1870,6 +1870,8 @@ pub async fn update_sign_in_experience(
             "single_sign_on_enabled": experience.single_sign_on_enabled,
             "mfa_enabled": experience.mfa_enabled,
             "mfa_policy": experience.mfa_policy,
+            "mfa_adaptive": experience.mfa_adaptive,
+            "mfa_adaptive": experience.mfa_adaptive,
             "mfa_trusted_devices_enabled": experience.mfa_trusted_devices_enabled,
             "mfa_trusted_device_ttl_days": experience.mfa_trusted_device_ttl_days,
             "password_min_length": experience.password_min_length,
