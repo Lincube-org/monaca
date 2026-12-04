@@ -32,10 +32,37 @@ pub const EVENTS_CLAIM: &str = "http://schemas.openid.net/event/backchannel-logo
 /// How long a delivery may take before it is abandoned.
 const DELIVERY_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// Mint a logout token for one application and one session.
+/// How long a logout token may live. A logout is acted on immediately or not at all, so a longer
+/// life would only widen the replay window of a captured one.
+pub const LOGOUT_TOKEN_TTL_SECS: i64 = 120;
+
+/// The logout token's claims, as a pure function.
 ///
-/// `events` is what distinguishes this from an id_token: an RP must refuse to treat a logout token
-/// as an authentication assertion, and the marker is the only thing that lets it tell them apart.
+/// Split out from signing so the *shape* is pinned by a unit test rather than only by an
+/// end-to-end script: `aud` addresses exactly one application (so a token minted for A is refused
+/// at B), `events` is what tells an RP this is not an id_token, and the lifetime is fixed. A
+/// builder that drifted on any of those would still sign and still be delivered.
+pub fn logout_claims(
+    issuer: &str,
+    client_id: &str,
+    issued_at: i64,
+    jti: &str,
+    account: Uuid,
+    session: Uuid,
+) -> serde_json::Value {
+    json!({
+        "iss": issuer,
+        "aud": client_id,
+        "iat": issued_at,
+        "exp": issued_at + LOGOUT_TOKEN_TTL_SECS,
+        "jti": jti,
+        "sub": AccountId::from_uuid(account).to_typed_string(),
+        "sid": SessionId::from_uuid(session).to_typed_string(),
+        "events": { EVENTS_CLAIM: {} },
+    })
+}
+
+/// Mint a logout token for one application and one session.
 pub async fn logout_token(
     state: &Arc<AppState>,
     tenant: &monaca_store::TenantRow,
@@ -45,19 +72,70 @@ pub async fn logout_token(
 ) -> Result<String, String> {
     let key = state.signing_key(tenant).await.map_err(|err| err.to_string())?;
     let now = state.now().unix_timestamp();
-    let claims = json!({
-        "iss": tenant.issuer.clone(),
-        "aud": client_id,
-        "iat": now,
-        // A logout token is acted on immediately or not at all; a long life would only give a
-        // captured one a longer replay window.
-        "exp": now + 120,
-        "jti": Uuid::now_v7().to_string(),
-        "sub": AccountId::from_uuid(account).to_typed_string(),
-        "sid": SessionId::from_uuid(session).to_typed_string(),
-        "events": { EVENTS_CLAIM: {} },
-    });
+    let claims = logout_claims(
+        &tenant.issuer,
+        client_id,
+        now,
+        &Uuid::now_v7().to_string(),
+        account,
+        session,
+    );
     key.sign("JWT", &claims).map_err(|err| err.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn claims() -> serde_json::Value {
+        logout_claims(
+            "https://id.example/t/acme",
+            "my-app",
+            1_700_000_000,
+            "01a240ef-a38f-76f8-9cc9-fb199a3dc8ed",
+            Uuid::now_v7(),
+            Uuid::now_v7(),
+        )
+    }
+
+    #[test]
+    fn the_token_addresses_exactly_one_audience() {
+        // A logout token minted for one application must be refusable at every other one; that is
+        // the whole reason the negative case in this feature's acceptance can exist.
+        assert_eq!(claims()["aud"], serde_json::json!("my-app"));
+    }
+
+    #[test]
+    fn the_events_member_is_what_makes_it_a_logout_token() {
+        let value = claims();
+        assert!(value["events"].get(EVENTS_CLAIM).is_some(), "events marker");
+        assert!(value["events"][EVENTS_CLAIM].is_object());
+    }
+
+    #[test]
+    fn it_carries_both_identifiers_and_a_bounded_lifetime() {
+        let value = claims();
+        assert!(value["sub"].as_str().expect("sub").starts_with("acc_"));
+        assert!(value["sid"].as_str().expect("sid").starts_with("ses_"));
+        assert!(value["jti"].is_string());
+        assert_eq!(
+            value["exp"].as_i64().expect("exp") - value["iat"].as_i64().expect("iat"),
+            LOGOUT_TOKEN_TTL_SECS
+        );
+    }
+
+    #[test]
+    fn it_can_never_be_mistaken_for_an_id_token() {
+        // An RP must refuse to treat a logout token as an authentication assertion. The claims an
+        // id_token carries for that purpose are absent by construction.
+        let value = claims();
+        for forbidden in ["nonce", "at_hash", "email", "auth_time", "amr", "acr"] {
+            assert!(
+                value.get(forbidden).is_none(),
+                "a logout token must not carry {forbidden}"
+            );
+        }
+    }
 }
 
 /// Tell one application that a session ended.
