@@ -8,7 +8,10 @@ CREATE TABLE IF NOT EXISTS workload_trust (
   issuer      text NOT NULL,
   jwks_uri    text NOT NULL,
   audience    text NOT NULL,
-  agent_id    uuid NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
+  -- Agents live in the org schema, not the tenant one, so the database cannot enforce this
+  -- reference. Deleting an agent leaves the row behind; the exchange refuses an unknown agent
+  -- rather than minting a token for something that no longer exists.
+  agent_id    uuid NOT NULL,
   scopes      text[] NOT NULL DEFAULT '{}',
   enabled     boolean NOT NULL DEFAULT true,
   created_at  timestamptz NOT NULL DEFAULT now(),
