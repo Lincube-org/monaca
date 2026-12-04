@@ -1026,24 +1026,7 @@ pub(crate) async fn finish_sign_in(
     // policy. The stricter of the two wins — a relying party that asks for a second factor must get
     // one even where the tenant has not made MFA mandatory.
     let acr_requires_multi = interaction.acr_values.as_deref() == Some("2");
-    // R2-04: in adaptive mode only an unusual sign-in pauses for a second factor. "Unusual" is a
-    // question about a previous session, and a lookup that cannot answer counts as unusual — a
-    // database hiccup must not become a way to get in with one factor.
-    let familiar = if experience.mfa_adaptive {
-        state
-            .store
-            .account_seen_from_ip(&tenant, account.account_id(), &client_ip.0)
-            .await
-            .unwrap_or(false)
-    } else {
-        true
-    };
-    // A relying party that asks for a second factor still gets one regardless of risk, which is why
-    // `acr_requires_multi` short-circuits the adaptive skip rather than being folded into it.
-    if (experience.mfa_enabled || acr_requires_multi)
-        && !satisfied
-        && (acr_requires_multi || !experience.mfa_adaptive || !familiar)
-    {
+    if (experience.mfa_enabled || acr_requires_multi) && !satisfied {
         let factors = mfa_factors(&state, &tenant, account.id).await?;
         // The pause is driven by an authenticator app, as it always was: a passkey is offered as an
         // alternative second factor when one exists, but an account whose only credential is a
