@@ -78,6 +78,8 @@ pub enum GrantType {
     TokenExchange,
     /// `urn:openid:params:grant-type:ciba` — polling a backchannel approval (OpenID CIBA Core, R6-02).
     Ciba,
+    /// `urn:ietf:params:oauth:grant-type:jwt-bearer` — a workload's platform token (RFC 7523, R4-06).
+    JwtBearer,
 }
 
 impl GrantType {
@@ -90,6 +92,7 @@ impl GrantType {
             GrantType::DeviceCode => "urn:ietf:params:oauth:grant-type:device_code",
             GrantType::TokenExchange => "urn:ietf:params:oauth:grant-type:token-exchange",
             GrantType::Ciba => "urn:openid:params:grant-type:ciba",
+            GrantType::JwtBearer => "urn:ietf:params:oauth:grant-type:jwt-bearer",
         }
     }
 
@@ -102,6 +105,7 @@ impl GrantType {
             "urn:ietf:params:oauth:grant-type:device_code" => Some(GrantType::DeviceCode),
             "urn:ietf:params:oauth:grant-type:token-exchange" => Some(GrantType::TokenExchange),
             "urn:openid:params:grant-type:ciba" => Some(GrantType::Ciba),
+            "urn:ietf:params:oauth:grant-type:jwt-bearer" => Some(GrantType::JwtBearer),
             _ => None,
         }
     }
@@ -148,6 +152,9 @@ pub struct TokenForm {
     pub client_assertion_type: Option<String>,
     /// `private_key_jwt` assertion.
     pub client_assertion: Option<String>,
+    /// RFC 7523 `assertion` — a workload's platform token (R4-06). Kept apart from
+    /// `client_assertion` on purpose: one authenticates a client, the other a workload.
+    pub assertion: Option<String>,
 }
 
 /// A parsed, not yet authorized token request.
@@ -183,6 +190,9 @@ pub struct TokenRequest {
     pub authorization_details: Option<Value>,
     /// `private_key_jwt` assertion.
     pub client_assertion: Option<String>,
+    /// RFC 7523 `assertion` — a workload's platform token (R4-06). Kept apart from
+    /// `client_assertion` on purpose: one authenticates a client, the other a workload.
+    pub assertion: Option<String>,
 }
 
 impl TokenRequest {
@@ -213,6 +223,7 @@ impl TokenRequest {
         }
 
         let client_assertion = non_empty(&form.client_assertion);
+        let assertion = non_empty(&form.assertion);
         if client_assertion.is_some() {
             match form.client_assertion_type.as_deref().map(str::trim) {
                 Some("urn:ietf:params:oauth:client-assertion-type:jwt-bearer") => {}
@@ -236,6 +247,7 @@ impl TokenRequest {
             resource: non_empty(&form.resource),
             authorization_details,
             client_assertion,
+            assertion,
         };
 
         match grant_type {
@@ -273,6 +285,11 @@ impl TokenRequest {
             }
             GrantType::Ciba => {
                 if request.auth_req_id.is_none() {
+                    return Err(TokenErrorCode::InvalidRequest);
+                }
+            }
+            GrantType::JwtBearer => {
+                if request.assertion.is_none() {
                     return Err(TokenErrorCode::InvalidRequest);
                 }
             }
