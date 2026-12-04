@@ -1220,13 +1220,17 @@ async fn complete_sign_in(
         }
     }
 
+    // R1-05: read the achieved strength *before* consuming. `mfa_satisfied` reads a live row, and
+    // a consumed interaction is reported as `Consumed` — asking afterwards turned a successful
+    // sign-in into a 409.
+    let (acr, amr) = achieved_acr(&state, &tenant, iid).await?;
+
     // Consume only after authentication succeeds, so a typo does not burn the interaction.
     let interaction = state
         .consume_interaction(&tenant, iid)
         .await
         .map_err(ApiError::Interaction)?;
 
-    let (acr, amr) = achieved_acr(&state, &tenant, iid).await?;
     let response = approve_interaction(
         state.clone(),
         tenant,
@@ -3403,6 +3407,8 @@ pub async fn consent(
         .into_response());
     }
 
+    // R1-05: as in `complete_sign_in`, the strength has to be read while the row is still live.
+    let (acr, amr) = achieved_acr(&state, &tenant, &iid).await?;
     let (interaction, account_id, session_id) = state
         .take_signed_in_interaction(&tenant, &iid)
         .await
@@ -3413,7 +3419,6 @@ pub async fn consent(
         .await?
         .ok_or_else(|| ApiError::problem(kinds::INVALID_REQUEST, "account is gone"))?;
 
-    let (acr, amr) = achieved_acr(&state, &tenant, &iid).await?;
     approve_interaction(
         state,
         tenant,
