@@ -583,7 +583,7 @@ pub async fn saml_logout(
             .saml_session_binding(&tenant, row.id, &connector_id)
             .await?
         {
-            match start_logout(&state, &tenant, &connector, &binding) {
+            match start_logout(&state, &tenant, &connector, &binding).await {
                 Ok(outbound) => action = Some(outbound),
                 // Undeliverable is a consequence the contract names, not a failed logout: the
                 // local session below is what the user asked to end.
@@ -657,7 +657,7 @@ pub async fn saml_logout(
 }
 
 /// Start an unsigned SP-initiated LogoutRequest, preferring HTTP-Redirect.
-fn start_logout(
+async fn start_logout(
     state: &AppState,
     tenant: &TenantRow,
     connector: &SamlConnectorRow,
