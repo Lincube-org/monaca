@@ -308,6 +308,13 @@
       "ClientView": {
         "description": "`GET /v1/clients` row and the `GET`/`PATCH` shapes.",
         "properties": {
+          "backchannel_logout_uri": {
+            "description": "Where a back-channel logout token is POSTed, or `null` when the application has no endpoint.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "client_id": {
             "description": "The protocol client id used in authorize URLs.",
             "type": "string"
@@ -552,6 +559,13 @@
       "CreateClientBody": {
         "description": "The body of `POST /v1/clients`.",
         "properties": {
+          "backchannel_logout_uri": {
+            "description": "Where a back-channel logout token is POSTed (R1-04). Absolute http(s), no fragment.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "client_id": {
             "description": "The protocol id that appears in authorize URLs.",
             "type": "string"
@@ -948,6 +962,13 @@
       "CreatedClientView": {
         "description": "`POST /v1/clients`; the secret appears only for a confidential client and only here.",
         "properties": {
+          "backchannel_logout_uri": {
+            "description": "Where a back-channel logout token is POSTed, or `null` when the application has no endpoint.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "client_id": {
             "description": "The protocol client id.",
             "type": "string"
@@ -2205,6 +2226,13 @@
       "UpdateClientBody": {
         "description": "The body of `PATCH /v1/clients/{client}`; absent fields are left alone.",
         "properties": {
+          "backchannel_logout_uri": {
+            "description": "Replacement back-channel logout URI; the empty string clears it (R1-04).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "cors_allowed_origins": {
             "description": "Replacement CORS origins (an empty array clears them).",
             "items": {
