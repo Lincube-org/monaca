@@ -8541,6 +8541,7 @@ impl Store {
     }
 }
 
+impl Store {
     /// The organisation a SCIM key is bound to, or `None` when it is a tenant-wide key.
     ///
     /// A separate read rather than a wider `ApiKeyRow`: only the SCIM path needs this column, and
@@ -8558,3 +8559,4 @@ impl Store {
                 .await?;
         Ok(row.and_then(|(org,)| org))
     }
+}
