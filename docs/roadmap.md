@@ -2076,3 +2076,53 @@ a `wasm` job in `rust.yml` running `napi build --target wasm32-wasip1`, the arti
 `packages/core/test/core.test.ts` extended to assert napi-vs-wasm agreement on the same token
 corpus it already uses against `jose`.
 
+
+## Batch T — directory surface: R3-02, R3-04, R3-05
+
+Three requirement rows were attempted in one batch, in parallel worktrees with disjoint write scopes:
+the lead owned `routes.rs`, `openapi.rs`, `migrate.rs`, `protocol.rs` and `docs/`, and each
+contributor owned only its own new modules. That split worked — the only shared-file conflicts were
+migration numbers, resolved by assigning 72/73/74 in merge order.
+
+**What the batch proved.** `rust.yml` is green on the merged branch: `check`, `build (linux)`,
+`build (windows)`, `test` (which executes the 17 LDAP unit tests, the 23 bulk unit tests and the 17
+custom-field unit tests), `codegen`, `e2e`, `wasm` and `bench`. The migration chain is contiguous
+through `tenant_74`, `M0_ACTIONS` is 109 and matches `docs/contracts/m0.md` §8.1, and the generated
+`spec/openapi.json` / `spec/events/` were refreshed from the CI `codegen` artifact (that refresh also
+cleared pre-existing drift: `ciba.*`, `grant.approved`, `group.*` and `agent.token.exchanged` schemas
+had never been committed).
+
+**What the batch did not prove, and why none of the three rows is counted.** Real HTTP verification ran
+against a CI binary on the HK instance: 48 assertions covering custom fields (20) and bulk
+import/export (18) passed, including every negative case each acceptance names — wrong type, over-long
+value counted in bytes not characters, a value outside a closed set, an unknown key, a missing required
+field, all four reported in one round; and for bulk, a replayed idempotency key, the same key with a
+different body, an all-or-nothing refusal that leaves no account behind, and an export whose audit row
+carries the count. Three clauses remain unobserved and each is the reason its row stays at
+"部分实现": the `monaca:attributes` claim was never seen in a decoded token (the scripted PKCE walk did
+not recover the interaction id from the hosted page's redirect), sign-up carrying custom fields was
+never exercised, the quota refusal was only unit-tested, and no live LDAP/AD directory was contacted at
+all.
+
+**Four failure modes worth remembering**, because each cost a CI round (10–13 minutes) that a local
+toolchain would have saved:
+
+1. **Never-compiled Rust can be syntactically wrong.** Three `sqlx::query_as::<_, T>(` calls were
+   missing a closing parenthesis and one `const` array ended in `,` instead of `;`. Reading for
+   meaning does not catch this. A bracket-balance pass over every new file catches the class in
+   seconds, and `cargo fmt` reports it as a parse error in the first CI job.
+2. **`#[utoipa::path]` infers a request body from the handler's arguments.** A handler taking
+   `body: Bytes` therefore demands `Bytes: ToSchema`, which does not exist. Declaring
+   `request_body = serde_json::Value` fixes it and keeps every documented body on one type.
+3. **`.expect()` on `Result<T, E>` requires `E: Debug`.** The hand-written CSV reader's error and
+   table types had no `Debug` derive, which is invisible until a test calls `.expect()`.
+4. **`Result<(), String>::unwrap_or_default()` yields `()`, not the error string.** The assertion
+   then calls `.contains()` on the unit type. `.err().unwrap_or_default()` is the intended form.
+
+**Two data-integrity notes recorded rather than fixed.** Bulk import re-implements the four statements
+of `create_account` inside its own transaction because the existing method commits per account, and a
+per-account commit is precisely the partially-applied batch the feature forbids; the duplication is a
+known debt whose fix is a shared `insert_account_row(&mut PgConnection, …)` in `repo.rs`. And
+`imp_` job ids use the §5.2 suffix encoding without a registered typed-id prefix, which is recorded as
+a contract follow-up rather than done halfway.
+
