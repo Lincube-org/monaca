@@ -26,6 +26,7 @@ import type { OrgRoleDetail } from "@/api/types";
 import PageHeader from "@/components/PageHeader.vue";
 import QueryBoundary from "@/components/QueryBoundary.vue";
 import { t } from "@/i18n";
+import { useCanWrite } from "@/composables/use-can-write";
 import { useCreateOrgRole, useDeleteOrgRole, useOrgRoles, useUpdateOrgRole } from "@/queries";
 import { useUiStore } from "@/stores/ui";
 
@@ -37,6 +38,7 @@ import { useUiStore } from "@/stores/ui";
  * this org, so deleting one silently revoking scopes is called out in the confirmation.
  */
 const ui = useUiStore();
+const canWrite = useCanWrite();
 const org = computed(() => ui.org);
 
 const roles = useOrgRoles(org);
@@ -168,7 +170,7 @@ function formatDate(at: string): string {
       :stats="[t('roles.count', { count: rows.length })]"
     >
       <template #actions>
-        <Button variant="ghost" size="sm" @click="roles.refetch()">
+        <Button :disabled="!canWrite" variant="ghost" size="sm" @click="roles.refetch()">
           <RefreshCw :class="roles.isFetching.value ? 'animate-spin' : ''" />
           {{ t('common.refresh') }}
         </Button>

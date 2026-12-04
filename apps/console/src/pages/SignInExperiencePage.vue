@@ -31,6 +31,7 @@ import type {
 import PageHeader from "@/components/PageHeader.vue";
 import QueryBoundary from "@/components/QueryBoundary.vue";
 import { t } from "@/i18n";
+import { useCanWrite } from "@/composables/use-can-write";
 import {
   useConnectors,
   useSignInCopy,
@@ -55,6 +56,7 @@ import { useUiStore } from "@/stores/ui";
  * hosted page changing before anything is saved — the reader can see the consequence, not infer it.
  */
 const ui = useUiStore();
+const canWrite = useCanWrite();
 
 const experience = useSignInExperience();
 const connectors = useConnectors();
@@ -1053,7 +1055,7 @@ function formatStamp(at: string): string {
       :stats="stats"
     >
       <template #actions>
-        <Button variant="ghost" size="sm" @click="experience.refetch()">
+        <Button :disabled="!canWrite" variant="ghost" size="sm" @click="experience.refetch()">
           <RefreshCw :class="experience.isFetching.value ? 'animate-spin' : ''" />
           {{ t('common.refresh') }}
         </Button>

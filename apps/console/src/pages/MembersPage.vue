@@ -39,6 +39,7 @@ import type {
 import PageHeader from "@/components/PageHeader.vue";
 import QueryBoundary from "@/components/QueryBoundary.vue";
 import { t } from "@/i18n";
+import { useCanWrite } from "@/composables/use-can-write";
 import {
   useAddMember,
   useAddOrgEmailDomain,
@@ -63,6 +64,7 @@ import { useUiStore } from "@/stores/ui";
  * of five rows needs a disclosure triangle, it should have been a different page.
  */
 const ui = useUiStore();
+const canWrite = useCanWrite();
 const org = computed(() => ui.org);
 
 const members = useMembers(org);
@@ -383,7 +385,7 @@ async function confirmRevokeInvitation(): Promise<void> {
       :stats="stats"
     >
       <template #actions>
-        <Button variant="ghost" size="sm" @click="members.refetch()">
+        <Button :disabled="!canWrite" variant="ghost" size="sm" @click="members.refetch()">
           <RefreshCw :class="members.isFetching.value ? 'animate-spin' : ''" />
           {{ t('common.refresh') }}
         </Button>

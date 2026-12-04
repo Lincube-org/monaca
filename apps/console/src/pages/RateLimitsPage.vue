@@ -20,6 +20,7 @@ import type { RateLimitItem } from "@/api/types";
 import PageHeader from "@/components/PageHeader.vue";
 import QueryBoundary from "@/components/QueryBoundary.vue";
 import { t } from "@/i18n";
+import { useCanWrite } from "@/composables/use-can-write";
 import { useRateLimits, useUpdateRateLimits } from "@/queries";
 import { useUiStore } from "@/stores/ui";
 
@@ -36,6 +37,7 @@ import { useUiStore } from "@/stores/ui";
  * edits a local copy and sends every row it keeps, not a patch of one field.
  */
 const ui = useUiStore();
+const canWrite = useCanWrite();
 const limits = useRateLimits();
 const update = useUpdateRateLimits();
 
@@ -119,7 +121,7 @@ async function save(): Promise<void> {
       :stats="stats"
     >
       <template #actions>
-        <Button variant="ghost" size="sm" @click="limits.refetch()">
+        <Button :disabled="!canWrite" variant="ghost" size="sm" @click="limits.refetch()">
           <RefreshCw :class="limits.isFetching.value ? 'animate-spin' : ''" />
           {{ t("common.refresh") }}
         </Button>

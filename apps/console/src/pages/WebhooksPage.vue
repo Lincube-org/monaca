@@ -28,6 +28,7 @@ import type { Webhook } from "@/api/types";
 import PageHeader from "@/components/PageHeader.vue";
 import QueryBoundary from "@/components/QueryBoundary.vue";
 import { t } from "@/i18n";
+import { useCanWrite } from "@/composables/use-can-write";
 import {
   useCreateWebhook,
   useDeleteWebhook,
@@ -47,6 +48,7 @@ import { useUiStore } from "@/stores/ui";
  * into every receiver's key.
  */
 const ui = useUiStore();
+const canWrite = useCanWrite();
 
 const webhooks = useWebhooks();
 const createWebhook = useCreateWebhook();
@@ -236,7 +238,7 @@ function formatStamp(at: string): string {
       :stats="[rows.length === 1 ? t('webhooks.countOne') : t('webhooks.count', { count: rows.length })]"
     >
       <template #actions>
-        <Button variant="ghost" size="sm" @click="webhooks.refetch()">
+        <Button :disabled="!canWrite" variant="ghost" size="sm" @click="webhooks.refetch()">
           <RefreshCw :class="webhooks.isFetching.value ? 'animate-spin' : ''" />
           {{ t('common.refresh') }}
         </Button>

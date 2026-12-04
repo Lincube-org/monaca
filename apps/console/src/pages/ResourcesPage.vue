@@ -26,6 +26,7 @@ import type { ApiResource } from "@/api/types";
 import PageHeader from "@/components/PageHeader.vue";
 import QueryBoundary from "@/components/QueryBoundary.vue";
 import { t } from "@/i18n";
+import { useCanWrite } from "@/composables/use-can-write";
 import { useCreateResource, useDeleteResource, useResources, useUpdateResource } from "@/queries";
 import { useUiStore } from "@/stores/ui";
 
@@ -38,6 +39,7 @@ import { useUiStore } from "@/stores/ui";
  * editable.
  */
 const ui = useUiStore();
+const canWrite = useCanWrite();
 
 const resources = useResources();
 const createResource = useCreateResource();
@@ -175,7 +177,7 @@ function formatDate(at: string): string {
       :stats="[t('resources.count', { count: rows.length })]"
     >
       <template #actions>
-        <Button variant="ghost" size="sm" @click="resources.refetch()">
+        <Button :disabled="!canWrite" variant="ghost" size="sm" @click="resources.refetch()">
           <RefreshCw :class="resources.isFetching.value ? 'animate-spin' : ''" />
           {{ t('common.refresh') }}
         </Button>

@@ -26,6 +26,7 @@ import type { Organization } from "@/api/types";
 import PageHeader from "@/components/PageHeader.vue";
 import QueryBoundary from "@/components/QueryBoundary.vue";
 import { t } from "@/i18n";
+import { useCanWrite } from "@/composables/use-can-write";
 import { useCreateOrganization, useOrganizations, useUpdateOrganization } from "@/queries";
 import { useUiStore } from "@/stores/ui";
 
@@ -37,6 +38,7 @@ import { useUiStore } from "@/stores/ui";
  * org carries the fallback for every flow that names none, so it never offers Archive.
  */
 const ui = useUiStore();
+const canWrite = useCanWrite();
 const organizations = useOrganizations();
 const createOrganization = useCreateOrganization();
 const updateOrganization = useUpdateOrganization();
@@ -132,7 +134,7 @@ async function reactivate(org: Organization): Promise<void> {
       :stats="[t('organizations.count', { count: rows.length })]"
     >
       <template #actions>
-        <Button variant="ghost" size="sm" @click="organizations.refetch()">
+        <Button :disabled="!canWrite" variant="ghost" size="sm" @click="organizations.refetch()">
           <RefreshCw :class="organizations.isFetching.value ? 'animate-spin' : ''" />
           {{ t('common.refresh') }}
         </Button>

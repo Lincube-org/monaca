@@ -27,11 +27,11 @@ import type { MessageTemplate } from "@/api/types";
 import PageHeader from "@/components/PageHeader.vue";
 import QueryBoundary from "@/components/QueryBoundary.vue";
 import { t } from "@/i18n";
+import { useCanWrite } from "@/composables/use-can-write";
 import {
   useDeleteMessageTemplate,
   useMessageTemplates,
   useRestoreMessageTemplate,
-  useSession,
   useUpdateMessageTemplate,
 } from "@/queries";
 import { useUiStore } from "@/stores/ui";
@@ -43,11 +43,7 @@ import { useUiStore } from "@/stores/ui";
  * purpose cannot render, because the recipient would otherwise read `{{cod}}` literally.
  */
 const ui = useUiStore();
-const session = useSession();
-const canWrite = computed(() => {
-  const tier = session.data.value?.management ?? "none";
-  return tier === "write" || tier === "full";
-});
+const canWrite = useCanWrite();
 
 const channel = ref<"all" | "email" | "sms">("all");
 const templates = useMessageTemplates(

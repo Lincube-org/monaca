@@ -26,6 +26,7 @@ import type { TenantRole } from "@/api/types";
 import PageHeader from "@/components/PageHeader.vue";
 import QueryBoundary from "@/components/QueryBoundary.vue";
 import { t } from "@/i18n";
+import { useCanWrite } from "@/composables/use-can-write";
 import {
   useCreateTenantRole,
   useDeleteTenantRole,
@@ -43,6 +44,7 @@ import { useUiStore } from "@/stores/ui";
  * one drops every assignment and revokes its scopes on the holder's next request.
  */
 const ui = useUiStore();
+const canWrite = useCanWrite();
 const session = useSession();
 const canAdmin = computed(() => session.data.value?.management === "full");
 
@@ -205,7 +207,7 @@ function formatDate(at: string): string {
       :stats="[t('tenantRoles.count', { count: rows.length })]"
     >
       <template #actions>
-        <Button variant="ghost" size="sm" @click="roles.refetch()">
+        <Button :disabled="!canWrite" variant="ghost" size="sm" @click="roles.refetch()">
           <RefreshCw :class="roles.isFetching.value ? 'animate-spin' : ''" />
           {{ t('common.refresh') }}
         </Button>

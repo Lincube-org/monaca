@@ -6,6 +6,7 @@ import { RouterLink } from "vue-router";
 
 import PageHeader from "@/components/PageHeader.vue";
 import { t } from "@/i18n";
+import { useCanWrite } from "@/composables/use-can-write";
 import { useAgents, useAudit, useGrants, useMembers, useVerifyAudit } from "@/queries";
 import { useUiStore } from "@/stores/ui";
 
@@ -21,6 +22,7 @@ import { useUiStore } from "@/stores/ui";
  * brief asks us to avoid, so they are one row of figures divided by rules, which also reads faster.
  */
 const ui = useUiStore();
+const canWrite = useCanWrite();
 const org = computed(() => ui.org);
 
 const members = useMembers(org);
@@ -163,7 +165,7 @@ function percent(value: number | null): string {
 
           <div class="flex shrink-0 items-center gap-2">
             <RouterLink :to="{ name: 'audit' }">
-              <Button variant="secondary" size="sm">{{ t('overview.viewAll') }}</Button>
+              <Button :disabled="!canWrite" variant="secondary" size="sm">{{ t('overview.viewAll') }}</Button>
             </RouterLink>
             <Button variant="primary" size="sm" :disabled="verify.isPending.value" @click="runVerify">
               <RefreshCw :class="verify.isPending.value ? 'animate-spin' : ''" />

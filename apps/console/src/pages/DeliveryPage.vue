@@ -19,10 +19,10 @@ import { describeError } from "@/api/contract";
 import type { DeliveryConnector } from "@/api/types";
 import PageHeader from "@/components/PageHeader.vue";
 import { t } from "@/i18n";
+import { useCanWrite } from "@/composables/use-can-write";
 import {
   useDeleteDeliveryConnector,
   useDeliveryConnector,
-  useSession,
   useUpdateDeliveryConnector,
 } from "@/queries";
 import { useUiStore } from "@/stores/ui";
@@ -45,11 +45,7 @@ interface Form {
 }
 
 const ui = useUiStore();
-const session = useSession();
-const canWrite = computed(() => {
-  const tier = session.data.value?.management ?? "none";
-  return tier === "write" || tier === "full";
-});
+const canWrite = useCanWrite();
 
 const email = useDeliveryConnector("email");
 const sms = useDeliveryConnector("sms");

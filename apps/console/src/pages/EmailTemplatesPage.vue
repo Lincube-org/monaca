@@ -20,6 +20,7 @@ import { CircleAlert, RefreshCw } from "lucide-vue-next";
 import { computed, ref, watch } from "vue";
 
 import { describeError } from "@/api/contract";
+import { useCanWrite } from "@/composables/use-can-write";
 import type { EmailTemplate } from "@/api/types";
 import PageHeader from "@/components/PageHeader.vue";
 import QueryBoundary from "@/components/QueryBoundary.vue";
@@ -41,6 +42,7 @@ import { useUiStore } from "@/stores/ui";
  *   the page says which state the selected purpose is in rather than leaving the reader to diff.
  */
 const ui = useUiStore();
+const canWrite = useCanWrite();
 
 const templates = useEmailTemplates();
 const update = useUpdateEmailTemplate();
@@ -249,7 +251,7 @@ function formatStamp(at: string): string {
       :stats="stats"
     >
       <template #actions>
-        <Button variant="ghost" size="sm" @click="templates.refetch()">
+        <Button :disabled="!canWrite" variant="ghost" size="sm" @click="templates.refetch()">
           <RefreshCw :class="templates.isFetching.value ? 'animate-spin' : ''" />
           {{ t('common.refresh') }}
         </Button>

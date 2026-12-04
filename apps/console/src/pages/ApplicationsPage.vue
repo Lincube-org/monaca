@@ -29,6 +29,7 @@ import type { Client, ClientKind } from "@/api/types";
 import PageHeader from "@/components/PageHeader.vue";
 import QueryBoundary from "@/components/QueryBoundary.vue";
 import { t } from "@/i18n";
+import { useCanWrite } from "@/composables/use-can-write";
 import { useClients, useCreateClient, useDeleteClient, useRotateClientSecret, useUpdateClient } from "@/queries";
 import { useUiStore } from "@/stores/ui";
 
@@ -44,6 +45,7 @@ import { useUiStore } from "@/stores/ui";
  * strategy; an edit may rename the application and replace its URIs and scopes, nothing else.
  */
 const ui = useUiStore();
+const canWrite = useCanWrite();
 
 const clients = useClients();
 const createClient = useCreateClient();
@@ -303,7 +305,7 @@ function formatDate(at: string): string {
       :stats="[t('applications.count', { count: rows.length })]"
     >
       <template #actions>
-        <Button variant="ghost" size="sm" @click="clients.refetch()">
+        <Button :disabled="!canWrite" variant="ghost" size="sm" @click="clients.refetch()">
           <RefreshCw :class="clients.isFetching.value ? 'animate-spin' : ''" />
           {{ t('common.refresh') }}
         </Button>

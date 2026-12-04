@@ -237,7 +237,7 @@ function refresh(): void {
 
     <div class="flex flex-wrap items-center justify-between gap-3">
       <div class="flex items-center gap-1.5" role="group" :aria-label="t('audit.scope')">
-        <Button
+        <Button :disabled="!canWrite"
           :variant="scope === 'org' ? 'secondary' : 'ghost'"
           size="xs"
           :aria-pressed="scope === 'org'"

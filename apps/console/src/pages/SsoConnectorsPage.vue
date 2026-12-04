@@ -27,6 +27,7 @@ import type { SsoConnector } from "@/api/types";
 import PageHeader from "@/components/PageHeader.vue";
 import QueryBoundary from "@/components/QueryBoundary.vue";
 import { t } from "@/i18n";
+import { useCanWrite } from "@/composables/use-can-write";
 import {
   useCreateSsoConnector,
   useDeleteSsoConnector,
@@ -42,6 +43,7 @@ import { useUiStore } from "@/stores/ui";
  * the addresses at the domains it owns, and one domain belongs to one provider.
  */
 const ui = useUiStore();
+const canWrite = useCanWrite();
 
 const connectors = useSsoConnectors();
 const createConnector = useCreateSsoConnector();
@@ -218,7 +220,7 @@ function formatDate(at: string): string {
       ]"
     >
       <template #actions>
-        <Button variant="ghost" size="sm" @click="connectors.refetch()">
+        <Button :disabled="!canWrite" variant="ghost" size="sm" @click="connectors.refetch()">
           <RefreshCw :class="connectors.isFetching.value ? 'animate-spin' : ''" />
           {{ t('common.refresh') }}
         </Button>

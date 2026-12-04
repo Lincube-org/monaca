@@ -48,6 +48,7 @@ import {
   type GeneratedKey,
 } from "@/composables/use-agent-key";
 import { t } from "@/i18n";
+import { useCanWrite } from "@/composables/use-can-write";
 import { useAgents, useCreateAgent, useMembers, useRegisterAgentKey, useRevokeAgentKey } from "@/queries";
 import { useUiStore } from "@/stores/ui";
 
@@ -66,6 +67,7 @@ import { useUiStore } from "@/stores/ui";
  * because a claim like that is worth nothing if the user has to take it on faith.
  */
 const ui = useUiStore();
+const canWrite = useCanWrite();
 const org = computed(() => ui.org);
 
 const agents = useAgents(org);
@@ -221,7 +223,7 @@ function activeKeys(agent: Agent) {
       :stats="agents.data.value ? [t('agents.count', { count: agents.data.value.items.length })] : []"
     >
       <template #actions>
-        <Button variant="ghost" size="sm" @click="agents.refetch()">
+        <Button :disabled="!canWrite" variant="ghost" size="sm" @click="agents.refetch()">
           <RefreshCw :class="agents.isFetching.value ? 'animate-spin' : ''" />
           {{ t('common.refresh') }}
         </Button>

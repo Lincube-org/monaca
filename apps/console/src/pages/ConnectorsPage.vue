@@ -27,6 +27,7 @@ import type { Connector } from "@/api/types";
 import PageHeader from "@/components/PageHeader.vue";
 import QueryBoundary from "@/components/QueryBoundary.vue";
 import { t } from "@/i18n";
+import { useCanWrite } from "@/composables/use-can-write";
 import {
   useConnectors,
   useCreateConnector,
@@ -43,6 +44,7 @@ import { useUiStore } from "@/stores/ui";
  * confirmation states: every identity linked through the connector goes with it.
  */
 const ui = useUiStore();
+const canWrite = useCanWrite();
 
 const connectors = useConnectors();
 const createConnector = useCreateConnector();
@@ -272,7 +274,7 @@ function formatDate(at: string): string {
       :stats="[t('connectors.count', { count: rows.length })]"
     >
       <template #actions>
-        <Button variant="ghost" size="sm" @click="connectors.refetch()">
+        <Button :disabled="!canWrite" variant="ghost" size="sm" @click="connectors.refetch()">
           <RefreshCw :class="connectors.isFetching.value ? 'animate-spin' : ''" />
           {{ t('common.refresh') }}
         </Button>

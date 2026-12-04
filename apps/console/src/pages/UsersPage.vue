@@ -35,6 +35,7 @@ import type {
 import PageHeader from "@/components/PageHeader.vue";
 import QueryBoundary from "@/components/QueryBoundary.vue";
 import { t } from "@/i18n";
+import { useCanWrite } from "@/composables/use-can-write";
 import {
   useAccount,
   useAccountSecurity,
@@ -47,7 +48,6 @@ import {
   useResetAccountMfa,
   useRevokeAccountSession,
   useRevokeAccountSessions,
-  useSession,
   useTenantRoles,
   useUnassignAccountRole,
   useUpdateAccount,
@@ -62,11 +62,7 @@ import { useUiStore } from "@/stores/ui";
  * refresh token, which is why the confirmation says so rather than offering a silent toggle.
  */
 const ui = useUiStore();
-const session = useSession();
-const canWrite = computed(() => {
-  const tier = session.data.value?.management ?? "none";
-  return tier === "write" || tier === "full";
-});
+const canWrite = useCanWrite();
 
 const searchInput = ref("");
 const appliedSearch = ref("");

@@ -26,6 +26,7 @@ import { describeError } from "@/api/contract";
 import PageHeader from "@/components/PageHeader.vue";
 import { useTheme } from "@/composables/use-theme";
 import { t } from "@/i18n";
+import { useCanWrite } from "@/composables/use-can-write";
 import {
   useSession,
   useTenant,
@@ -53,10 +54,7 @@ const updateTenant = useUpdateTenant();
 const updateUsage = useUpdateUsage();
 const { resolved, apply } = useTheme(() => ui.theme);
 
-const canWrite = computed(() => {
-  const tier = session.data.value?.management ?? "none";
-  return tier === "write" || tier === "full";
-});
+const canWrite = useCanWrite();
 const tenant = computed(() => tenantQuery.data.value ?? null);
 const usage = computed(() => usageQuery.data.value ?? null);
 const quota = ref("");
