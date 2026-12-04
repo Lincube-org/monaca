@@ -446,6 +446,11 @@ const TENANT: &[(i64, &str, &str)] = &[
         "Workload identity federation trust rows (R4-06)",
         include_str!("../migrations/tenant_77.sql"),
     ),
+    (
+        78,
+        "Workload trust names a grant rather than a scope ceiling (R4-06)",
+        include_str!("../migrations/tenant_78.sql"),
+    ),
 ];
 
 /// The org template (§5.7). Applied to a fresh `org_<oshort>` schema and replayed on every
@@ -684,11 +689,11 @@ mod tests {
     }
 
     #[test]
-    fn tenant_migrations_are_sequential_through_77() {
+    fn tenant_migrations_are_sequential_through_78() {
         for (idx, (version, _, _)) in TENANT.iter().enumerate() {
             assert_eq!(*version, (idx + 1) as i64);
         }
-        assert_eq!(TENANT.last().map(|t| t.0), Some(77));
+        assert_eq!(TENANT.last().map(|t| t.0), Some(78));
         assert!(TENANT[57].2.contains("client_assertion_replays"));
         assert!(TENANT[57].2.contains("is_active"));
         assert!(TENANT[58].2.contains("session_idle_timeout_secs"));
@@ -707,5 +712,6 @@ mod tests {
         assert!(TENANT[75].2.contains("acr"));
         assert!(TENANT[75].2.contains("amr"));
         assert!(TENANT[76].2.contains("workload_trust"));
+        assert!(TENANT[77].2.contains("grant_id"));
     }
 }

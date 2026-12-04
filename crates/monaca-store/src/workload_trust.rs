@@ -24,8 +24,8 @@ pub struct WorkloadTrustRow {
     pub audience: String,
     /// The agent the exchange impersonates.
     pub agent_id: Uuid,
-    /// The ceiling of what a minted token may carry.
-    pub scopes: Vec<String>,
+    /// The grant the minted token is bound to. An agent token here is always grant-scoped.
+    pub grant_id: Uuid,
     /// Operator switch; a disabled row refuses before any verification.
     pub enabled: bool,
     /// Creation time.
@@ -42,11 +42,12 @@ pub struct NewWorkloadTrust<'a> {
     pub audience: &'a str,
     /// The agent this relationship impersonates.
     pub agent_id: Uuid,
-    /// Scope ceiling.
-    pub scopes: &'a [String],
+    /// The grant whose permissions a minted token carries.
+    pub grant_id: Uuid,
 }
 
-const COLUMNS: &str = "id, issuer, jwks_uri, audience, agent_id, scopes, enabled, created_at";
+const COLUMNS: &str =
+    "id, issuer, jwks_uri, audience, agent_id, grant_id, enabled, created_at";
 
 impl Store {
     /// Register a trust relationship. A duplicate `(issuer, audience)` is a constraint error.
@@ -57,7 +58,8 @@ impl Store {
     ) -> Result<WorkloadTrustRow, StoreError> {
         let pool = self.tenant_pool(&tenant.db_name).await?;
         let row = sqlx::query_as::<_, WorkloadTrustRow>(q(format!(
-            "INSERT INTO tenant.workload_trust (id, issuer, jwks_uri, audience, agent_id, scopes)
+            "INSERT INTO tenant.workload_trust
+               (id, issuer, jwks_uri, audience, agent_id, grant_id)
              VALUES ($1,$2,$3,$4,$5,$6) RETURNING {COLUMNS}"
         )))
         .bind(Uuid::now_v7())
@@ -65,7 +67,7 @@ impl Store {
         .bind(new.jwks_uri)
         .bind(new.audience)
         .bind(new.agent_id)
-        .bind(new.scopes)
+        .bind(new.grant_id)
         .fetch_one(&pool)
         .await?;
         Ok(row)

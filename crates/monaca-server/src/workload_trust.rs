@@ -30,9 +30,8 @@ pub struct CreateWorkloadTrustBody {
     pub audience: String,
     /// The `agt_…` id of the agent this relationship impersonates.
     pub agent_id: String,
-    /// The ceiling of what a token minted through this relationship may carry.
-    #[serde(default)]
-    pub scopes: Vec<String>,
+    /// The `grnt_…` whose permissions a token minted through this relationship carries.
+    pub grant_id: String,
 }
 
 fn trust_json(row: &monaca_store::WorkloadTrustRow) -> Value {
@@ -42,7 +41,7 @@ fn trust_json(row: &monaca_store::WorkloadTrustRow) -> Value {
         "jwks_uri": row.jwks_uri,
         "audience": row.audience,
         "agent_id": row.agent_id.to_string(),
-        "scopes": row.scopes,
+        "grant_id": row.grant_id.to_string(),
         "enabled": row.enabled,
         "created_at": ts(row.created_at),
     })
@@ -85,6 +84,8 @@ pub async fn create_workload_trust(
     }
     let agent_id = Uuid::parse_str(body.agent_id.trim())
         .map_err(|_| ApiError::problem(kinds::INVALID_REQUEST, "agent_id must be a uuid"))?;
+    let grant_id = Uuid::parse_str(body.grant_id.trim())
+        .map_err(|_| ApiError::problem(kinds::INVALID_REQUEST, "grant_id must be a uuid"))?;
     let row = state
         .store
         .insert_workload_trust(
@@ -94,7 +95,7 @@ pub async fn create_workload_trust(
                 jwks_uri,
                 audience,
                 agent_id,
-                scopes: &body.scopes,
+                grant_id,
             },
         )
         .await
