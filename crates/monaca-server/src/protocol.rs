@@ -3404,6 +3404,11 @@ async fn establish_session(
             now + Duration::seconds(session_ttl_secs as i64),
             idle_timeout_secs,
             user_agent,
+            // Stamped by the router (R2-04). Recording it is what makes "have I seen this address
+            // before?" answerable at all — every session before this row had a null address.
+            headers
+                .get(crate::client_ip::CLIENT_IP_HEADER)
+                .and_then(|value| value.to_str().ok()),
         )
         .await?;
     Ok(id)

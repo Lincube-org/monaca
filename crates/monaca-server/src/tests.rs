@@ -831,6 +831,7 @@ async fn r2_01_session_idle_timeout_sliding_renewal_and_non_resurrection() {
             abs_exp,
             3,
             Some("test-agent"),
+            None,
         )
         .await
         .expect("insert session");
@@ -870,6 +871,7 @@ async fn r2_01_session_idle_timeout_sliding_renewal_and_non_resurrection() {
             now + time::Duration::seconds(3600),
             3,
             Some("test-agent"),
+            None,
         )
         .await
         .expect("insert dead session");

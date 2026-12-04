@@ -6284,6 +6284,7 @@ impl Store {
         expires_at: OffsetDateTime,
         idle_timeout_secs: i32,
         user_agent: Option<&str>,
+        ip: Option<&str>,
     ) -> Result<(), StoreError> {
         let idle_expires_at =
             expires_at.min(at + time::Duration::seconds(i64::from(idle_timeout_secs.max(1))));
@@ -6291,8 +6292,8 @@ impl Store {
         let mut tx = pool.begin().await?;
         sqlx::query(
             "INSERT INTO tenant.sessions
-               (id, account_id, client_id, expires_at, last_seen_at, idle_expires_at, user_agent)
-             VALUES ($1,$2,$3,$4,$5,$6,$7)",
+               (id, account_id, client_id, expires_at, last_seen_at, idle_expires_at, user_agent, ip)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8::inet)",
         )
         .bind(session_id)
         .bind(account_id)
@@ -6301,6 +6302,7 @@ impl Store {
         .bind(at)
         .bind(idle_expires_at)
         .bind(user_agent)
+        .bind(ip)
         .execute(&mut *tx)
         .await?;
         // The per-day activity row is the incremental source for "daily active accounts" and
