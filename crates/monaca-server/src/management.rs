@@ -1769,6 +1769,8 @@ pub async fn update_sign_in_experience(
             username_reserved_words,
             body.sign_up_profile_fields,
             body.phone_sign_in_enabled,
+            // R2-04: not exposed on the API yet; the column keeps its current value.
+            None,
         )
         .await?;
     let captcha = body.captcha.as_ref();

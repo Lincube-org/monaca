@@ -1855,6 +1855,7 @@ impl Store {
         username_reserved_words: Option<Vec<String>>,
         sign_up_profile_fields: Option<Vec<String>>,
         phone_sign_in_enabled: Option<bool>,
+        mfa_adaptive: Option<bool>,
     ) -> Result<SignInExperienceRow, StoreError> {
         let pool = self.tenant_pool(&tenant.db_name).await?;
         Ok(sqlx::query_as::<_, SignInExperienceRow>(
@@ -1892,6 +1893,7 @@ impl Store {
                  sign_up_profile_fields = COALESCE($22, sign_up_profile_fields),
                  phone_sign_in_enabled = COALESCE($28, phone_sign_in_enabled),
                  password_reject_breached = COALESCE($29, password_reject_breached),
+                 mfa_adaptive = COALESCE($30, mfa_adaptive),
                  updated_at = now()
              WHERE singleton
              RETURNING sign_up_enabled, password_sign_in_enabled, email_code_sign_in_enabled,
@@ -1940,6 +1942,7 @@ impl Store {
         .bind(session_idle_timeout_secs)
         .bind(phone_sign_in_enabled)
         .bind(password_reject_breached)
+        .bind(mfa_adaptive)
         .fetch_one(&pool)
         .await?)
     }
