@@ -118,7 +118,14 @@ use crate::state::AppState;
         crate::management::list_signing_keys,
         crate::management::rotate_signing_key,
         crate::management::retire_signing_key,
-        crate::management::delete_signing_key
+        crate::management::delete_signing_key,
+        // LDAP/AD connector (R3-02, ADR-0008). Annotated handlers, so the document derives them.
+        crate::ldap::list_ldap_connectors,
+        crate::ldap::create_ldap_connector,
+        crate::ldap::get_ldap_connector,
+        crate::ldap::update_ldap_connector,
+        crate::ldap::delete_ldap_connector,
+        crate::ldap::ldap_sign_in
     ),
     components(schemas(
         crate::management::RateLimitItem,
@@ -736,6 +743,21 @@ const SURFACE: &[(&str, &[&str], &str)] = &[
         "The signed-in account's custom field values",
     ),
     (
+        "/v1/ldap-connectors",
+        &["get", "post"],
+        "List and create LDAP/AD connectors",
+    ),
+    (
+        "/v1/ldap-connectors/{connector}",
+        &["get", "patch", "delete"],
+        "Read, edit or delete an LDAP/AD connector",
+    ),
+    (
+        "/t/{tenant}/interaction/{iid}/ldap/{connector}",
+        &["post"],
+        "Sign in through an LDAP/AD connector",
+    ),
+    (
         "/v1/orgs",
         &["get", "post"],
         "List and create organizations",
@@ -1089,6 +1111,12 @@ pub fn protocol_routes() -> Router<Arc<AppState>> {
         .route(
             "/t/{tenant}/interaction/{iid}/sign-in",
             post(crate::protocol::sign_in),
+        )
+        // R3-02. A distinct path from `/sign-in` on purpose: an LDAP attempt is bound to one
+        // connector, and the connector is part of the URL the sign-in page was rendered with.
+        .route(
+            "/t/{tenant}/interaction/{iid}/ldap/{connector}",
+            post(crate::ldap::ldap_sign_in),
         )
         .route(
             "/t/{tenant}/interaction/{iid}/sign-up",
@@ -1600,6 +1628,16 @@ pub fn management_routes() -> Router<Arc<AppState>> {
         .route(
             "/v1/sso-connectors/{connector}",
             delete(crate::sso::delete_sso_connector),
+        )
+        .route(
+            "/v1/ldap-connectors",
+            get(crate::ldap::list_ldap_connectors).post(crate::ldap::create_ldap_connector),
+        )
+        .route(
+            "/v1/ldap-connectors/{connector}",
+            get(crate::ldap::get_ldap_connector)
+                .patch(crate::ldap::update_ldap_connector)
+                .delete(crate::ldap::delete_ldap_connector),
         )
         .route(
             "/v1/saml-connectors",

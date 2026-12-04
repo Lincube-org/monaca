@@ -426,6 +426,11 @@ const TENANT: &[(i64, &str, &str)] = &[
         "Bulk account import bookkeeping (R3-05)",
         include_str!("../migrations/tenant_73.sql"),
     ),
+    (
+        74,
+        "LDAP/AD connectors (R3-02, ADR-0008)",
+        include_str!("../migrations/tenant_74.sql"),
+    ),
 ];
 
 /// The org template (§5.7). Applied to a fresh `org_<oshort>` schema and replayed on every
@@ -664,11 +669,11 @@ mod tests {
     }
 
     #[test]
-    fn tenant_migrations_are_sequential_through_73() {
+    fn tenant_migrations_are_sequential_through_74() {
         for (idx, (version, _, _)) in TENANT.iter().enumerate() {
             assert_eq!(*version, (idx + 1) as i64);
         }
-        assert_eq!(TENANT.last().map(|t| t.0), Some(73));
+        assert_eq!(TENANT.last().map(|t| t.0), Some(74));
         assert!(TENANT[57].2.contains("client_assertion_replays"));
         assert!(TENANT[57].2.contains("is_active"));
         assert!(TENANT[58].2.contains("session_idle_timeout_secs"));
@@ -681,5 +686,7 @@ mod tests {
         // R3-05: an import that applied must be replayable, which is what this table records.
         assert!(TENANT[72].2.contains("import_jobs"));
         assert!(TENANT[72].2.contains("idempotency_key"));
+        assert!(TENANT[73].2.contains("ldap_connectors"));
+        assert!(TENANT[73].2.contains("bind_password_sealed"));
     }
 }

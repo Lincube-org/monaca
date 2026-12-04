@@ -38,6 +38,7 @@ mod error;
 mod hooks;
 mod internal;
 mod ip_limit;
+mod ldap;
 mod mailer;
 mod management;
 mod message_templates;

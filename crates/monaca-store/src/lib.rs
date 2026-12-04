@@ -20,6 +20,7 @@
 mod account_bulk;
 mod custom_fields;
 mod domains;
+mod ldap_connectors;
 mod migrate;
 mod provision;
 mod repo;
@@ -43,6 +44,7 @@ pub use account_bulk::{
 };
 pub use custom_fields::{AccountCustomFieldRow, CustomFieldDefinitionRow, CustomFieldDeletion};
 pub use domains::{DomainRouteRow, TenantDomainRow};
+pub use ldap_connectors::{LdapConnectorRow, LdapConnectorUpdate, NewLdapConnector};
 pub use migrate::{MigrationReport, apply_control, apply_tenant};
 pub use provision::{OrgRow, TenantRow};
 pub use repo::{

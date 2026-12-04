@@ -685,17 +685,37 @@ pub async fn sign_in(
         }
     }
 
-    let authenticated = match account {
-        Some((account, Some(phc))) if account.state == "active" => {
-            match verify_password(body.password.clone(), phc, state.argon).await {
-                Ok(()) => Some(account),
-                Err(_) => None,
+    // --- R3-02 / ADR-0008: an address domain a connector owns authenticates at the directory. ---
+    // `NotOwned` is the only outcome that may reach the local Argon2 check. Every other outcome is
+    // terminal, so a disabled or unreachable connector cannot become a local-password downgrade:
+    // the directory is the authority for its domain, and an outage must not quietly hand it back.
+    let ldap_outcome =
+        crate::ldap::verify_password(&state, &tenant, identifier, &body.password).await?;
+    let ldap_owned = !matches!(ldap_outcome, crate::ldap::LdapAuthOutcome::NotOwned);
+    let ldap_reason = ldap_outcome.reason();
+    let ldap_attempt = match ldap_outcome {
+        crate::ldap::LdapAuthOutcome::Authenticated(account) => Some(account),
+        crate::ldap::LdapAuthOutcome::NotOwned => None,
+        crate::ldap::LdapAuthOutcome::Rejected => None,
+        crate::ldap::LdapAuthOutcome::Disabled => None,
+        crate::ldap::LdapAuthOutcome::Unavailable => None,
+    };
+    let authenticated = match ldap_attempt {
+        Some(account) => Some(account),
+        // The connector owns the domain, so there is no local fallback to try.
+        None if ldap_owned => None,
+        None => match account {
+            Some((account, Some(phc))) if account.state == "active" => {
+                match verify_password(body.password.clone(), phc, state.argon).await {
+                    Ok(()) => Some(account),
+                    Err(_) => None,
+                }
             }
-        }
-        // An unknown identifier and a wrong password must be indistinguishable (§6.1). The
-        // verifier path above and this branch both end in the same response; the audit event is
-        // what records which one happened, and it is only visible to the tenant's own admins.
-        _ => None,
+            // An unknown identifier and a wrong password must be indistinguishable (§6.1). The
+            // verifier path above and this branch both end in the same response; the audit event is
+            // what records which one happened, and it is only visible to the tenant's own admins.
+            _ => None,
+        },
     };
 
     let Some(account) = authenticated else {
@@ -715,7 +735,7 @@ pub async fn sign_in(
             &org_ctx.org_id,
             AuditDecision::Deny,
             identifier,
-            "invalid_credentials",
+            ldap_reason,
         );
         if let Err(err) = state.audit_org(&org_ctx, &event).await {
             tracing::warn!(%err, "could not append sign-in.failed audit event");
