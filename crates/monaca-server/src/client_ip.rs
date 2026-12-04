@@ -12,7 +12,7 @@
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 
-use axum::extract::ConnectInfo;
+use axum::extract::{ConnectInfo, State};
 use axum::extract::FromRequestParts;
 use axum::http::request::Parts;
 
@@ -45,6 +45,38 @@ impl FromRequestParts<Arc<AppState>> for ClientIp {
             resolve(&state.config.trusted_proxies, peer, forwarded)
         })))
     }
+}
+
+/// The header the router stamps with the resolved client address.
+pub const CLIENT_IP_HEADER: &str = "x-monaca-client-ip";
+
+/// Stamp the resolved client address onto the request.
+///
+/// The peer address lives only in the request extensions, which a handler below the router cannot
+/// see: `finish_sign_in` receives headers and nothing else. Stamping it once here is cheaper than
+/// threading an address through eleven callers, and the header is *inserted* rather than appended —
+/// a client that sends it itself cannot outvote the socket.
+pub async fn stamp(
+    State(state): State<Arc<AppState>>,
+    mut request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    let peer = request
+        .extensions()
+        .get::<ConnectInfo<SocketAddr>>()
+        .map(|info| info.0.ip());
+    if let Some(peer) = peer {
+        let forwarded = request
+            .headers()
+            .get("x-forwarded-for")
+            .and_then(|value| value.to_str().ok())
+            .map(str::to_owned);
+        let resolved = resolve(&state.config.trusted_proxies, peer, forwarded.as_deref());
+        if let Ok(value) = axum::http::HeaderValue::from_str(&resolved.to_string()) {
+            request.headers_mut().insert(CLIENT_IP_HEADER, value);
+        }
+    }
+    next.run(request).await
 }
 
 /// Resolve `peer` and an optional `X-Forwarded-For` value to the client address.

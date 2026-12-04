@@ -1032,14 +1032,28 @@ pub(crate) async fn finish_sign_in(
     // function receives; it belongs here once that is threaded through, and until then the device
     // signal alone decides.
     let familiar = if experience.mfa_adaptive && experience.mfa_trusted_devices_enabled {
-        match session::trusted_device_token(headers) {
+        let device = match session::trusted_device_token(headers) {
             Some(token) => state
                 .store
                 .trusted_device(&tenant, &hash_secret(&token))
                 .await?
-                .is_some_and(|device| device.account_id == account.id),
+                .is_some_and(|row| row.account_id == account.id),
             None => false,
-        }
+        };
+        // The address signal, stamped by the router. A lookup that cannot answer counts as
+        // unfamiliar: a database hiccup must become one extra prompt, never a quieter sign-in.
+        let seen_ip = match headers
+            .get(crate::client_ip::CLIENT_IP_HEADER)
+            .and_then(|value| value.to_str().ok())
+        {
+            Some(ip) => state
+                .store
+                .account_seen_from_ip(&tenant, account.account_id(), ip)
+                .await
+                .unwrap_or(false),
+            None => false,
+        };
+        device && seen_ip
     } else {
         true
     };

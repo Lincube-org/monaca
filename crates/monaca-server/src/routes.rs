@@ -210,6 +210,12 @@ pub fn router(state: Arc<AppState>) -> Router {
         .with_state(state.clone())
         // The custom-host gate runs before CORS and every handler: an archived/suspended tenant
         // must get the same fixed 404 as an unknown host, not the path handler's tenant error.
+        // R2-04: the resolved client address is stamped before any handler, so a handler that
+        // only sees headers can still ask about it.
+        .layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            crate::client_ip::stamp,
+        ))
         .layer(axum::middleware::from_fn_with_state(
             state.clone(),
             crate::domains::custom_host_gate,
