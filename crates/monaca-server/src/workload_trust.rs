@@ -106,7 +106,7 @@ pub async fn create_workload_trust(
             if text.contains("workload_trust_issuer_audience_key") || text.contains("duplicate key")
             {
                 ApiError::problem(
-                    kinds::CONFLICT,
+                    kinds::STATE_CONFLICT,
                     "this issuer and audience are already registered",
                 )
             } else {
