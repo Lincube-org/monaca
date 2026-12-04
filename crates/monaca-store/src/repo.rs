@@ -8540,3 +8540,21 @@ impl Store {
         Ok(rows.into_iter().flat_map(|(scopes,)| scopes).collect())
     }
 }
+
+    /// The organisation a SCIM key is bound to, or `None` when it is a tenant-wide key.
+    ///
+    /// A separate read rather than a wider `ApiKeyRow`: only the SCIM path needs this column, and
+    /// widening the row would force every existing query (list, get, rotate) to carry it.
+    pub async fn api_key_org(
+        &self,
+        tenant: &TenantRow,
+        key_id: &str,
+    ) -> Result<Option<Uuid>, StoreError> {
+        let pool = self.tenant_pool(&tenant.db_name).await?;
+        let row: Option<(Option<Uuid>,)> =
+            sqlx::query_as("SELECT org_id FROM tenant.api_keys WHERE key_id = $1")
+                .bind(key_id)
+                .fetch_optional(&pool)
+                .await?;
+        Ok(row.and_then(|(org,)| org))
+    }
