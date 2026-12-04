@@ -497,6 +497,64 @@ pub async fn authorize_admin_full(
     authorize_management(state, headers, ManagementAccess::Full, false).await
 }
 
+/// A resource family on the management API — ADR 0010 (R5-03).
+///
+/// A family is the unit an API key can be narrowed to. The tiers stay as they are: a caller at
+/// `write` still reaches every family, so no existing token starts failing at deploy time. Only a
+/// key that names families is narrow.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ManagementFamily {
+    /// Application registration and client configuration.
+    Clients,
+    /// Organizations, members and invitations.
+    Orgs,
+}
+
+impl ManagementFamily {
+    /// The scope suffix a key uses to reach this family.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Clients => "clients",
+            Self::Orgs => "orgs",
+        }
+    }
+}
+
+/// Require a management tier **and** reach the given resource family.
+///
+/// Deliberately a wrapper rather than a parameter on `authorize_management`: that function has two
+/// resolution paths (roles for a user token, scopes for an API key) and both already end in the
+/// same return. Adding the check here means every caller that has not adopted a family keeps its
+/// current behaviour, which is what lets the migration land endpoint by endpoint.
+pub async fn authorize_admin_family(
+    state: &Arc<AppState>,
+    headers: &HeaderMap,
+    access: ManagementAccess,
+    family: ManagementFamily,
+) -> Result<(TenantRow, AdminPrincipal), ApiError> {
+    let (tenant, principal) = authorize_management(state, headers, access, false).await?;
+    // A key with no ceiling is a user token, whose authority comes from live roles; roles are
+    // tier-wide, so there is no family to check. A key that was granted `monaca:admin` is
+    // likewise broad.
+    let Some(ceiling) = principal.scope_ceiling.as_deref() else {
+        return Ok((tenant, principal));
+    };
+    let broad = ceiling
+        .iter()
+        .any(|scope| scope == "monaca:admin" || scope == "monaca:admin:*");
+    if broad {
+        return Ok((tenant, principal));
+    }
+    let wanted = format!("monaca:admin:{}", family.as_str());
+    if ceiling.iter().any(|scope| scope == wanted) {
+        return Ok((tenant, principal));
+    }
+    Err(ApiError::problem(
+        kinds::INSUFFICIENT_SCOPE,
+        format!("this credential does not reach the `{} ` family", family.as_str()),
+    ))
+}
+
 /// Any authenticated account, even one whose roles grant no management tier. Used by `/v1/me`.
 pub async fn authorize_self(
     state: &Arc<AppState>,
