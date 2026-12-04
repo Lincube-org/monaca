@@ -94,6 +94,9 @@ use crate::state::AppState;
         crate::scim::list_users,
         crate::scim::patch_user,
         crate::scim::delete_user,
+        crate::scim::list_scim_groups,
+        crate::scim::create_scim_group,
+        crate::scim::delete_scim_group,
         crate::orgs::update_org,
         crate::social::list_connectors,
         crate::social::create_connector,
@@ -504,6 +507,16 @@ const SURFACE: &[(&str, &[&str], &str)] = &[
         "/t/{tenant}/scim/v2/Users/{id}",
         &["patch", "delete"],
         "SCIM update or deactivate a user",
+    ),
+    (
+        "/t/{tenant}/scim/v2/Groups",
+        &["get", "post"],
+        "SCIM groups of the key's organisation",
+    ),
+    (
+        "/t/{tenant}/scim/v2/Groups/{id}",
+        &["delete"],
+        "SCIM delete a group",
     ),
     (
         "/t/{tenant}/oauth2/bc-authorize",
@@ -1211,6 +1224,14 @@ pub fn account_routes() -> Router<Arc<AppState>> {
         .route(
             "/t/{tenant}/scim/v2/Users/{id}",
             patch(crate::scim::patch_user).delete(crate::scim::delete_user),
+        )
+        .route(
+            "/t/{tenant}/scim/v2/Groups",
+            get(crate::scim::list_scim_groups).post(crate::scim::create_scim_group),
+        )
+        .route(
+            "/t/{tenant}/scim/v2/Groups/{id}",
+            delete(crate::scim::delete_scim_group),
         )
         .route(
             "/t/{tenant}/oauth2/bc-authorize",

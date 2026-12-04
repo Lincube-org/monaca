@@ -758,6 +758,131 @@ async fn scim_binding(
     Ok((tenant, admin, org))
 }
 
+// ---------------------------------------------------------------- Groups
+
+/// Resolve the organisation a SCIM key is bound to, or refuse with `400`.
+///
+/// Refusing is the point: choosing "the first organisation" would make a misconfigured connector
+/// silently manage the wrong one, which is the failure ADR-0007 option 1 exists to prevent.
+async fn scim_org(
+    state: &Arc<AppState>,
+    headers: &HeaderMap,
+    slug: &str,
+) -> Result<(monaca_store::TenantRow, monaca_store::OrgRow), ApiError> {
+    let (tenant, _admin, bound) = scim_binding(state, headers, slug).await?;
+    let bound = bound.ok_or_else(|| {
+        ApiError::problem(
+            crate::error::kinds::INVALID_REQUEST,
+            "this key is not bound to an organisation, so it cannot manage groups",
+        )
+    })?;
+    let org = state
+        .store
+        .org_by_id(&tenant, monaca_types::OrgId::from_uuid(bound))
+        .await?;
+    Ok((tenant, org))
+}
+
+/// `GET /t/{tenant}/scim/v2/Groups`.
+#[utoipa::path(
+    get,
+    path = "/t/{tenant}/scim/v2/Groups",
+    tag = "scim",
+    summary = "List the groups of the key's organisation",
+    responses(
+        (status = 200, description = "A ListResponse of groups.", body = serde_json::Value),
+        (status = 400, description = "The key is not bound to an organisation.", body = serde_json::Value),
+    )
+)]
+pub async fn list_scim_groups(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(slug): Path<String>,
+) -> Result<Response, ApiError> {
+    let (tenant, org) = scim_org(&state, &headers, &slug).await?;
+    let groups = state.store.groups(&tenant, &org).await?;
+    let resources: Vec<Value> = groups
+        .iter()
+        .map(|group| {
+            group_resource(
+                &monaca_types::GroupId::from_uuid(group.id).to_typed_string(),
+                &group.name,
+                &[],
+            )
+        })
+        .collect();
+    let total = resources.len();
+    Ok(axum::Json(list_response(resources, total, 1)).into_response())
+}
+
+/// `POST /t/{tenant}/scim/v2/Groups`.
+#[utoipa::path(
+    post,
+    path = "/t/{tenant}/scim/v2/Groups",
+    tag = "scim",
+    summary = "Create a group",
+    responses(
+        (status = 201, description = "The group that was created.", body = serde_json::Value),
+        (status = 400, description = "An invalid body, or an unbound key.", body = serde_json::Value),
+        (status = 409, description = "A group with this displayName already exists.", body = serde_json::Value),
+    )
+)]
+pub async fn create_scim_group(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(slug): Path<String>,
+    Json(body): Json<Value>,
+) -> Result<Response, ApiError> {
+    let (tenant, org) = scim_org(&state, &headers, &slug).await?;
+    let input = parse_group_create(&body).map_err(|error| {
+        ApiError::problem(crate::error::kinds::INVALID_REQUEST, error.detail)
+    })?;
+    let group = state
+        .store
+        .create_group(&tenant, &org, &input.display_name, "")
+        .await?;
+    let mut members = Vec::new();
+    for member in input.member_ids.unwrap_or_default() {
+        let account = monaca_types::AccountId::parse(&member)
+            .map_err(|_| ApiError::problem(crate::error::kinds::INVALID_REQUEST, "not an account id"))?;
+        state
+            .store
+            .add_group_member(&tenant, &org, group.id, account.uuid())
+            .await?;
+        members.push((account.to_typed_string(), String::new()));
+    }
+    let resource = group_resource(
+        &monaca_types::GroupId::from_uuid(group.id).to_typed_string(),
+        &group.name,
+        &members,
+    );
+    Ok((StatusCode::CREATED, axum::Json(resource)).into_response())
+}
+
+/// `DELETE /t/{tenant}/scim/v2/Groups/{id}`.
+#[utoipa::path(
+    delete,
+    path = "/t/{tenant}/scim/v2/Groups/{id}",
+    tag = "scim",
+    summary = "Delete a group",
+    responses(
+        (status = 204, description = "The group and its memberships are gone.", body = serde_json::Value),
+        (status = 404, description = "No such group in this organisation.", body = serde_json::Value),
+    )
+)]
+pub async fn delete_scim_group(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path((slug, id)): Path<(String, String)>,
+) -> Result<Response, ApiError> {
+    let (tenant, org) = scim_org(&state, &headers, &slug).await?;
+    let group = monaca_types::GroupId::parse(&id).map_err(|_| ApiError::not_found("group"))?;
+    if !state.store.delete_group(&tenant, &org, group.uuid()).await? {
+        return Err(ApiError::not_found("group"));
+    }
+    Ok(StatusCode::NO_CONTENT.into_response())
+}
+
 /// `PATCH /t/{tenant}/scim/v2/Users/{id}` — the deactivation path.
 ///
 /// `active:false` **disables the account and revokes its sessions and refresh tokens in the same
