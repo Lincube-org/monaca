@@ -374,6 +374,10 @@ pub async fn authorize(
                     Some(session.id),
                     request.dpop_jkt.as_deref(),
                     session.issued_at,
+                    // The reused session predates this flow and its strength is not recorded, so the
+                    // token omits acr/amr rather than claiming a password sign-in that did not happen.
+                    None,
+                    None,
                     client.client_id.as_str(),
                     true,
                 )
@@ -446,6 +450,7 @@ fn build_interaction(
         dpop_jkt: request.dpop_jkt.clone(),
         consent_required,
         consent_prompted: request.forces_consent(),
+        acr_values: request.acr_values.clone(),
         expires_at: state.now() + Duration::seconds(state.config.interaction_ttl.as_secs() as i64),
         saml: None,
     }
@@ -760,6 +765,46 @@ pub async fn sign_in(
 /// than overwritten, because letting a hook change `sub` or `aud` would let it mint a token for a
 /// different principal. Dropping is silent on purpose: the alternative is failing a sign-in the
 /// hook explicitly allowed, and the audit row already records that the hook ran.
+/// The strength this interaction actually reached — R1-05.
+///
+/// `mfa_satisfied` is the only record of a second factor, so the mapping is deliberately coarse:
+/// this provider does not distinguish a TOTP from a passkey, and naming `otp` for a passkey would
+/// be a false statement in a signed token. `mfa` is the RFC 8176 value for "more than one factor".
+async fn achieved_acr(
+    state: &Arc<AppState>,
+    tenant: &TenantRow,
+    iid: &str,
+) -> Result<(Option<String>, Option<Vec<String>>), ApiError> {
+    let satisfied = state
+        .mfa_satisfied(tenant, iid)
+        .await
+        .map_err(ApiError::Interaction)?;
+    Ok(if satisfied {
+        (
+            Some(String::from("2")),
+            Some(vec![String::from("pwd"), String::from("mfa")]),
+        )
+    } else {
+        (Some(String::from("1")), Some(vec![String::from("pwd")]))
+    })
+}
+
+/// Merge the authentication context (`acr` / `amr`) into a token body — R1-05.
+///
+/// Written as a merge rather than a field on the claim structs because those structs are the fixed
+/// OAuth shape in `monaca-oidc`; the achieved strength is provider state, not protocol shape.
+fn merge_acr(target: &mut Value, acr: Option<&str>, amr: Option<&[String]>) {
+    let Some(object) = target.as_object_mut() else {
+        return;
+    };
+    if let Some(acr) = acr {
+        object.insert(String::from("acr"), Value::String(acr.to_owned()));
+    }
+    if let Some(amr) = amr {
+        object.insert(String::from("amr"), json!(amr));
+    }
+}
+
 fn merge_enrichment(target: &mut Value, claims: &serde_json::Map<String, Value>) {
     const RESERVED: &[&str] = &[
         "iss",
@@ -918,7 +963,11 @@ pub(crate) async fn finish_sign_in(
         .mfa_satisfied(&tenant, iid)
         .await
         .map_err(ApiError::Interaction)?;
-    if experience.mfa_enabled && !satisfied {
+    // R1-05: `acr_values` is the client's requirement for this flow, `mfa_enabled` is the tenant's
+    // policy. The stricter of the two wins — a relying party that asks for a second factor must get
+    // one even where the tenant has not made MFA mandatory.
+    let acr_requires_multi = interaction.acr_values.as_deref() == Some("2");
+    if (experience.mfa_enabled || acr_requires_multi) && !satisfied {
         let factors = mfa_factors(&state, &tenant, account.id).await?;
         // The pause is driven by an authenticator app, as it always was: a passkey is offered as an
         // alternative second factor when one exists, but an account whose only credential is a
@@ -954,7 +1003,7 @@ pub(crate) async fn finish_sign_in(
             }))
             .into_response());
         }
-        if experience.mfa_policy == "mandatory" && factors.is_empty() {
+        if (experience.mfa_policy == "mandatory" || acr_requires_multi) && factors.is_empty() {
             // No factor is enrolled and the tenant requires one: the flow pauses on a setup step
             // instead of silently letting a weaker sign-in through.
             state
@@ -1177,6 +1226,7 @@ async fn complete_sign_in(
         .await
         .map_err(ApiError::Interaction)?;
 
+    let (acr, amr) = achieved_acr(&state, &tenant, iid).await?;
     let response = approve_interaction(
         state.clone(),
         tenant,
@@ -1187,6 +1237,8 @@ async fn complete_sign_in(
         true,
         Some("silent"),
         None,
+        acr,
+        amr,
     )
     .await?;
     Ok(with_session_cookie(
@@ -3361,6 +3413,7 @@ pub async fn consent(
         .await?
         .ok_or_else(|| ApiError::problem(kinds::INVALID_REQUEST, "account is gone"))?;
 
+    let (acr, amr) = achieved_acr(&state, &tenant, &iid).await?;
     approve_interaction(
         state,
         tenant,
@@ -3371,6 +3424,8 @@ pub async fn consent(
         body.remember.unwrap_or(true),
         Some("interactive"),
         Some(&approved),
+        acr,
+        amr,
     )
     .await
 }
@@ -3392,6 +3447,8 @@ async fn approve_interaction(
     remember: bool,
     audit_mode: Option<&str>,
     approved_scopes: Option<&[String]>,
+    acr: Option<String>,
+    amr: Option<Vec<String>>,
 ) -> Result<Response, ApiError> {
     let scopes = approved_scopes.unwrap_or(&interaction.scopes);
     let org_slug = interaction.organization.clone();
@@ -3492,6 +3549,8 @@ async fn approve_interaction(
         session_id,
         interaction.dpop_jkt.as_deref(),
         auth_time,
+        acr.as_deref(),
+        amr.as_deref(),
         &interaction.client_id,
         false,
     )
@@ -3570,6 +3629,8 @@ async fn issue_code(
     session_id: Option<Uuid>,
     dpop_jkt: Option<&str>,
     auth_time: OffsetDateTime,
+    acr: Option<&str>,
+    amr: Option<&[String]>,
     client_id: &str,
     sso: bool,
 ) -> Result<String, ApiError> {
@@ -3592,6 +3653,8 @@ async fn issue_code(
             session_id,
             dpop_jkt,
             auth_time,
+            acr,
+            amr,
             now + Duration::seconds(state.config.auth_code_ttl.as_secs() as i64),
         )
         .await?;
@@ -4060,6 +4123,7 @@ async fn authorization_code_grant(
     let mut access_json = claims.to_json();
     merge_enrichment(&mut access_json, &enrichment.access_token_claims);
     crate::custom_fields::merge_attributes(&mut access_json, &attributes);
+    merge_acr(&mut access_json, row.acr.as_deref(), row.amr.as_deref());
     let access_token = key
         .sign("at+jwt", &access_json)
         .map_err(ApiError::internal)?;
@@ -4105,6 +4169,7 @@ async fn authorization_code_grant(
         let mut id_json = id_claims.to_json();
         merge_enrichment(&mut id_json, &enrichment.id_token_claims);
         crate::custom_fields::merge_attributes(&mut id_json, &attributes);
+        merge_acr(&mut id_json, row.acr.as_deref(), row.amr.as_deref());
         Some(key.sign("JWT", &id_json).map_err(ApiError::internal)?)
     } else {
         None

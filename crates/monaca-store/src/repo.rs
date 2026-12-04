@@ -1047,6 +1047,10 @@ pub struct AuthCodeRow {
     pub dpop_jkt: Option<String>,
     /// When the user authenticated, echoed as the id_token's `auth_time`.
     pub auth_time: OffsetDateTime,
+    /// The authentication context actually achieved ("1" or "2"), emitted as `acr` (R1-05).
+    pub acr: Option<String>,
+    /// The methods that got there (`{"pwd"}` or `{"pwd","mfa"}`), emitted as `amr`.
+    pub amr: Option<Vec<String>>,
     /// Expiry.
     pub expires_at: OffsetDateTime,
     /// When it was redeemed.
@@ -6804,14 +6808,17 @@ impl Store {
         session_id: Option<Uuid>,
         dpop_jkt: Option<&str>,
         auth_time: OffsetDateTime,
+        acr: Option<&str>,
+        amr: Option<&[String]>,
         expires_at: OffsetDateTime,
     ) -> Result<(), StoreError> {
         let pool = self.tenant_pool(&tenant.db_name).await?;
         sqlx::query(
             "INSERT INTO tenant.auth_codes
                (id, code_hash, client_id, account_id, org_id, redirect_uri, scope,
-                code_challenge, nonce, resource, session_id, dpop_jkt, auth_time, expires_at)
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)",
+                code_challenge, nonce, resource, session_id, dpop_jkt, auth_time, acr, amr,
+                expires_at)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)",
         )
         .bind(Uuid::now_v7())
         .bind(code_hash)
@@ -6826,6 +6833,8 @@ impl Store {
         .bind(session_id)
         .bind(dpop_jkt)
         .bind(auth_time)
+        .bind(acr)
+        .bind(amr)
         .bind(expires_at)
         .execute(&pool)
         .await?;
@@ -6844,7 +6853,7 @@ impl Store {
              WHERE code_hash = $1 AND consumed_at IS NULL AND expires_at > now()
              RETURNING code_hash, client_id, account_id, org_id, redirect_uri, scope,
                        code_challenge, nonce, resource, session_id, dpop_jkt, auth_time,
-                       expires_at, consumed_at",
+                       acr, amr, expires_at, consumed_at",
         )
         .bind(code_hash)
         .fetch_optional(&pool)
