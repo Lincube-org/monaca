@@ -1,5 +1,8 @@
 import type {
   AccountWithRoles,
+  CreateTenantDomainRequest,
+  TenantDomain,
+  TenantDomainAction,
   AccountDeletion,
   AccountDetail,
   AccountSession,
@@ -227,6 +230,10 @@ export interface MonacaApi {
    * receive the events of the whole tenant. The signing key is returned once on creation and
    * again on rotation — a list never echoes it.
    */
+  listTenantDomains(): Promise<Page<TenantDomain>>;
+  createTenantDomain(body: CreateTenantDomainRequest): Promise<TenantDomain>;
+  tenantDomainAction(host: string, action: TenantDomainAction): Promise<TenantDomain>;
+  deleteTenantDomain(host: string): Promise<void>;
   listWebhooks(): Promise<Page<Webhook>>;
   createWebhook(body: CreateWebhookRequest): Promise<CreatedWebhook>;
   updateWebhook(webhookId: string, body: UpdateWebhookRequest): Promise<Webhook>;

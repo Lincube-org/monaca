@@ -20,6 +20,9 @@ import type {
   CreateApiResourceRequest,
   CreateClientRequest,
   CreateConnectorRequest,
+  CreateTenantDomainRequest,
+  TenantDomain,
+  TenantDomainAction,
   CreateGrantRequest,
   CreateOrganizationRequest,
   CreateOrgInvitationRequest,
@@ -446,6 +449,26 @@ export const httpApi: MonacaApi = {
     );
   },
 
+  listTenantDomains(): Promise<Page<TenantDomain>> {
+    return request<Page<TenantDomain>>("/tenant-domains");
+  },
+
+  createTenantDomain(body: CreateTenantDomainRequest): Promise<TenantDomain> {
+    return request<TenantDomain>("/tenant-domains", {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+  },
+
+  tenantDomainAction(host: string, action: TenantDomainAction): Promise<TenantDomain> {
+    return request<TenantDomain>("/tenant-domains/" + encodeURIComponent(host) + "/" + action, {
+      method: "POST",
+    });
+  },
+
+  deleteTenantDomain(host: string): Promise<void> {
+    return request<void>("/tenant-domains/" + encodeURIComponent(host), { method: "DELETE" });
+  },
   listWebhooks(): Promise<Page<Webhook>> {
     return request<Page<Webhook>>("/webhooks");
   },

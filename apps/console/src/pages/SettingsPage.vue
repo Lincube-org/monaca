@@ -22,14 +22,18 @@ import { Check, Copy, Monitor, Moon, Sun } from "lucide-vue-next";
 import { computed, ref, watch } from "vue";
 
 import { GATEWAY_URL, USE_MOCKS } from "@/api";
+import type { TenantDomainAction } from "@/api/types";
 import { describeError } from "@/api/contract";
 import PageHeader from "@/components/PageHeader.vue";
 import { useTheme } from "@/composables/use-theme";
-import { t } from "@/i18n";
+import { t, type MessageKey } from "@/i18n";
 import { useCanWrite } from "@/composables/use-can-write";
 import {
+  useCreateTenantDomain,
   useSession,
   useTenant,
+  useTenantDomainAction,
+  useTenantDomains,
   useUpdateTenant,
   useUpdateUsage,
   useUsage,
@@ -52,6 +56,49 @@ const tenantQuery = useTenant();
 const usageQuery = useUsage();
 const updateTenant = useUpdateTenant();
 const updateUsage = useUpdateUsage();
+const domainsQuery = useTenantDomains();
+const createDomain = useCreateTenantDomain();
+const domainAction = useTenantDomainAction();
+function domainStateKey(state: string): MessageKey {
+  switch (state) {
+    case "verified":
+      return "tenant.domains.state.verified";
+    case "active":
+      return "tenant.domains.state.active";
+    case "degraded":
+      return "tenant.domains.state.degraded";
+    case "revoked":
+      return "tenant.domains.state.revoked";
+    default:
+      return "tenant.domains.state.pending";
+  }
+}
+const newDomain = ref("");
+const revokeHost = ref("");
+
+// Add a custom domain (R7-05). The server answers with the TXT record the tenant must publish.
+async function addDomain() {
+  actionError.value = null;
+  try {
+    await createDomain.mutateAsync({ domain: newDomain.value.trim() });
+    newDomain.value = "";
+    toast({ title: t("tenant.domains.added"), variant: "success" });
+  } catch (error) {
+    actionError.value = describeError(error).title;
+  }
+}
+
+// The lifecycle verbs the server exposes for a domain binding.
+async function runDomainAction(host: string, action: TenantDomainAction) {
+  actionError.value = null;
+  try {
+    await domainAction.mutateAsync({ host, action });
+    revokeHost.value = "";
+    toast({ title: t("tenant.domains.updated"), variant: "success" });
+  } catch (error) {
+    actionError.value = describeError(error).title;
+  }
+}
 const { resolved, apply } = useTheme(() => ui.theme);
 
 const canWrite = useCanWrite();
@@ -259,6 +306,70 @@ const themeOptions: { value: ThemeChoice; label: string; icon: typeof Sun }[] = 
       </CardContent>
     </Card>
 
+    <Card>
+      <CardHeader class="flex-row items-center justify-between">
+        <div>
+          <CardTitle>{{ t('tenant.domains.title') }}</CardTitle>
+          <CardDescription>{{ t('tenant.domains.subtitle') }}</CardDescription>
+        </div>
+        <Badge v-if="!canWrite" variant="muted">{{ t('tenant.readOnly') }}</Badge>
+      </CardHeader>
+      <CardContent>
+        <p v-if="(domainsQuery.data.value?.items ?? []).length === 0" class="m-0 text-[12.5px] text-ink-faint">
+          {{ t('tenant.domains.empty') }}
+        </p>
+        <ul v-else class="m-0 flex list-none flex-col gap-3 p-0">
+          <li v-for="entry in domainsQuery.data.value?.items ?? []" :key="entry.host" class="flex items-start justify-between gap-3">
+            <div>
+              <p class="mono-data m-0 text-[13px]">{{ entry.host }}</p>
+              <p class="m-0 text-[11.5px] text-ink-faint">{{ t(domainStateKey(entry.state)) }}</p>
+              <p v-if="entry.state === 'pending'" class="m-0 break-all text-[11.5px] text-ink-faint">
+                {{ t('tenant.domains.publish', { name: entry.verification_record, value: entry.verification_value }) }}
+              </p>
+            </div>
+            <div class="flex shrink-0 items-center gap-2">
+              <Button v-if="entry.state === 'pending'" variant="primary" size="sm"
+                :disabled="!canWrite || domainAction.isPending.value"
+                @click="runDomainAction(entry.host, 'verify')">
+                {{ t('tenant.domains.verify') }}
+              </Button>
+              <Button v-if="entry.state === 'verified' || entry.state === 'active'" variant="ghost" size="sm"
+                :disabled="!canWrite || domainAction.isPending.value"
+                @click="runDomainAction(entry.host, 'recheck')">
+                {{ t('tenant.domains.recheck') }}
+              </Button>
+              <Button v-if="entry.state !== 'revoked'" variant="danger" size="sm"
+                :disabled="!canWrite || domainAction.isPending.value"
+                @click="revokeHost = entry.host">
+                {{ t('tenant.domains.revoke') }}
+              </Button>
+            </div>
+          </li>
+        </ul>
+        <div class="mt-4 flex flex-col gap-1.5">
+          <Label for="domain">{{ t('tenant.domains.add') }}</Label>
+          <div class="flex items-center gap-2">
+            <Input id="domain" v-model="newDomain" placeholder="login.acme.com"
+              :disabled="!canWrite || createDomain.isPending.value" />
+            <Button variant="primary" size="sm"
+              :disabled="!canWrite || createDomain.isPending.value || newDomain.trim() === ''"
+              @click="addDomain">
+              {{ t('tenant.domains.addAction') }}
+            </Button>
+          </div>
+        </div>
+        <div v-if="revokeHost" class="mt-3 flex flex-wrap items-center gap-2">
+          <p class="m-0 text-[12.5px]">{{ t('tenant.domains.revokeConfirm', { host: revokeHost }) }}</p>
+          <Button variant="danger" size="sm" :disabled="domainAction.isPending.value"
+            @click="runDomainAction(revokeHost, 'revoke')">
+            {{ t('tenant.domains.revokeYes') }}
+          </Button>
+          <Button variant="ghost" size="sm" :disabled="domainAction.isPending.value" @click="revokeHost = ''">
+            {{ t('tenant.domains.cancel') }}
+          </Button>
+        </div>
+      </CardContent>
+    </Card>
     <Card>
       <CardHeader>
         <CardTitle>{{ t('tenant.usage') }}</CardTitle>

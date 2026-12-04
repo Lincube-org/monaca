@@ -7,6 +7,7 @@ import { unknownPlaceholder } from "@/lib/placeholders";
 import { newId } from "@/lib/typed-id";
 
 import { ApiError, type MonacaApi } from "./contract";
+import type { CreateTenantDomainRequest, TenantDomain, TenantDomainAction } from "./types";
 import {
   DEFAULT_ORG,
   EMAIL_TEMPLATE_DEFAULTS,
@@ -2341,6 +2342,38 @@ class MockStore {
     });
   }
 
+  listTenantDomains(): Page<TenantDomain> {
+    return { items: [] } as unknown as Page<TenantDomain>;
+  }
+
+  async createTenantDomain(body: CreateTenantDomainRequest): Promise<TenantDomain> {
+    return {
+      host: body.domain,
+      state: "pending",
+      verification_record: "_monaca." + body.domain,
+      verification_value: "monaca-fixture",
+      created_at: new Date().toISOString(),
+      verified_at: null,
+      last_checked_at: null,
+      check_failures: 0,
+    };
+  }
+
+  async tenantDomainAction(host: string, _action?: TenantDomainAction): Promise<TenantDomain> {
+    return {
+      host,
+      state: "verified",
+      verification_record: "_monaca." + host,
+      verification_value: "monaca-fixture",
+      created_at: new Date().toISOString(),
+      verified_at: new Date().toISOString(),
+      last_checked_at: new Date().toISOString(),
+      check_failures: 0,
+    };
+  }
+
+  async deleteTenantDomain(_host?: string): Promise<void> {}
+
   listWebhooks(): Page<Webhook> {
     return {
       items: this.webhooks.map(({ secret: _secret, ...row }) => ({
@@ -3855,6 +3888,18 @@ export const mockApi: MonacaApi = {
   async restoreMessageTemplate(purpose, locale) {
     await delay();
     return store.restoreMessageTemplate(purpose, locale);
+  },
+  async listTenantDomains() {
+    return store.listTenantDomains();
+  },
+  async createTenantDomain(body: CreateTenantDomainRequest) {
+    return store.createTenantDomain(body);
+  },
+  async tenantDomainAction(host: string, action: TenantDomainAction) {
+    return store.tenantDomainAction(host, action);
+  },
+  async deleteTenantDomain(host: string) {
+    return store.deleteTenantDomain(host);
   },
   async listWebhooks() {
     await delay();

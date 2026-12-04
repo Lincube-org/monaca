@@ -119,6 +119,30 @@ export interface Organization {
 export type OrgRole = "owner" | "admin" | "member";
 
 /**
+ * One custom-domain binding (§6.2 /v1/tenant-domains).
+ *
+ * `state` moves pending -> verified -> active, and can drop to degraded or revoked. While it is
+ * pending the tenant publishes the TXT record this row names.
+ */
+export type TenantDomainAction = "verify" | "recheck" | "renew" | "activate" | "revoke";
+
+export interface TenantDomain {
+  readonly host: string;
+  readonly state: "pending" | "verified" | "active" | "degraded" | "revoked";
+  readonly verification_record: string;
+  readonly verification_value: string;
+  readonly created_at: string;
+  readonly verified_at: string | null;
+  readonly last_checked_at: string | null;
+  readonly check_failures: number;
+}
+
+/** The body of POST /v1/tenant-domains. */
+export interface CreateTenantDomainRequest {
+  readonly domain: string;
+}
+
+/**
  * An email domain registered to an organization (§6.2).
  *
  * An account whose primary email is at the domain joins the org automatically at sign-in. Domains

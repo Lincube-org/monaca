@@ -23,6 +23,7 @@ import type {
   CreateApiResourceRequest,
   CreateClientRequest,
   CreateConnectorRequest,
+  CreateTenantDomainRequest,
   CreateGrantRequest,
   CreateOrganizationRequest,
   CreateOrgInvitationRequest,
@@ -52,6 +53,8 @@ import type {
   SignInCopy,
   SignInExperience,
   SsoConnector,
+  TenantDomain,
+  TenantDomainAction,
   Tenant,
   TenantRole,
   UpdateSignInCopyRequest,
@@ -126,6 +129,35 @@ export function useUpdateTenant() {
   });
 }
 
+export function useTenantDomains(): UseQueryReturnType<Page<TenantDomain>, Error> {
+  return useQuery({
+    queryKey: ["tenant-domains"],
+    queryFn: () => api.listTenantDomains(),
+    staleTime: STALE.slow,
+  });
+}
+
+export function useCreateTenantDomain() {
+  const client = useQueryClient();
+  return useMutation<TenantDomain, Error, CreateTenantDomainRequest>({
+    mutationFn: (body) => api.createTenantDomain(body),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: ["tenant-domains"] });
+      invalidateTenantAudit(client);
+    },
+  });
+}
+
+export function useTenantDomainAction() {
+  const client = useQueryClient();
+  return useMutation<TenantDomain, Error, { host: string; action: TenantDomainAction }>({
+    mutationFn: ({ host, action }) => api.tenantDomainAction(host, action),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: ["tenant-domains"] });
+      invalidateTenantAudit(client);
+    },
+  });
+}
 export function useUsage(): UseQueryReturnType<Usage, Error> {
   return useQuery({
     queryKey: queryKeys.usage(),

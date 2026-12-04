@@ -38,6 +38,12 @@ import type {
  */
 
 export const TENANT = "demo";
+export type {
+  CreateTenantDomainRequest,
+  TenantDomain,
+  TenantDomainAction,
+} from "./types";
+
 export const DEFAULT_ORG = "acme";
 
 /** A fixed RNG so fixtures are identical on every reload and screenshots are reproducible. */
