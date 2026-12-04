@@ -2711,8 +2711,11 @@ pub async fn mfa_verify(
         }
     }
 
+    // R1-05: a completed second factor is what `acr: "2"` is derived from, so the marker has to
+    // be set here, not just cleared. `mark_mfa_satisfied` also nulls the pending account, so it is
+    // a superset of the old `clear_mfa_pending`.
     state
-        .clear_mfa_pending(&tenant, &iid)
+        .mark_mfa_satisfied(&tenant, &iid)
         .await
         .map_err(ApiError::Interaction)?;
 
@@ -3252,8 +3255,11 @@ pub async fn mfa_passkey_verify(
     };
     record_passkey_counter(&state, &tenant, &row, sign_count).await?;
 
+    // R1-05: a completed second factor is what `acr: "2"` is derived from, so the marker has to
+    // be set here, not just cleared. `mark_mfa_satisfied` also nulls the pending account, so it is
+    // a superset of the old `clear_mfa_pending`.
     state
-        .clear_mfa_pending(&tenant, &iid)
+        .mark_mfa_satisfied(&tenant, &iid)
         .await
         .map_err(ApiError::Interaction)?;
     complete_sign_in(state, tenant, interaction, &iid, &headers, account).await
