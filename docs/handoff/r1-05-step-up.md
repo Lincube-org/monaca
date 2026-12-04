@@ -112,4 +112,29 @@ nothing here.
 — one that drives `authorize` -> `sign-in` against a live server and asserts a code comes back. Then
 the regression above becomes a red test instead of a discovery made on a verification box after the
 merge. The probe used is `/opt/monaca-dev-e2e/r105c.sh` (server + client + one authorize + one sign-in).
+## Follow-up — it was fixed, not abandoned
+
+Three commits after the revert:
+
+- `e7850f1` re-applied the feature;
+- `5171d34` moved `achieved_acr` **before** `consume_interaction` — `mfa_satisfied` reads a live row,
+  so asking afterwards turned every sign-in into `409 interaction already consumed`. That was the
+  regression that forced the revert;
+- the second bug only showed up once the flow ran to completion: `mfa_verify` (TOTP and backup code)
+  and the passkey path called `clear_mfa_pending`, which nulls the pending account but **never sets
+  `mfa_satisfied`** — so a finished second factor still produced `acr: "1"`. Both now call
+  `mark_mfa_satisfied`.
+
+Final evidence on the HK box, one binary, one script (`/opt/monaca-dev-e2e/r105h.sh`):
+
+| case | result |
+|---|---|
+| `acr_values=9` | `error=invalid_request` |
+| `acr_values=1` + password | `acr:"1"`, `amr:["pwd"]` on both tokens |
+| `acr_values=2` + password only | `{"mfa_required":true}`, no `redirect_to`, no code |
+| `acr_values=2` + TOTP | `acr:"2"`, `amr:["pwd","mfa"]` on both tokens |
+
+The lesson from the revert stands, and is why this took three passes: no test in the workspace drives
+`authorize` -> `sign-in`, so the whole suite was green through both bugs.
+
 
