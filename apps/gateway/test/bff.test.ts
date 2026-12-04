@@ -239,7 +239,8 @@ describe("BFF session and API rewrite", () => {
     const { cookie } = await signIn(gateway);
 
     const before = await gateway.app.request(new Request(`${PUBLIC}/bff/session`, { headers: { cookie } }));
-    expect((await before.json()).management).toBe("write");
+    const beforeBody = (await before.json()) as { management: string };
+    expect(beforeBody.management).toBe("write");
 
     // The account is demoted upstream; the next write is refused.
     meTier = "read";
@@ -247,7 +248,8 @@ describe("BFF session and API rewrite", () => {
     expect(denied.status).toBe(403);
 
     const after = await gateway.app.request(new Request(`${PUBLIC}/bff/session`, { headers: { cookie } }));
-    expect((await after.json()).management).toBe("read");
+    const afterBody = (await after.json()) as { management: string };
+    expect(afterBody.management).toBe("read");
     meTier = "none";
   });
   test("/bff/api/* is rewritten to /v1/* with the session bearer", async () => {
