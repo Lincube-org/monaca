@@ -1479,6 +1479,7 @@ pub async fn update_sign_in_experience(
         && body.login_lockout_threshold.is_none()
         && body.login_lockout_duration_secs.is_none()
         && body.branding.is_none()
+        && body.mfa_adaptive.is_none()
     {
         return Err(ApiError::problem(
             kinds::INVALID_REQUEST,
