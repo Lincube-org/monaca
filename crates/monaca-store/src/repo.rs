@@ -5920,6 +5920,29 @@ impl Store {
     ///
     /// The protocol id, the kind and the secret are immutable here. A `None` list is left alone;
     /// a `Some` list replaces the stored set wholesale (including an empty one).
+    /// Store (or clear) a client's key set and switch it to `private_key_jwt` — R1-07.
+    ///
+    /// Clearing leaves the auth method alone: a client that goes back to a secret keeps a working
+    /// path instead of being left with an auth method and no key.
+    pub async fn set_client_jwks(
+        &self,
+        tenant: &TenantRow,
+        client_row_id: Uuid,
+        jwks: Option<&Value>,
+    ) -> Result<(), StoreError> {
+        let pool = self.tenant_pool(&tenant.db_name).await?;
+        sqlx::query(
+            "UPDATE tenant.clients SET jwks = $2,
+                    token_auth_method = CASE WHEN $2 IS NULL THEN token_auth_method
+                                            ELSE 'private_key_jwt' END
+              WHERE id = $1",
+        )
+        .bind(client_row_id)
+        .bind(jwks)
+        .execute(&pool)
+        .await?;
+        Ok(())
+    }
     pub async fn update_client(
         &self,
         tenant: &TenantRow,

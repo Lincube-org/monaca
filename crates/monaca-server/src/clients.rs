@@ -59,6 +59,30 @@ pub struct CreateClientBody {
     pub custom_css: Option<String>,
 }
 
+/// Validate a client's `jwks` — RFC 7517 (R1-07).
+///
+/// A key set with no usable entry would leave the client unable to authenticate at all, so it is
+/// refused rather than stored; an explicitly empty `keys` array is the way to clear a registration.
+fn normalise_client_jwks(raw: &serde_json::Value) -> Result<Option<serde_json::Value>, ApiError> {
+    let Some(keys) = raw.get("keys").and_then(serde_json::Value::as_array) else {
+        return Err(ApiError::problem(
+            kinds::INVALID_REQUEST,
+            "jwks must be an object with a `keys` array",
+        ));
+    };
+    if keys.is_empty() {
+        return Ok(None);
+    }
+    for key in keys {
+        if key.get("kty").and_then(serde_json::Value::as_str).is_none() {
+            return Err(ApiError::problem(
+                kinds::INVALID_REQUEST,
+                "every jwks key must carry `kty`",
+            ));
+        }
+    }
+    Ok(Some(raw.clone()))
+}
 /// The body of `PATCH /v1/clients/{client}`; absent fields are left alone.
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
 pub struct UpdateClientBody {
@@ -77,6 +101,10 @@ pub struct UpdateClientBody {
     pub cors_allowed_origins: Option<Vec<String>>,
     /// Application CSS for the hosted page; an empty string clears it.
     pub custom_css: Option<String>,
+    /// RFC 7517 key set for `private_key_jwt` and signed request objects (R1-07). An empty
+    /// `{"keys":[]}` clears the registration; absent leaves it alone.
+    #[serde(default)]
+    pub jwks: Option<serde_json::Value>,
 }
 
 /// `POST /v1/clients` — register an application.
@@ -353,6 +381,15 @@ pub async fn update_client(
             .await?;
     }
 
+    // R1-07: a registered key set is what makes `private_key_jwt` — and a signed request object
+    // at the authorize endpoint — possible for this client.
+    if let Some(raw) = body.jwks.as_ref() {
+        let jwks = normalise_client_jwks(raw)?;
+        state
+            .store
+            .set_client_jwks(&tenant, row.id, jwks.as_ref())
+            .await?;
+    }
     let event = AuditEvent {
         id: EventId::new(),
         at: state.now(),
