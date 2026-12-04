@@ -4063,12 +4063,7 @@ pub async fn token(
         GrantType::Ciba => {
             ciba_grant(state, tenant, request, client, &endpoint, dpop).await
         }
-        // R4-06: the exchange itself lands in the next slice. Until then the grant is refused
-        // explicitly rather than silently treated as another one.
-        GrantType::JwtBearer => Err(ApiError::token(
-            TokenErrorCode::UnsupportedGrantType,
-            "jwt-bearer is not enabled on this deployment yet",
-        )),
+        GrantType::JwtBearer => workload_token(state, tenant, request).await,
     }
 }
 
@@ -4865,6 +4860,102 @@ async fn agent_token(
     .await
 }
 
+/// `aud` as one string: RFC 7523 allows a string or an array of them.
+fn audience_of(value: &Value) -> String {
+    match value.get("aud") {
+        Some(Value::String(single)) => single.clone(),
+        Some(Value::Array(values)) => values
+            .first()
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned(),
+        _ => String::new(),
+    }
+}
+
+/// `grant_type=urn:ietf:params:oauth:grant-type:jwt-bearer` — a workload's platform token (R4-06).
+///
+/// The order is the whole design. The assertion is decoded *unverified* only to learn `iss` and
+/// `aud`, and that pair is resolved against **tenant configuration**. An unknown or disabled row is
+/// refused without any outbound request: letting the token name its own key source would make this
+/// endpoint an SSRF primitive with a signed wrapper.
+///
+/// Once the row is known the assertion is verified against that issuer's published keys, and only
+/// then are `aud`, `exp` and `nbf` read from the *verified* claims. The token that comes back is
+/// minted by the same code an agent's `private_key_jwt` goes through, against the grant the row
+/// names — a federated caller can never receive authority this tenant did not already grant.
+async fn workload_token(
+    state: Arc<AppState>,
+    tenant: TenantRow,
+    request: TokenRequest,
+) -> Result<Response, ApiError> {
+    let invalid = |detail: &str| ApiError::token(TokenErrorCode::InvalidGrant, detail.to_owned());
+    let assertion = request
+        .assertion
+        .as_deref()
+        .ok_or_else(|| invalid("assertion is required"))?;
+
+    let (_, unverified) = monaca_crypto::decode_unverified(assertion)
+        .map_err(|err| invalid(&format!("assertion is malformed: {err}")))?;
+    let issuer = unverified
+        .get("iss")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_owned();
+    let audience = audience_of(&unverified);
+    if issuer.is_empty() || audience.is_empty() {
+        return Err(invalid("assertion must name iss and aud"));
+    }
+
+    // Configuration lookup only.
+    let Some(trust) = state
+        .store
+        .workload_trust_for(&tenant, &issuer, &audience)
+        .await?
+    else {
+        return Err(invalid("unknown workload issuer"));
+    };
+    if !trust.enabled {
+        return Err(invalid("this workload trust relationship is disabled"));
+    }
+
+    let keys = state
+        .jwks_at(&trust.jwks_uri, false)
+        .await
+        .map_err(|_| invalid("the issuer signing keys could not be fetched"))?;
+    let claims = monaca_crypto::verify_jws(assertion, &keys, "JWT")
+        .map_err(|err| invalid(&format!("assertion did not verify: {err}")))?;
+    if audience_of(&claims) != trust.audience {
+        return Err(invalid("assertion audience does not match"));
+    }
+    let now = state.now().unix_timestamp();
+    if claims.get("exp").and_then(Value::as_i64).unwrap_or(0) <= now {
+        return Err(invalid("the assertion has expired"));
+    }
+    if let Some(nbf) = claims.get("nbf").and_then(Value::as_i64)
+        && nbf > now + 60
+    {
+        return Err(invalid("the assertion is not valid yet"));
+    }
+
+    let agent_id = AgentId::from_uuid(trust.agent_id);
+    let org = state
+        .store
+        .org_of_agent(&tenant, agent_id)
+        .await?
+        .ok_or_else(|| invalid("the agent this relationship names no longer exists"))?;
+    let grant_id = GrantId::from_uuid(trust.grant_id);
+    mint_agent_token(
+        state,
+        tenant,
+        org,
+        agent_id,
+        grant_id,
+        request.resource.clone(),
+        request.scope.clone().unwrap_or_default(),
+    )
+    .await
+}
 /// Mint a delegated agent token for an already-authenticated caller — R4-06 shares this with the
 /// `jwt-bearer` exchange, because the difference between the two is *who proved the caller's
 /// identity*, not what the token may carry.
