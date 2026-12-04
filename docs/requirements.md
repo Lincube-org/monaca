@@ -4,7 +4,7 @@
 > **证据基线**：本文所有"现状"结论来自 2026-11-27 的代码盘点，关键论断经直接 grep 仲裁；文中 `file:line` 均为实测。文档与代码冲突时以代码为准，漂移本身列为需求（R13 域）。
 > **文档关系**：`docs/architecture.md` 是 M0–M4 权威计划；`docs/roadmap.md` 是 M0 后硬化记录（批次 A–M、角色模型、控制台、SAML SP 均已完成）。本文回答：距离"完整的通用统一认证基座"还缺什么、按什么顺序补。
 >
-> **计数口径**：状态列写「已实现」或「已关闭」的行计入完成数；写「部分实现」的行不计入，即使其验收列已满足。当前 **50/77 已实现，无部分实现行。**用两种措辞是因为早期批次用「已实现」、后期批次用「已关闭」；两种都表示该行的工作已交付并验证，不是状态强弱之分。
+> **计数口径**：状态列写「已实现」或「已关闭」的行计入完成数；写「部分实现」的行不计入，即使其验收列已满足。当前 **51/77 已实现，无部分实现行。**用两种措辞是因为早期批次用「已实现」、后期批次用「已关闭」；两种都表示该行的工作已交付并验证，不是状态强弱之分。
 
 ---
 
@@ -167,7 +167,7 @@
 | R7-02 | 只读角色守卫覆盖全部页面 | **已实现**。把「什么算可写」收敛成一个共享判定：新增 `useCanWrite()`（`apps/console/src/composables/use-can-write.ts`），页面不再各自抄那五行 tier 判断；原本就用 `canWriteManagement(...)` 的两页保持原样，同样算共享判定。**20 个有 mutation 的页面全部接上**：创建/删除/保存类按钮加 `:disabled="!canWrite"`。**不变量由测试守住**（`use-can-write.test.ts`，随 `bun test` 跑）：①扫描确实看到 >15 个页面、>10 个可写页面；②每个可写页面必须引用共享判定（`useCanWrite` 或 `canWriteManagement`）；③每个可写页面必须至少把一个控件绑到 `:disabled="!canWrite"`；④**任何页面不得再内联 `tier === "write" || tier === "full"`**——这条正是当初让守卫逐页漂移的原因。**本地验证**：`bun run typecheck` 通过、`bun test` **152 通过 / 0 失败**、`bun run build` 成功。服务端 403 仍是最终兜底，本行只保证界面不再给出用不了的控件 | P1 | 逐页快照断言无写控件；服务端 403 仍兜底 |
 | R7-03 | Grants 页资源选择去硬编码 | **已实现**：`GrantsPage.vue` 改由 `useResources` 动态拉取 `GET /v1/resources`，`DEMO_RESOURCE` 常量已移除；零资源时禁止创建并给出跳转 CTA | P1 | 无资源时明确空态；切换资源后 grant 正确创建。**已关闭** |
 | R7-04 | BFF 管理 tier 实时刷新 | **已实现**。BFF 在 `/bff/api/*` 的转发结果上加了**降权自愈**：上游返回 403 时，用同一枚访问令牌重读 `/v1/me`，把 `management`/`roles`/`is_tenant_admin` 写回会话（`SessionStore::updateAuthorization`，只换这三个字段——账户没有变成别人，只是少了一项权限）。**403 原样返回**：刷新失败不得把一次拒绝变成成功或变成另一种失败。于是用户在**不重新登录**的情况下，下一次 `/bff/session` 就是新的 tier，控制台据此收起写控件。**测试（`apps/gateway/test/bff.test.ts`，Bun 真 HTTP stub）**：登录时 `/v1/me` 报 `write` → `/bff/session` 为 `write`；上游把账户降为 `read` 后请求 `/bff/api/locked` 得到 **403**；再读 `/bff/session` 已是 **`read`**。`bun test` **33 通过 / 0 失败** | P2 | 降权→UI 在不重新登录的情况下收敛 |
-| R7-05 | 租户设置页补全（生命周期/配额/域名可视化） | **只剩域名一项，其余已完成**（原描述「仅主题/诊断/会话」已过期）。核对 `SettingsPage.vue`：`tenant` 卡片已有**生命周期**（`state` 徽章 + `archive`/`reactivate`），`tenant.usage` 卡片已有**配额**（`users.total`/`quota`/`remaining` + 每日活跃/登录 + 配额编辑）。缺的是**自定义域名**：服务端 `/v1/tenant-domains` 有完整生命周期（`POST`、`activate`、`recheck`、`renew`、`revoke`、`verify`、`DELETE`），控制台一个方法、一个类型都没有。**实测下来的真实工作量（比预估多两处）**：① `api/types.ts` 加 `TenantDomain`/`CreateTenantDomainRequest`；② `api/client.ts` 加 4 个方法（list/create/action/delete）；③ **`api/contract.ts` 的 `MonacaApi` 接口要同步加这四个签名**；④ **`api/mock.ts` 必须给出四个实现**——否则 `mockApi: MonacaApi` 直接类型报错；⑤ `queries.ts` 加查询与变更 hooks；⑥ 设置页加域名卡片（列表、按状态显示 verify/recheck、撤销二次确认）；⑦ `i18n.ts` 的 `MessageKey` 由字面量推导，**新键必须落在既有命名空间下**（`tenant.domains.*`），否则 `t()` 的入参类型不认。本轮已把 ①–⑦ 试过一遍并在类型检查处停下（缺 ③④），改动已全部回退，工作树干净 | P2 | 页面覆盖已有 API；危险操作二次确认 |
+| R7-05 | 租户设置页补全（生命周期/配额/域名可视化） | **已实现**。设置页新增**自定义域名**卡片，覆盖服务端已有的整套生命周期：列表（`host` + 状态 + `pending` 时的 TXT 记录名与值）、添加、按状态显示 `verify`（pending）/ `recheck`（verified·active）、`revoke`（除已撤销外），**撤销前有二次确认**（点 Revoke 先展开确认行，再点「Revoke domain」才发请求）。只读角色通过上一轮的 `useCanWrite` 收起全部写控件。**同时补齐了四处管线**：`api/types.ts` 的 `TenantDomain`/`CreateTenantDomainRequest`/`TenantDomainAction`、`api/contract.ts` 的 `MonacaApi` 四个签名、`api/mock.ts` 的四个实现（mock 与真实客户端必须同构，否则 `mockApi: MonacaApi` 直接类型报错）、`queries.ts` 的查询与两个变更 hooks（成功后失效 `tenant-domains` 并记审计）。**本地验证**：`bun run typecheck` 通过、`bun test` 通过、`bun run build` 成功 | P2 | 页面覆盖已有 API；危险操作二次确认 |
 
 ### R8 开发者平台
 
