@@ -84,3 +84,37 @@ A local mock issuer (Bun server) that publishes `/jwks` and signs assertions:
 6. a token signed by a key not in the JWKS → `invalid_grant`.
 
 Cases 2 and 5 are the security-relevant ones: neither may produce a request to the network.
+## Implementation map (written before the code, not after)
+
+The exchange touches six files. The list below exists because the last change of this shape
+(R1-05) took three rounds: the second and third bugs were only visible once the whole chain ran,
+and no unit test covered it. Read this before editing.
+
+1. **`crates/monaca-oidc/src/token.rs` — the grant type.** `GrantType` at `:68`, its `Display` at
+   `:91`, and the parse table at `:103`. Adding `JwtBearer` means touching **all three** and then
+   every `match` that is exhaustive over it (`:261` and `:274` today). Missing one is a compile
+   error, which is the good outcome; missing a `Display` arm is a silent `unreachable`.
+2. **Same file — the assertion field.** `TokenForm`/`TokenRequest` already carry `client_assertion`
+   (`:147`, `:185`); the jwt-bearer grant uses a plain `assertion` member instead. Add it beside
+   the existing one rather than reusing `client_assertion`: they authenticate different things
+   (a client vs. a workload), and conflating them will eventually let one pass as the other.
+3. **`crates/monaca-server/src/protocol.rs:4046` — the dispatch.** One new arm calling
+   `workload_token(...)`. Do not route it through `agent_token`: that function starts by parsing
+   `client_id` as an `AgentId` (`:4767`), which is exactly the choice this grant must not offer.
+4. **The new `workload_token`.** Resolve the trust row from the **unverified** `iss`
+   (`base64url` decode the payload only, no signature check yet). Unknown issuer or `enabled =
+   false` → `invalid_grant`, **no outbound request**. Then fetch the JWKS from `row.jwks_uri` and
+   `verify_jws`. Only then check `aud`, `exp` and `nbf`. A failed step reports `invalid_grant` with
+   no detail, like `refuse_mfa_code`.
+5. **A generic JWKS fetch.** `AppState::google_jwks` (`state.rs:483`) is the only fetch-with-cache
+   in the tree and it is Google-specific (`config.rs:389` builds its URL). Generalise it into
+   `jwks_at(url)` keyed by URL, keep the same bounded timeout, and let the Google path call it.
+6. **Minting.** The tail of `agent_token` (`:4800`-`:4930`) already builds the agent token, its
+   `act` claim and its audit row. Factor that tail into a `mint_agent_token(...)` both grants call.
+   Do not copy it: two minters will drift, and the one that drifts will be the one without the
+   audit row.
+
+**Verification is the six cases in the plan above**, and cases 2 and 5 are the ones that matter:
+an unregistered issuer and a disabled row must produce **no request to the issuer at all**. The
+mock issuer logs every hit, so the assertion is a log line that must not exist.
+
