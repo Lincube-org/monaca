@@ -104,14 +104,17 @@ without `acr_values`: `409 interaction already consumed` on an interaction creat
 
 It was reverted (`f27f2b0`). Root cause not yet found; the candidates are the new `acr_requires_multi`
 branch in `sign_in`, the `achieved_acr` call in `complete_sign_in` (it reads `mfa_satisfied` **after**
-`consume_interaction`), and the serde shape of the new `Interaction` field. What is certain is that
-no test in the workspace exercises `authorize` -> `sign-in`, which is why a green suite proved
-nothing here.
+`consume_interaction`), and the serde shape of the new `Interaction` field. And the honest part: **the suite did catch it.** The `e2e` job on that commit failed, 30+ steps
+reporting `409 interaction already consumed` (`browser flow`, `session & logout`, `roles`,
+`applications`, `api resources`, `org …`, `enterprise SSO`, `mandatory MFA`). The revert happened
+because the local probe found it first — not because CI was blind.
 
-**Do this first next time:** before touching any of the seven links, add the missing integration test
-— one that drives `authorize` -> `sign-in` against a live server and asserts a code comes back. Then
-the regression above becomes a red test instead of a discovery made on a verification box after the
-merge. The probe used is `/opt/monaca-dev-e2e/r105c.sh` (server + client + one authorize + one sign-in).
+**Do this first next time:** read the CI run to completion before calling a commit good. `scripts/e2e/skeleton.ts`
+already drives `authorize` -> `sign-in` in thirty-odd places, and the `e2e` job already gates on it;
+the failure above was sitting in the run I had dispatched and not read. The useful addition is not a
+new test but the habit — and, if anything, a shorter feedback path than "dispatch and wait ten
+minutes": `/opt/monaca-dev-e2e/r105c.sh` (server + client + one authorize + one sign-in) reproduces
+this class of break in under two minutes.
 ## Follow-up — it was fixed, not abandoned
 
 Three commits after the revert:
@@ -134,7 +137,9 @@ Final evidence on the HK box, one binary, one script (`/opt/monaca-dev-e2e/r105h
 | `acr_values=2` + password only | `{"mfa_required":true}`, no `redirect_to`, no code |
 | `acr_values=2` + TOTP | `acr:"2"`, `amr:["pwd","mfa"]` on both tokens |
 
-The lesson from the revert stands, and is why this took three passes: no test in the workspace drives
-`authorize` -> `sign-in`, so the whole suite was green through both bugs.
+What made this take three passes was not a missing test: the `e2e` job failed loudly on the first
+attempt and would have caught both bugs. It was that the run was dispatched and never read. A green
+`check`/`test`/`build` is not a green CI, and the job that covers the interactive flow is exactly the
+one that takes longest.
 
 
