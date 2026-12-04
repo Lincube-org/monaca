@@ -117,4 +117,33 @@ and no unit test covered it. Read this before editing.
 **Verification is the six cases in the plan above**, and cases 2 and 5 are the ones that matter:
 an unregistered issuer and a disabled row must produce **no request to the issuer at all**. The
 mock issuer logs every hit, so the assertion is a log line that must not exist.
+## Correction after reading `agent_token` to the end
+
+The design above says the trust row carries a scope ceiling and the exchange mints an agent token.
+Reading `protocol.rs:4841` shows that is **not how agent tokens work here**: after authenticating,
+`agent_token` requires `authorization_details` to name a `monaca_grant`, and the token is minted
+against that grant (`GrantId::parse`, `store.grant(...)`). A bare scope list is not enough — an
+agent token in this product is always **grant-scoped**, not scope-scoped.
+
+So the trust row is wrong as specified. It must name the grant the exchange may use:
+
+| column | before | after |
+|---|---|---|
+| `agent_id` | the agent it impersonates | unchanged (the grant names the agent too) |
+| `scopes` | scope ceiling | **dropped** — the grant already fixes resource and scopes |
+| `grant_id` | — | **added**: the `grnt_…` the minted token is bound to |
+
+Two consequences worth writing down before the code:
+
+1. **The administrator's choice is narrower than it looked**, and that is the right direction: a
+   workflow can only ever receive the permissions of one pre-existing grant. No new authority is
+   created by federating.
+2. **A revoked grant revokes the federation** with no extra work — `store.grant(...)` is the same
+   lookup every other agent token goes through, so revocation is not a second mechanism to test.
+
+The mapping step in the plan therefore becomes: resolve the trust row, verify the assertion, then
+delegate to the same grant lookup `agent_token` uses. That also makes the minting reuse in step 6
+almost mechanical: the only difference from a `private_key_jwt` agent is **who proved the caller's
+identity**, not what the token may carry.
+
 
