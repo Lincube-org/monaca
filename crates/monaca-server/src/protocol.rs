@@ -1026,7 +1026,29 @@ pub(crate) async fn finish_sign_in(
     // policy. The stricter of the two wins — a relying party that asks for a second factor must get
     // one even where the tenant has not made MFA mandatory.
     let acr_requires_multi = interaction.acr_values.as_deref() == Some("2");
-    if (experience.mfa_enabled || acr_requires_multi) && !satisfied {
+    // R2-04: in adaptive mode a sign-in stops only when the browser is one this account has not
+    // chosen to remember. The stronger signal — an address this account never signed in from —
+    // needs the peer address, which lives in the request extensions and not in the headers this
+    // function receives; it belongs here once that is threaded through, and until then the device
+    // signal alone decides.
+    let familiar = if experience.mfa_adaptive && experience.mfa_trusted_devices_enabled {
+        match session::trusted_device_token(headers) {
+            Some(token) => state
+                .store
+                .trusted_device(&tenant, &hash_secret(&token))
+                .await?
+                .is_some_and(|device| device.account_id == account.id),
+            None => false,
+        }
+    } else {
+        true
+    };
+    // A relying party that asks for a second factor still gets one regardless of risk, so
+    // `acr_requires_multi` short-circuits the adaptive skip instead of being folded into it.
+    if (experience.mfa_enabled || acr_requires_multi)
+        && !satisfied
+        && (acr_requires_multi || !experience.mfa_adaptive || !familiar)
+    {
         let factors = mfa_factors(&state, &tenant, account.id).await?;
         // The pause is driven by an authenticator app, as it always was: a passkey is offered as an
         // alternative second factor when one exists, but an account whose only credential is a
