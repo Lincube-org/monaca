@@ -1823,6 +1823,30 @@ impl Store {
 
     /// Change only the switches the caller named; the others keep their value.
     #[allow(clippy::too_many_arguments)]
+    /// Whether this account has ever signed in from `ip` — the risk signal behind R2-04.
+    ///
+    /// Deliberately a question about a *previous session*, not a score: it is cheap, it is
+    /// explainable to the user who was just prompted, and a wrong answer costs one extra prompt
+    /// rather than a lockout.
+    pub async fn account_seen_from_ip(
+        &self,
+        tenant: &TenantRow,
+        account_id: AccountId,
+        ip: &str,
+    ) -> Result<bool, StoreError> {
+        let pool = self.tenant_pool(&tenant.db_name).await?;
+        let (seen,): (bool,) = sqlx::query_as(
+            "SELECT EXISTS (
+                 SELECT 1 FROM tenant.sessions WHERE account_id = $1 AND ip = $2::inet
+             )",
+        )
+        .bind(account_id.uuid())
+        .bind(ip)
+        .fetch_one(&pool)
+        .await?;
+        Ok(seen)
+    }
+
     pub async fn update_sign_in_experience(
         &self,
         tenant: &TenantRow,

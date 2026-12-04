@@ -1361,6 +1361,8 @@ pub struct UpdateSignInExperienceBody {
     pub mfa_policy: Option<String>,
     /// Whether a browser may be remembered past the second factor.
     pub mfa_trusted_devices_enabled: Option<bool>,
+    /// Step up only on risk rather than on every sign-in (R2-04).
+    pub mfa_adaptive: Option<bool>,
     /// How long a remembered browser keeps its trust, 1–365 days.
     pub mfa_trusted_device_ttl_days: Option<i32>,
     /// The shortest password every entrance accepts, 8–64 characters.
@@ -1769,8 +1771,7 @@ pub async fn update_sign_in_experience(
             username_reserved_words,
             body.sign_up_profile_fields,
             body.phone_sign_in_enabled,
-            // R2-04: not exposed on the API yet; the column keeps its current value.
-            None,
+            body.mfa_adaptive,
         )
         .await?;
     let captcha = body.captcha.as_ref();
