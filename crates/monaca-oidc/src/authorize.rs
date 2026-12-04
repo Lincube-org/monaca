@@ -41,6 +41,8 @@ pub struct AuthorizeParams {
     pub max_age: Option<String>,
     /// OpenID Connect Core §3.1.2.1: the authentication context the client requires.
     pub acr_values: Option<String>,
+    /// RFC 9101: a signed request object carrying the parameters, instead of the query string.
+    pub request: Option<String>,
     /// RFC 9126: a pushed request to redeem instead of the inline parameters.
     pub request_uri: Option<String>,
     /// RFC 9449 §10: the JWK thumbprint the authorization code is bound to.
@@ -126,6 +128,66 @@ impl AuthorizeError {
 }
 
 impl AuthorizeParams {
+    /// RFC 9101: copy the claims of an already-verified request object over the query string.
+    ///
+    /// Only called after `verify_jws` succeeded against the client's registered keys, because
+    /// every one of these values (above all `redirect_uri`) is about to be trusted.
+    pub fn apply_request_object(&mut self, claims: &serde_json::Value) {
+        fn text(claims: &serde_json::Value, key: &str) -> Option<String> {
+            claims
+                .get(key)
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_owned)
+        }
+        if let Some(value) = text(claims, "client_id") {
+            self.client_id = Some(value);
+        }
+        if let Some(value) = text(claims, "redirect_uri") {
+            self.redirect_uri = Some(value);
+        }
+        if let Some(value) = text(claims, "response_type") {
+            self.response_type = Some(value);
+        }
+        if let Some(value) = text(claims, "scope") {
+            self.scope = Some(value);
+        }
+        if let Some(value) = text(claims, "state") {
+            self.state = Some(value);
+        }
+        if let Some(value) = text(claims, "code_challenge") {
+            self.code_challenge = Some(value);
+        }
+        if let Some(value) = text(claims, "code_challenge_method") {
+            self.code_challenge_method = Some(value);
+        }
+        if let Some(value) = text(claims, "nonce") {
+            self.nonce = Some(value);
+        }
+        if let Some(value) = text(claims, "resource") {
+            self.resource = Some(value);
+        }
+        if let Some(value) = text(claims, "organization") {
+            self.organization = Some(value);
+        }
+        if let Some(value) = text(claims, "prompt") {
+            self.prompt = Some(value);
+        }
+        if let Some(value) = text(claims, "acr_values") {
+            self.acr_values = Some(value);
+        }
+        if let Some(value) = text(claims, "dpop_jkt") {
+            self.dpop_jkt = Some(value);
+        }
+        // `max_age` is a number in a request object and a string in a query string.
+        if let Some(value) = claims
+            .get("max_age")
+            .and_then(serde_json::Value::as_i64)
+            .map(|value| value.to_string())
+        {
+            self.max_age = Some(value);
+        }
+    }
+
     /// Validate everything that does not need a database.
     ///
     /// The caller must still check `client_id` and `redirect_uri` against the registry; those two
@@ -319,6 +381,7 @@ mod tests {
             prompt: None,
             max_age: None,
             acr_values: None,
+            request: None,
             request_uri: None,
             dpop_jkt: None,
         }

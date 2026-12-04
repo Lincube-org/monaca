@@ -208,6 +208,65 @@ pub async fn authorize(
         ));
     }
 
+    // RFC 9101: a signed request object replaces the inline parameters. It is verified against the
+    // client's registered keys *before* any of its claims are read — an unverified object must never
+    // be able to name a redirect URI. Only then do its values take precedence over the query string.
+    if let Some(raw) = params
+        .request
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        if params.request_uri.is_some() {
+            return Err(ApiError::problem(
+                kinds::INVALID_REQUEST,
+                "a request object and request_uri cannot be combined",
+            ));
+        }
+        let jwks = client
+            .jwks
+            .as_ref()
+            .and_then(|value| value.get("keys"))
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        if jwks.is_empty() {
+            return Err(ApiError::problem(
+                kinds::INVALID_REQUEST,
+                "the client has no registered key for a request object",
+            ));
+        }
+        let claims = monaca_crypto::verify_jws(raw, &jwks, "JWT").map_err(|err| {
+            ApiError::problem(kinds::INVALID_REQUEST, format!("request object: {err}"))
+        })?;
+        if claims.get("iss").and_then(Value::as_str) != Some(client.client_id.as_str()) {
+            return Err(ApiError::problem(
+                kinds::INVALID_REQUEST,
+                "request object `iss` must be the client id",
+            ));
+        }
+        if claims.get("exp").and_then(Value::as_i64).unwrap_or(0) <= state.now().unix_timestamp() {
+            return Err(ApiError::problem(
+                kinds::INVALID_REQUEST,
+                "the request object has expired",
+            ));
+        }
+        let aud_ok = match claims.get("aud") {
+            Some(Value::String(value)) => value == &tenant.issuer,
+            Some(Value::Array(values)) => values
+                .iter()
+                .any(|value| value.as_str() == Some(tenant.issuer.as_str())),
+            _ => false,
+        };
+        if !aud_ok {
+            return Err(ApiError::problem(
+                kinds::INVALID_REQUEST,
+                "request object `aud` must be the tenant issuer",
+            ));
+        }
+        params.apply_request_object(&claims);
+    }
+
     let redirect_uri = params.redirect_uri.as_deref().unwrap_or_default();
     let registered = state.store.client_redirect_uris(&tenant, client.id).await?;
     if !registered.iter().any(|uri| uri == redirect_uri) {
