@@ -1275,6 +1275,9 @@ pub struct SignUpBody {
     /// The account's language; stored on the account after verification.
     #[serde(default)]
     pub locale: Option<String>,
+    /// Tenant-defined custom fields for the new account, as `{ "<key>": <value> }`.
+    #[serde(default)]
+    pub custom_fields: serde_json::Value,
 }
 
 /// `POST …/sign-up/verify` body.
@@ -1295,6 +1298,9 @@ pub struct SignUpVerifyBody {
     /// The account's language; the tenant default applies when absent.
     #[serde(default)]
     pub locale: Option<String>,
+    /// Tenant-defined custom fields for the new account, as `{ "<key>": <value> }`.
+    #[serde(default)]
+    pub custom_fields: serde_json::Value,
 }
 
 /// The body of the email-code sign-in verification.
@@ -1818,7 +1824,12 @@ async fn complete_sign_up(
     display_name: Option<String>,
     avatar_url: Option<String>,
     locale: Option<String>,
+    custom_fields: serde_json::Value,
 ) -> Result<Response, ApiError> {
+    // A rejected custom-field document must not leave an account behind, so it is validated before
+    // any row exists; the write itself needs the account id the creation returns.
+    let attributes =
+        crate::custom_fields::prepare_attributes(&state, &tenant, &custom_fields).await?;
     let phc = hash_password(password.to_owned(), state.argon)
         .await
         .map_err(ApiError::internal)?;
@@ -1847,6 +1858,12 @@ async fn complete_sign_up(
         }
         None => account,
     };
+    if !attributes.is_empty() {
+        state
+            .store
+            .set_account_custom_fields(&tenant, account.id, &attributes)
+            .await?;
+    }
 
     // The new account joins the org the interaction issues into, so the flow can complete without
     // an admin round-trip. The org and tenant chains both record it (§8.1).
@@ -2019,6 +2036,7 @@ pub async fn sign_up(
         display_name,
         avatar_url,
         body.locale,
+        body.custom_fields,
     )
     .await
 }
@@ -2083,6 +2101,7 @@ pub async fn sign_up_verify(
         display_name,
         avatar_url,
         body.locale,
+        body.custom_fields,
     )
     .await
 }
@@ -3954,6 +3973,12 @@ async fn authorization_code_grant(
     .await?
     .enrichment;
 
+    // R3-04: the account's custom fields ride in both tokens as `monaca:attributes`, gated on the
+    // `profile` scope. Read once and merged twice: one exchange must not describe the same account
+    // two ways.
+    let attributes =
+        crate::custom_fields::attribute_claims(&state, &tenant, account.id, &granted_scope).await;
+
     let key = state.signing_key(&tenant).await?;
     let now = state.now().unix_timestamp();
     let access_exp = now + state.config.access_token_ttl.as_secs() as i64;
@@ -3982,6 +4007,7 @@ async fn authorization_code_grant(
     // refuses a claim that would rewrite the token's meaning.
     let mut access_json = claims.to_json();
     merge_enrichment(&mut access_json, &enrichment.access_token_claims);
+    crate::custom_fields::merge_attributes(&mut access_json, &attributes);
     let access_token = key
         .sign("at+jwt", &access_json)
         .map_err(ApiError::internal)?;
@@ -4026,6 +4052,7 @@ async fn authorization_code_grant(
         };
         let mut id_json = id_claims.to_json();
         merge_enrichment(&mut id_json, &enrichment.id_token_claims);
+        crate::custom_fields::merge_attributes(&mut id_json, &attributes);
         Some(key.sign("JWT", &id_json).map_err(ApiError::internal)?)
     } else {
         None
@@ -4378,6 +4405,11 @@ async fn refresh_grant(
         .clone()
         .unwrap_or_else(|| tenant.issuer.clone());
 
+    // R3-04: a refreshed token must describe the account the same way the original did. Without
+    // this the claim silently disappears on the first renewal, which is worse than never having it.
+    let attributes =
+        crate::custom_fields::attribute_claims(&state, &tenant, account.id, &scope).await;
+
     let claims = AccessTokenClaims {
         iss: tenant.issuer.clone(),
         sub: AccountId::from_uuid(row.account_id).to_typed_string(),
@@ -4394,7 +4426,10 @@ async fn refresh_grant(
         sid: row.session_id.map(|id| id.to_string()),
     };
     let access_token = key
-        .sign("at+jwt", &claims.to_json())
+        .sign(
+            "at+jwt",
+            &crate::custom_fields::with_attributes(claims.to_json(), &attributes),
+        )
         .map_err(ApiError::internal)?;
 
     let id_token = if scope.iter().any(|scope| scope == "openid") {
@@ -4434,8 +4469,11 @@ async fn refresh_grant(
                 .await?,
         };
         Some(
-            key.sign("JWT", &id_claims.to_json())
-                .map_err(ApiError::internal)?,
+            key.sign(
+                "JWT",
+                &crate::custom_fields::with_attributes(id_claims.to_json(), &attributes),
+            )
+            .map_err(ApiError::internal)?,
         )
     } else {
         None

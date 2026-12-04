@@ -8,6 +8,7 @@
 //! * **`/internal/*`**, shared-secret authenticated, the only way the Bun side writes core data.
 
 mod account;
+mod account_bulk;
 mod agent_grants;
 mod api_keys;
 mod audit_export;
@@ -28,6 +29,7 @@ mod otlp;
 mod syslog;
 mod dcr;
 mod groups;
+mod custom_fields;
 mod delivery;
 mod device;
 mod domains;

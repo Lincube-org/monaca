@@ -17,6 +17,8 @@
 //! input: the database name is `mt_<short>`, the schema `org_<oshort>` and the role
 //! `t<tshort>_o<oshort>`, each validated against the contract's character class before use.
 
+mod account_bulk;
+mod custom_fields;
 mod domains;
 mod migrate;
 mod provision;
@@ -35,6 +37,11 @@ use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use sqlx::{PgPool, Postgres, Transaction};
 use tokio::sync::{Mutex, OnceCell};
 
+pub use account_bulk::{
+    ExportRow, ImportAction, ImportJobRow, ImportRefusal, ImportReport, ImportRow,
+    ImportRowDecision, ImportRowError,
+};
+pub use custom_fields::{AccountCustomFieldRow, CustomFieldDefinitionRow, CustomFieldDeletion};
 pub use domains::{DomainRouteRow, TenantDomainRow};
 pub use migrate::{MigrationReport, apply_control, apply_tenant};
 pub use provision::{OrgRow, TenantRow};

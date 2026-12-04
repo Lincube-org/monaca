@@ -416,6 +416,16 @@ const TENANT: &[(i64, &str, &str)] = &[
         "SCIM API keys bound to one organisation (R3-01, ADR-0007)",
         include_str!("../migrations/tenant_71.sql"),
     ),
+    (
+        72,
+        "Tenant-defined account custom fields (R3-04)",
+        include_str!("../migrations/tenant_72.sql"),
+    ),
+    (
+        73,
+        "Bulk account import bookkeeping (R3-05)",
+        include_str!("../migrations/tenant_73.sql"),
+    ),
 ];
 
 /// The org template (§5.7). Applied to a fresh `org_<oshort>` schema and replayed on every
@@ -654,11 +664,11 @@ mod tests {
     }
 
     #[test]
-    fn tenant_migrations_are_sequential_through_71() {
+    fn tenant_migrations_are_sequential_through_73() {
         for (idx, (version, _, _)) in TENANT.iter().enumerate() {
             assert_eq!(*version, (idx + 1) as i64);
         }
-        assert_eq!(TENANT.last().map(|t| t.0), Some(71));
+        assert_eq!(TENANT.last().map(|t| t.0), Some(73));
         assert!(TENANT[57].2.contains("client_assertion_replays"));
         assert!(TENANT[57].2.contains("is_active"));
         assert!(TENANT[58].2.contains("session_idle_timeout_secs"));
@@ -666,5 +676,10 @@ mod tests {
         assert!(TENANT[68].2.contains("ciba_requests"));
         assert!(TENANT[69].2.contains("revocation_log"));
         assert!(TENANT[70].2.contains("org_id"));
+        assert!(TENANT[71].2.contains("custom_field_definitions"));
+        assert!(TENANT[71].2.contains("account_custom_fields"));
+        // R3-05: an import that applied must be replayable, which is what this table records.
+        assert!(TENANT[72].2.contains("import_jobs"));
+        assert!(TENANT[72].2.contains("idempotency_key"));
     }
 }

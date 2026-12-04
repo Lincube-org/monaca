@@ -29,6 +29,16 @@ use crate::cli::{OpenapiArgs, OpenapiTarget};
 pub const M0_ACTIONS: &[&str] = &[
     "account.created",
     "account.updated",
+    // R3-04 custom fields. `account.custom_fields_updated` is the account-scoped write;
+    // the three `custom_field.*` actions are the definition lifecycle and belong to the tenant.
+    "account.custom_fields_updated",
+    // R3-05 bulk import/export. Both are tenant-chain events: a batch has no single account to
+    // be the subject of, and the administrator who ran it is the actor.
+    "account.exported",
+    "account.imported",
+    "custom_field.created",
+    "custom_field.deleted",
+    "custom_field.updated",
     "org.created",
     "org.archived",
     "org.reactivated",
@@ -261,7 +271,7 @@ mod tests {
     #[test]
     fn the_action_list_matches_the_contract() {
         // §8.1's fixed M0 set, spelled out — adding one is a contract change.
-        assert_eq!(M0_ACTIONS.len(), 100);
+        assert_eq!(M0_ACTIONS.len(), 106);
         for action in [
             "account.created",
             "account.updated",

@@ -59,6 +59,11 @@ use crate::state::AppState;
         crate::domains::recheck_domain,
         crate::management::list_accounts,
         crate::management::create_account,
+        // R3-05 bulk import/export. Registered here because an `#[utoipa::path]` attribute alone
+        // is inert - the same reason the groups lines exist.
+        crate::account_bulk::import_accounts,
+        crate::account_bulk::get_import_job,
+        crate::account_bulk::export_accounts,
         crate::management::get_account,
         crate::management::update_account,
         crate::management::list_roles,
@@ -97,6 +102,15 @@ use crate::state::AppState;
         crate::scim::list_scim_groups,
         crate::scim::create_scim_group,
         crate::scim::delete_scim_group,
+        // Custom account fields (R3-04). Registering the handlers here is what puts them in the
+        // generated document, and therefore in the R8-09 coverage measurement.
+        crate::custom_fields::list_definitions,
+        crate::custom_fields::create_definition,
+        crate::custom_fields::update_definition,
+        crate::custom_fields::delete_definition,
+        crate::custom_fields::get_account_values,
+        crate::custom_fields::put_account_values,
+        crate::custom_fields::get_self_values,
         crate::orgs::update_org,
         crate::social::list_connectors,
         crate::social::create_connector,
@@ -163,6 +177,16 @@ use crate::state::AppState;
         crate::resources::UpdateResourceBody,
         crate::hooks::CreateHookBody,
         crate::hooks::UpdateHookBody,
+        crate::custom_fields::DefinitionView,
+        crate::custom_fields::DefinitionList,
+        crate::custom_fields::AccountFieldView,
+        crate::custom_fields::AccountFieldList,
+        crate::custom_fields::SelfFieldView,
+        crate::custom_fields::SelfFieldList,
+        crate::custom_fields::CreateDefinitionBody,
+        crate::custom_fields::UpdateDefinitionBody,
+        crate::custom_fields::SetValuesBody,
+        crate::custom_fields::FieldError,
         ReadyResponse
     ))
 )]
@@ -629,6 +653,21 @@ const SURFACE: &[(&str, &[&str], &str)] = &[
         "Disconnect a social provider",
     ),
     ("/v1/accounts", &["get", "post"], "List and create accounts"),
+    (
+        "/v1/accounts/import",
+        &["post"],
+        "Bulk import accounts from CSV or JSON",
+    ),
+    (
+        "/v1/accounts/imports/{job}",
+        &["get"],
+        "Read a stored account import report",
+    ),
+    (
+        "/v1/accounts/export",
+        &["get"],
+        "Export every account as one document",
+    ),
     ("/v1/api-keys", &["get", "post"], "API keys for automation"),
     (
         "/v1/api-keys/{key}/rotate",
@@ -675,6 +714,26 @@ const SURFACE: &[(&str, &[&str], &str)] = &[
         "/v1/accounts/{id}/roles/{role}",
         &["post", "delete"],
         "Assign or remove a role",
+    ),
+    (
+        "/v1/custom-fields",
+        &["get", "post"],
+        "List and create custom field definitions",
+    ),
+    (
+        "/v1/custom-fields/{key}",
+        &["patch", "delete"],
+        "Edit or delete a custom field definition",
+    ),
+    (
+        "/v1/accounts/{id}/custom-fields",
+        &["get", "put"],
+        "Read or replace an account's custom field values",
+    ),
+    (
+        "/t/{tenant}/account/custom-fields",
+        &["get"],
+        "The signed-in account's custom field values",
     ),
     (
         "/v1/orgs",
@@ -1177,6 +1236,10 @@ pub fn account_routes() -> Router<Arc<AppState>> {
             get(crate::account::export_account_data),
         )
         .route(
+            "/t/{tenant}/account/custom-fields",
+            get(crate::custom_fields::get_self_values),
+        )
+        .route(
             "/t/{tenant}/account/agent-grants",
             get(crate::agent_grants::list_account_agent_grants)
                 .post(crate::agent_grants::approve_agent_grant),
@@ -1336,6 +1399,20 @@ pub fn management_routes() -> Router<Arc<AppState>> {
             "/v1/accounts",
             get(crate::management::list_accounts).post(crate::management::create_account),
         )
+        // R3-05. `import`/`imports`/`export` are static segments under a path that also has
+        // `/v1/accounts/{id}`; matchit resolves a static segment before a parameter.
+        .route(
+            "/v1/accounts/import",
+            post(crate::account_bulk::import_accounts),
+        )
+        .route(
+            "/v1/accounts/imports/{job}",
+            get(crate::account_bulk::get_import_job),
+        )
+        .route(
+            "/v1/accounts/export",
+            get(crate::account_bulk::export_accounts),
+        )
         .route("/v1/me", get(crate::management::get_me))
         .route(
             "/v1/tenant",
@@ -1396,6 +1473,23 @@ pub fn management_routes() -> Router<Arc<AppState>> {
         .route(
             "/v1/accounts/{id}/passkeys/{passkey}",
             delete(crate::management::delete_account_passkey),
+        )
+        // R3-04. The values live under the account, the definitions are tenant-wide; splitting the
+        // two keeps "who may define a field" and "who may set a value" separate permissions.
+        .route(
+            "/v1/custom-fields",
+            get(crate::custom_fields::list_definitions)
+                .post(crate::custom_fields::create_definition),
+        )
+        .route(
+            "/v1/custom-fields/{key}",
+            patch(crate::custom_fields::update_definition)
+                .delete(crate::custom_fields::delete_definition),
+        )
+        .route(
+            "/v1/accounts/{id}/custom-fields",
+            get(crate::custom_fields::get_account_values)
+                .put(crate::custom_fields::put_account_values),
         )
         .route(
             "/v1/orgs",
