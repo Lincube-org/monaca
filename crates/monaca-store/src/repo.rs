@@ -5916,10 +5916,6 @@ impl Store {
         }
     }
 
-    /// Replace the editable fields of a client; false when the row does not exist.
-    ///
-    /// The protocol id, the kind and the secret are immutable here. A `None` list is left alone;
-    /// a `Some` list replaces the stored set wholesale (including an empty one).
     /// Store (or clear) a client's key set and switch it to `private_key_jwt` — R1-07.
     ///
     /// Clearing leaves the auth method alone: a client that goes back to a secret keeps a working
@@ -5943,6 +5939,11 @@ impl Store {
         .await?;
         Ok(())
     }
+
+    /// Replace the editable fields of a client; false when the row does not exist.
+    ///
+    /// The protocol id, the kind and the secret are immutable here. A `None` list is left alone;
+    /// a `Some` list replaces the stored set wholesale (including an empty one).
     pub async fn update_client(
         &self,
         tenant: &TenantRow,
