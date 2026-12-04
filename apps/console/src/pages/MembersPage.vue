@@ -385,11 +385,11 @@ async function confirmRevokeInvitation(): Promise<void> {
       :stats="stats"
     >
       <template #actions>
-        <Button :disabled="!canWrite" variant="ghost" size="sm" @click="members.refetch()">
+        <Button variant="ghost" size="sm" @click="members.refetch()">
           <RefreshCw :class="members.isFetching.value ? 'animate-spin' : ''" />
           {{ t('common.refresh') }}
         </Button>
-        <Button variant="primary" size="sm" @click="openDialog">
+        <Button :disabled="!canWrite" variant="primary" size="sm" @click="openDialog">
           <Plus />
           {{ t('members.invite') }}
         </Button>

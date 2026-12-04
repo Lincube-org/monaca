@@ -223,11 +223,11 @@ function activeKeys(agent: Agent) {
       :stats="agents.data.value ? [t('agents.count', { count: agents.data.value.items.length })] : []"
     >
       <template #actions>
-        <Button :disabled="!canWrite" variant="ghost" size="sm" @click="agents.refetch()">
+        <Button variant="ghost" size="sm" @click="agents.refetch()">
           <RefreshCw :class="agents.isFetching.value ? 'animate-spin' : ''" />
           {{ t('common.refresh') }}
         </Button>
-        <Button variant="primary" size="sm" @click="openDialog">
+        <Button :disabled="!canWrite" variant="primary" size="sm" @click="openDialog">
           <Plus />
           {{ t('agents.register') }}
         </Button>

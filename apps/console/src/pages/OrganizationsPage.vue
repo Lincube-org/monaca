@@ -134,11 +134,11 @@ async function reactivate(org: Organization): Promise<void> {
       :stats="[t('organizations.count', { count: rows.length })]"
     >
       <template #actions>
-        <Button :disabled="!canWrite" variant="ghost" size="sm" @click="organizations.refetch()">
+        <Button variant="ghost" size="sm" @click="organizations.refetch()">
           <RefreshCw :class="organizations.isFetching.value ? 'animate-spin' : ''" />
           {{ t('common.refresh') }}
         </Button>
-        <Button variant="primary" size="sm" @click="openCreate">
+        <Button :disabled="!canWrite" variant="primary" size="sm" @click="openCreate">
           <Plus />
           {{ t('organizations.create') }}
         </Button>

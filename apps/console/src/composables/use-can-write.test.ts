@@ -43,6 +43,15 @@ describe("R7-02 read-only guards", () => {
     expect(missing).toEqual([]);
   });
 
+  test("a read-only caller can still read", () => {
+    // Disabling a refresh/refetch control would take away reading as well as writing — the guard
+    // is about mutations. This caught exactly that mistake once; it must not come back.
+    const blocked = pages
+      .filter((page) => /:disabled="!canWrite"[^>]*@click="[^"]*refetch\(/.test(page.source))
+      .map((page) => page.name);
+    expect(blocked).toEqual([]);
+  });
+
   test("no page re-implements the tier check inline", () => {
     // The five copied lines are what let the guard drift page by page in the first place.
     const duplicated = pages

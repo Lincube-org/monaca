@@ -177,11 +177,11 @@ function formatDate(at: string): string {
       :stats="[t('resources.count', { count: rows.length })]"
     >
       <template #actions>
-        <Button :disabled="!canWrite" variant="ghost" size="sm" @click="resources.refetch()">
+        <Button variant="ghost" size="sm" @click="resources.refetch()">
           <RefreshCw :class="resources.isFetching.value ? 'animate-spin' : ''" />
           {{ t('common.refresh') }}
         </Button>
-        <Button variant="primary" size="sm" @click="openCreate">
+        <Button :disabled="!canWrite" variant="primary" size="sm" @click="openCreate">
           <Plus />
           {{ t('resources.create') }}
         </Button>

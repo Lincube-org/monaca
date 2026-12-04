@@ -220,11 +220,11 @@ function formatDate(at: string): string {
       ]"
     >
       <template #actions>
-        <Button :disabled="!canWrite" variant="ghost" size="sm" @click="connectors.refetch()">
+        <Button variant="ghost" size="sm" @click="connectors.refetch()">
           <RefreshCw :class="connectors.isFetching.value ? 'animate-spin' : ''" />
           {{ t('common.refresh') }}
         </Button>
-        <Button variant="primary" size="sm" @click="openCreate">
+        <Button :disabled="!canWrite" variant="primary" size="sm" @click="openCreate">
           <Plus />
           {{ t('sso.create') }}
         </Button>

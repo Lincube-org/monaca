@@ -1055,7 +1055,7 @@ function formatStamp(at: string): string {
       :stats="stats"
     >
       <template #actions>
-        <Button :disabled="!canWrite" variant="ghost" size="sm" @click="experience.refetch()">
+        <Button variant="ghost" size="sm" @click="experience.refetch()">
           <RefreshCw :class="experience.isFetching.value ? 'animate-spin' : ''" />
           {{ t('common.refresh') }}
         </Button>
@@ -1065,9 +1065,8 @@ function formatStamp(at: string): string {
         <Button
           variant="primary"
           size="sm"
-          :disabled="saveDisabled"
           @click="save"
-        >
+         :disabled="!canWrite || (saveDisabled)">
           {{ update.isPending.value ? t('signInExperience.saving') : t('signInExperience.save') }}
         </Button>
       </template>

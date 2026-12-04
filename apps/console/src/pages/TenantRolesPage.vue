@@ -207,11 +207,11 @@ function formatDate(at: string): string {
       :stats="[t('tenantRoles.count', { count: rows.length })]"
     >
       <template #actions>
-        <Button :disabled="!canWrite" variant="ghost" size="sm" @click="roles.refetch()">
+        <Button variant="ghost" size="sm" @click="roles.refetch()">
           <RefreshCw :class="roles.isFetching.value ? 'animate-spin' : ''" />
           {{ t('common.refresh') }}
         </Button>
-        <Button variant="primary" size="sm" :disabled="!canAdmin" @click="openCreate">
+        <Button variant="primary" size="sm" :disabled="!canWrite || !canAdmin" @click="openCreate">
           <Plus />
           {{ t('tenantRoles.create') }}
         </Button>

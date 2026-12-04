@@ -238,11 +238,11 @@ function formatStamp(at: string): string {
       :stats="[rows.length === 1 ? t('webhooks.countOne') : t('webhooks.count', { count: rows.length })]"
     >
       <template #actions>
-        <Button :disabled="!canWrite" variant="ghost" size="sm" @click="webhooks.refetch()">
+        <Button variant="ghost" size="sm" @click="webhooks.refetch()">
           <RefreshCw :class="webhooks.isFetching.value ? 'animate-spin' : ''" />
           {{ t('common.refresh') }}
         </Button>
-        <Button variant="primary" size="sm" @click="openCreate">
+        <Button :disabled="!canWrite" variant="primary" size="sm" @click="openCreate">
           <Plus />
           {{ t('webhooks.create') }}
         </Button>

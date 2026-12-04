@@ -121,11 +121,11 @@ async function save(): Promise<void> {
       :stats="stats"
     >
       <template #actions>
-        <Button :disabled="!canWrite" variant="ghost" size="sm" @click="limits.refetch()">
+        <Button variant="ghost" size="sm" @click="limits.refetch()">
           <RefreshCw :class="limits.isFetching.value ? 'animate-spin' : ''" />
           {{ t("common.refresh") }}
         </Button>
-        <Button variant="primary" size="sm" :disabled="saving" @click="save">
+        <Button variant="primary" size="sm" :disabled="!canWrite || saving" @click="save">
           {{ saving ? t("rateLimits.saving") : t("rateLimits.save") }}
         </Button>
       </template>

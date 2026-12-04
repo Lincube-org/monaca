@@ -251,7 +251,7 @@ function formatStamp(at: string): string {
       :stats="stats"
     >
       <template #actions>
-        <Button :disabled="!canWrite" variant="ghost" size="sm" @click="templates.refetch()">
+        <Button variant="ghost" size="sm" @click="templates.refetch()">
           <RefreshCw :class="templates.isFetching.value ? 'animate-spin' : ''" />
           {{ t('common.refresh') }}
         </Button>
@@ -396,7 +396,7 @@ function formatStamp(at: string): string {
                 <Button
                   variant="primary"
                   size="sm"
-                  :disabled="saveDisabled"
+                  :disabled="!canWrite || saveDisabled"
                   @click="save"
                 >
                   {{ update.isPending.value ? t('emailTemplates.saving') : t('emailTemplates.save') }}
