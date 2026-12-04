@@ -4,7 +4,7 @@
 > **证据基线**：本文所有"现状"结论来自 2026-11-27 的代码盘点，关键论断经直接 grep 仲裁；文中 `file:line` 均为实测。文档与代码冲突时以代码为准，漂移本身列为需求（R13 域）。
 > **文档关系**：`docs/architecture.md` 是 M0–M4 权威计划；`docs/roadmap.md` 是 M0 后硬化记录（批次 A–M、角色模型、控制台、SAML SP 均已完成）。本文回答：距离"完整的通用统一认证基座"还缺什么、按什么顺序补。
 >
-> **计数口径**：状态列写「已实现」或「已关闭」的行计入完成数；写「部分实现」的行不计入，即使其验收列已满足。当前 **49/77 已实现，无部分实现行。**用两种措辞是因为早期批次用「已实现」、后期批次用「已关闭」；两种都表示该行的工作已交付并验证，不是状态强弱之分。
+> **计数口径**：状态列写「已实现」或「已关闭」的行计入完成数；写「部分实现」的行不计入，即使其验收列已满足。当前 **50/77 已实现，无部分实现行。**用两种措辞是因为早期批次用「已实现」、后期批次用「已关闭」；两种都表示该行的工作已交付并验证，不是状态强弱之分。
 
 ---
 
@@ -166,7 +166,7 @@
 | R7-01 | 租户审计链控制台页面 | **已实现**：`AuditPage.vue` 双 scope（`org` → `/v1/orgs/{org}/audit` + `/verify`；`tenant` → `/v1/audit` 带 `action`/`action_prefix`/`actor`/`subject`/`from`/`to` 过滤与 `total`/`head` 遥测），游标分页、过滤校验（非法时间戳/倒置窗口/超长）、`useVerifyAudit` 校验可视化；`canRead`/`canWrite` 分档，read 角色只显示只读提示无写控件（`audit-filters.test.ts` 覆盖四档分档） | P0(廉价) | 租户链过滤/分页/校验可视化；负向：read 角色无写控件。**已关闭** |
 | R7-02 | 只读角色守卫覆盖全部页面 | **已实现**。把「什么算可写」收敛成一个共享判定：新增 `useCanWrite()`（`apps/console/src/composables/use-can-write.ts`），页面不再各自抄那五行 tier 判断；原本就用 `canWriteManagement(...)` 的两页保持原样，同样算共享判定。**20 个有 mutation 的页面全部接上**：创建/删除/保存类按钮加 `:disabled="!canWrite"`。**不变量由测试守住**（`use-can-write.test.ts`，随 `bun test` 跑）：①扫描确实看到 >15 个页面、>10 个可写页面；②每个可写页面必须引用共享判定（`useCanWrite` 或 `canWriteManagement`）；③每个可写页面必须至少把一个控件绑到 `:disabled="!canWrite"`；④**任何页面不得再内联 `tier === "write" || tier === "full"`**——这条正是当初让守卫逐页漂移的原因。**本地验证**：`bun run typecheck` 通过、`bun test` **152 通过 / 0 失败**、`bun run build` 成功。服务端 403 仍是最终兜底，本行只保证界面不再给出用不了的控件 | P1 | 逐页快照断言无写控件；服务端 403 仍兜底 |
 | R7-03 | Grants 页资源选择去硬编码 | **已实现**：`GrantsPage.vue` 改由 `useResources` 动态拉取 `GET /v1/resources`，`DEMO_RESOURCE` 常量已移除；零资源时禁止创建并给出跳转 CTA | P1 | 无资源时明确空态；切换资源后 grant 正确创建。**已关闭** |
-| R7-04 | BFF 管理 tier 实时刷新 | 登录时缓存 tier，降权后 UI 滞后到下次登录（roadmap known limit；服务端已即时） | P2 | 降权→UI 在不重新登录的情况下收敛 |
+| R7-04 | BFF 管理 tier 实时刷新 | **已实现**。BFF 在 `/bff/api/*` 的转发结果上加了**降权自愈**：上游返回 403 时，用同一枚访问令牌重读 `/v1/me`，把 `management`/`roles`/`is_tenant_admin` 写回会话（`SessionStore::updateAuthorization`，只换这三个字段——账户没有变成别人，只是少了一项权限）。**403 原样返回**：刷新失败不得把一次拒绝变成成功或变成另一种失败。于是用户在**不重新登录**的情况下，下一次 `/bff/session` 就是新的 tier，控制台据此收起写控件。**测试（`apps/gateway/test/bff.test.ts`，Bun 真 HTTP stub）**：登录时 `/v1/me` 报 `write` → `/bff/session` 为 `write`；上游把账户降为 `read` 后请求 `/bff/api/locked` 得到 **403**；再读 `/bff/session` 已是 **`read`**。`bun test` **33 通过 / 0 失败** | P2 | 降权→UI 在不重新登录的情况下收敛 |
 | R7-05 | 租户设置页补全（生命周期/配额/域名可视化） | SettingsPage 仅主题/诊断/会话；tenant-domains API 已全生命周期 | P2 | 页面覆盖已有 API；危险操作二次确认 |
 
 ### R8 开发者平台

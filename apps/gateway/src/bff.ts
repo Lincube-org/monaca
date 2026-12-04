@@ -359,8 +359,18 @@ export function registerBffRoutes(app: Hono, deps: BffDeps): void {
     const search = new URL(c.req.url).search;
     const upstream = new URL(`/v1${rest}${search}`, config.serverUrl);
     logger.debug("bff: api rewrite", { path: c.req.path, upstream: upstream.pathname });
-    return forward(c.req.raw, upstream, {
+    const response = await forward(c.req.raw, upstream, {
       extraHeaders: { authorization: `Bearer ${session.tokens.accessToken}` },
     });
+
+    // R7-04: a 403 means the server has already decided this caller may not do that, so the tier
+    // cached at sign-in is stale. Re-read `/v1/me` and remember it, so the console stops offering
+    // the control without waiting for the next sign-in. The 403 itself is returned unchanged — a
+    // failed refresh must not turn a refusal into a success or into a different failure.
+    if (response.status === 403) {
+      const me = await lookupMe(deps, session.tokens.accessToken);
+      deps.sessions.updateAuthorization(session.id, me);
+    }
+    return response;
   });
 }

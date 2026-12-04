@@ -127,6 +127,21 @@ export class SessionStore {
     return session;
   }
 
+  /**
+   * Replace the cached authorization after a refusal proved it stale (R7-04).
+   *
+   * Only the three `/v1/me`-derived fields change; the tokens and the identity stay, because the
+   * account did not become someone else — it lost a permission.
+   */
+  updateAuthorization(
+    id: string,
+    authorization: { management: ManagementTier; roles: readonly BffRole[]; isTenantAdmin: boolean },
+  ): void {
+    const session = this.#sessions.get(id);
+    if (session === undefined) return;
+    this.#sessions.set(id, { ...session, ...authorization });
+  }
+
   /** The live session for an id, or `undefined` when unknown or past its TTL. */
   get(id: string | undefined): BffSession | undefined {
     if (id === undefined) return undefined;

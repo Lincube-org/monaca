@@ -20,6 +20,7 @@ interface Seen {
 }
 
 const seen: Seen[] = [];
+let meTier: "none" | "read" | "write" | "full" = "none";
 let readyzStatus = 200;
 let readyzBody: Record<string, string> = { status: "ready", db: "ok" };
 let stub: ReturnType<typeof Bun.serve>;
@@ -43,6 +44,15 @@ beforeAll(() => {
         body: request.method === "GET" || request.method === "HEAD" ? null : await request.text(),
       };
       seen.push(entry);
+
+      // R7-04: the tier `/v1/me` reports, mutable per test; the default is the most restrictive one
+      // every other test already expects.
+      if (url.pathname === "/v1/me") {
+        return Response.json({ management: meTier, roles: [], is_tenant_admin: false });
+      }
+      if (url.pathname === "/v1/locked") {
+        return Response.json({ error: "insufficient_scope" }, { status: 403 });
+      }
 
       if (url.pathname === "/t/demo/oauth2/token") {
         const params = new URLSearchParams(entry.body ?? "");
@@ -223,6 +233,23 @@ describe("BFF session and API rewrite", () => {
     });
   });
 
+  test("a 403 refreshes the cached tier, so the console converges without signing in again (R7-04)", async () => {
+    meTier = "write";
+    const gateway = makeGateway();
+    const { cookie } = await signIn(gateway);
+
+    const before = await gateway.app.request(new Request(`${PUBLIC}/bff/session`, { headers: { cookie } }));
+    expect((await before.json()).management).toBe("write");
+
+    // The account is demoted upstream; the next write is refused.
+    meTier = "read";
+    const denied = await gateway.app.request(new Request(`${PUBLIC}/bff/api/locked`, { headers: { cookie } }));
+    expect(denied.status).toBe(403);
+
+    const after = await gateway.app.request(new Request(`${PUBLIC}/bff/session`, { headers: { cookie } }));
+    expect((await after.json()).management).toBe("read");
+    meTier = "none";
+  });
   test("/bff/api/* is rewritten to /v1/* with the session bearer", async () => {
     const gateway = makeGateway();
     const { cookie } = await signIn(gateway);
