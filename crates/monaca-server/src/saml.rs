@@ -40,6 +40,7 @@ use monaca_oidc::SamlLogin;
 use monaca_store::{AccountRow, SamlBindingRow, SamlConnectorRow, TenantRow};
 use monaca_types::{AccountId, EventId, TypedId};
 use risaml::config::NameIdFormat;
+use risaml::config::{CertificatePem, Credentials, PrivateKeyPem};
 use risaml::constants::{Binding, CertUse};
 use risaml::{
     AcsEndpoint, AuthnRequest, AuthnRequestSigningPolicy, BrowserInput, ClockSkew, EntityId,
@@ -294,7 +295,7 @@ pub async fn sp_metadata(
     if !connector.enabled {
         return Err(ApiError::not_found("SAML connector"));
     }
-    let sp = saml_sp(&state, &tenant, &connector.connector_id)?;
+    let sp = saml_sp(&state, &tenant, &connector.connector_id).await?;
     Ok((
         StatusCode::OK,
         [(header::CONTENT_TYPE, "application/samlmetadata+xml")],
@@ -417,7 +418,7 @@ async fn consume_logout_request(
     scan_logout_request(&input.xml)
         .map_err(|detail| ApiError::problem(kinds::INVALID_REQUEST, detail))?;
 
-    let sp = saml_sp(&state, &tenant, &connector_id)?;
+    let sp = saml_sp(&state, &tenant, &connector_id).await?;
     let idp = saml_idp(&connector)?;
     let mut replay = CallerOwnedReplay;
     let validation = SamlValidationContext::new(
@@ -662,7 +663,7 @@ fn start_logout(
     connector: &SamlConnectorRow,
     binding: &SamlBindingRow,
 ) -> Result<Outbound<LogoutRequest>, ApiError> {
-    let sp = saml_sp(state, tenant, &connector.connector_id)?;
+    let sp = saml_sp(state, tenant, &connector.connector_id).await?;
     let idp = saml_idp(connector)?;
     let name_id = NameId::new(
         binding.name_id.clone(),
@@ -1053,7 +1054,7 @@ pub async fn saml_acs(
         ));
     };
 
-    let sp = saml_sp(&state, &tenant, &connector_id)?;
+    let sp = saml_sp(&state, &tenant, &connector_id).await?;
     let idp = saml_idp(&connector)?;
     let pending_request = pending_request(&pending)?;
     let mut replay = CallerOwnedReplay;
@@ -1228,7 +1229,7 @@ pub(crate) async fn saml_authorize(
         ));
     }
 
-    let sp = saml_sp(state, &tenant, connector_id)?;
+    let sp = saml_sp(state, &tenant, connector_id).await?;
     let idp = saml_idp(&connector)?;
     let state_id = Uuid::now_v7().to_string();
     let relay_state =
@@ -1323,18 +1324,48 @@ fn saml_idp(connector: &SamlConnectorRow) -> Result<IdpDescriptor, ApiError> {
 }
 
 /// Build this connector's SP facade: strict assertion validation, unsigned requests.
-fn saml_sp(state: &AppState, tenant: &TenantRow, connector_id: &str) -> Result<Saml<Sp>, ApiError> {
+async fn saml_sp(
+    state: &AppState,
+    tenant: &TenantRow,
+    connector_id: &str,
+) -> Result<Saml<Sp>, ApiError> {
+    // R4-03: the administrator-supplied key pair, sealed with the tenant DEK.
+    let credentials = match state.store.active_saml_sp_key(tenant).await? {
+        Some(row) => {
+            let pem = state.open_tenant(tenant, &row.private_enc)?;
+            Some((
+                String::from_utf8_lossy(&pem).into_owned(),
+                row.cert_pem.clone(),
+            ))
+        }
+        None => None,
+    };
     sp_facade(
         &sp_metadata_url(state, &tenant.slug, connector_id),
         &acs_url(state, &tenant.slug, connector_id),
         &slo_url(state, &tenant.slug, connector_id),
+        credentials,
     )
 }
 
 /// The SP configuration itself, separate from `AppState` so the policy is unit-testable.
-fn sp_facade(sp_metadata_url: &str, acs_url: &str, slo_url: &str) -> Result<Saml<Sp>, ApiError> {
+fn sp_facade(
+    sp_metadata_url: &str,
+    acs_url: &str,
+    slo_url: &str,
+    credentials: Option<(String, String)>,
+) -> Result<Saml<Sp>, ApiError> {
     let mut policy = SpValidationPolicy::strict();
     policy.authn_requests = AuthnRequestSigningPolicy::DoNotSignForCompatibility;
+    // An absent key yields empty credentials, so an IdP that never asked for a signature receives
+    // byte for byte the request it received before this feature existed.
+    let credentials = credentials
+        .map(|(key, cert)| Credentials {
+            signing_key: Some(PrivateKeyPem::new(key)),
+            signing_certificate: Some(CertificatePem::new(cert)),
+            ..Credentials::default()
+        })
+        .unwrap_or_default();
     let config = SpConfig::builder(EntityId::try_new(sp_metadata_url).map_err(ApiError::internal)?)
         .acs_endpoint(AcsEndpoint::post(acs_url).map_err(ApiError::internal)?)
         // Both front-channel bindings are accepted and advertised; the SOAP back-channel is
@@ -1348,6 +1379,7 @@ fn sp_facade(sp_metadata_url: &str, acs_url: &str, slo_url: &str) -> Result<Saml
             clock_drifts: (-SAML_CLOCK_SKEW_MS, SAML_CLOCK_SKEW_MS),
             ..XmlPolicy::default()
         })
+        .credentials(credentials)
         .build()
         .map_err(ApiError::internal)?;
     Saml::sp(config).map_err(ApiError::internal)
@@ -1842,6 +1874,7 @@ yBmB6zxGbMUOJqnBXVciUg==
             "https://sp.example.com/t/acme/sso/okta/metadata",
             "https://sp.example.com/t/acme/sso/okta/acs",
             "https://sp.example.com/t/acme/sso/okta/slo",
+            None,
         )
         .expect("the SP configuration");
         let sp_descriptor = SpDescriptor::from_metadata_xml_for(
@@ -1962,7 +1995,7 @@ yBmB6zxGbMUOJqnBXVciUg==
     const SP_SLO: &str = "https://sp.example.com/t/acme/sso/okta/slo";
 
     fn test_sp() -> Saml<Sp> {
-        sp_facade(SP_METADATA, SP_ACS, SP_SLO).expect("the SP configuration")
+        sp_facade(SP_METADATA, SP_ACS, SP_SLO, None).expect("the SP configuration")
     }
 
     fn test_idp_descriptor() -> IdpDescriptor {
