@@ -36,6 +36,9 @@ pub struct Config {
     pub auth_ui_url: String,
     /// `X-Monaca-Internal-Secret`.
     pub internal_secret: String,
+    /// Pinned SHA-256 fingerprints of the internal client certificate (R11-05). Empty keeps the
+    /// shared secret as the only gate, which is what dev and CI run with.
+    pub internal_client_cert_sha256: Vec<String>,
     /// User access-token TTL (`MONACA_ACCESS_TOKEN_TTL_SECS`, 900).
     pub access_token_ttl: Duration,
     /// Refresh-token TTL (`MONACA_REFRESH_TOKEN_TTL_SECS`, 30 days).
@@ -265,7 +268,13 @@ impl Config {
             public_base_url,
             auth_ui_url: env("MONACA_AUTH_UI_URL")
                 .unwrap_or_else(|| "http://localhost:5174".to_owned()),
-            internal_secret: match env("MONACA_INTERNAL_SECRET") {
+            internal_client_cert_sha256: env("MONACA_INTERNAL_CLIENT_CERT_SHA256")
+        .unwrap_or_default()
+        .split(',')
+        .map(|value| value.trim().to_ascii_lowercase())
+        .filter(|value| !value.is_empty())
+        .collect(),
+    internal_secret: match env("MONACA_INTERNAL_SECRET") {
                 Some(secret) => secret,
                 None if production => String::new(),
                 None => DEV_INTERNAL_SECRET.to_owned(),
@@ -557,6 +566,7 @@ mod tests {
             public_base_url: "http://localhost:8080".into(),
             auth_ui_url: String::new(),
             internal_secret: DEV_INTERNAL_SECRET.into(),
+        internal_client_cert_sha256: Vec::new(),
             access_token_ttl: Duration::from_secs(900),
             refresh_token_ttl: Duration::from_secs(1),
             auth_code_ttl: Duration::from_secs(60),

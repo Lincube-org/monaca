@@ -29,6 +29,39 @@ pub struct AuditBody {
     pub event: AuditEvent,
 }
 
+/// Require the pinned internal client certificate when one is configured — R11-05.
+///
+/// The TLS handshake does not happen here: `/internal/*` sits behind the control plane's sidecar,
+/// which verifies the caller's certificate against the internal CA and forwards its SHA-256
+/// fingerprint. Pinning that fingerprint keeps the shared secret as a second gate instead of
+/// replacing it, so a leaked secret alone no longer opens the write surface.
+fn require_client_cert(state: &Arc<AppState>, headers: &HeaderMap) -> Result<(), ApiError> {
+    let pinned = &state.config.internal_client_cert_sha256;
+    if pinned.is_empty() {
+        return Ok(());
+    }
+    let presented = headers
+        .get("x-client-cert-sha256")
+        .and_then(|value| value.to_str().ok())
+        .map(|value| value.trim().to_ascii_lowercase())
+        .unwrap_or_default();
+    if presented.is_empty() {
+        return Err(ApiError::problem(
+            kinds::UNAUTHORIZED,
+            "internal client certificate is required",
+        ));
+    }
+    if !pinned
+        .iter()
+        .any(|candidate| const_eq(candidate.as_bytes(), presented.as_bytes()))
+    {
+        return Err(ApiError::problem(
+            kinds::UNAUTHORIZED,
+            "internal client certificate is not trusted",
+        ));
+    }
+    Ok(())
+}
 fn require_secret(state: &Arc<AppState>, headers: &HeaderMap) -> Result<(), ApiError> {
     let supplied = headers
         .get("x-monaca-internal-secret")
@@ -70,6 +103,7 @@ impl FromRequestParts<Arc<AppState>> for InternalAuth {
         state: &Arc<AppState>,
     ) -> Result<Self, Self::Rejection> {
         require_secret(state, &parts.headers)?;
+        require_client_cert(state, &parts.headers)?;
         Ok(Self)
     }
 }
