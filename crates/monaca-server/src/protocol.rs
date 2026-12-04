@@ -4723,6 +4723,32 @@ async fn refresh_grant(
     Ok(Json(body).into_response())
 }
 
+/// The confirmation claim (RFC 7800): DPoP's `jkt` and, for an mTLS client, RFC 8705's
+/// `x5t#S256`.
+///
+/// Both may appear together. A resource server refuses a token whose `cnf` does not match the
+/// proof or the connection it arrived on, which is the only thing that stops a stolen token being
+/// replayed from somewhere else.
+fn token_binding(client: &monaca_store::ClientRow, jkt: Option<&str>) -> Option<Value> {
+    let mut bound = serde_json::Map::new();
+    if let Some(jkt) = jkt {
+        bound.insert("jkt".to_owned(), Value::String(jkt.to_owned()));
+    }
+    if client.token_auth_method == "tls_client_auth"
+        && let Some(fingerprint) = client.tls_client_cert_sha256.as_deref()
+    {
+        bound.insert(
+            "x5t#S256".to_owned(),
+            Value::String(fingerprint.to_owned()),
+        );
+    }
+    if bound.is_empty() {
+        None
+    } else {
+        Some(Value::Object(bound))
+    }
+}
+
 async fn client_credentials_grant(
     state: Arc<AppState>,
     tenant: TenantRow,
@@ -4770,7 +4796,7 @@ async fn client_credentials_grant(
         exp: now + state.config.access_token_ttl.as_secs() as i64,
         act: None,
         grant_id: None,
-        cnf: jkt.as_deref().map(binding),
+        cnf: token_binding(&client, jkt.as_deref()),
         sid: None,
     };
     let access_token = key
