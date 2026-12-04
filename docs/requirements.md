@@ -4,7 +4,7 @@
 > **证据基线**：本文所有"现状"结论来自 2026-11-27 的代码盘点，关键论断经直接 grep 仲裁；文中 `file:line` 均为实测。文档与代码冲突时以代码为准，漂移本身列为需求（R13 域）。
 > **文档关系**：`docs/architecture.md` 是 M0–M4 权威计划；`docs/roadmap.md` 是 M0 后硬化记录（批次 A–M、角色模型、控制台、SAML SP 均已完成）。本文回答：距离"完整的通用统一认证基座"还缺什么、按什么顺序补。
 >
-> **计数口径**：状态列写「已实现」或「已关闭」的行计入完成数；写「部分实现」的行不计入，即使其验收列已满足。当前 **43/77 已实现**，无部分实现行。用两种措辞是因为早期批次用「已实现」、后期批次用「已关闭」；两种都表示该行的工作已交付并验证，不是状态强弱之分。
+> **计数口径**：状态列写「已实现」或「已关闭」的行计入完成数；写「部分实现」的行不计入，即使其验收列已满足。当前 **45/77 已实现**，无部分实现行。用两种措辞是因为早期批次用「已实现」、后期批次用「已关闭」；两种都表示该行的工作已交付并验证，不是状态强弱之分。
 
 ---
 
@@ -41,11 +41,11 @@
 
 | 指标 | 数值 | 来源 |
 |---|---|---|
-| OpenAPI 路径 | 133 | `spec/openapi.json`（脚本计数） |
-| 事件 schema | 86 | `spec/events/`（目录计数） |
+| OpenAPI 路径 | 182（251 个操作） | `spec/openapi.json`，2026-12-04 重测 |
+| 事件 schema | 109 | `spec/events/`（目录计数，2026-12-04 重测） |
 | 端到端验收步 | 80 | `scripts/e2e/skeleton.ts:42` ACCEPTANCE_STEPS |
 | 控制台路由 | 21 | `apps/console/src/router.ts` |
-| Rust crate | 10 | `crates/monaca-*` |
+| Rust crate | 11 | `crates/monaca-*` |
 
 ### 2.2 已实现能力矩阵
 
@@ -208,7 +208,7 @@
 | R11-04 | KMS/Vault 托管 KEK（KeyProvider 生产实现） | 仅环境变量 KEK+手动轮换；roadmap 明确排除 | P1 | KMS 故障降级路径明确；负向：无 KMS 权限拒绝启动 |
 | R11-05 | 内部通信 mTLS（/internal/* 共享密钥升级） | M1 计划；现状共享密钥+常量时间比较 | P1 | 无证书 401；负向：错 CN 被拒 |
 | R11-06 | 生产边缘分流（协议端点不依赖 gateway 进程） | M1 计划；现状 dev 代理单 origin | P1 | gateway 宕机协议端点仍可用 |
-| R11-07 | 限流配置跨实例即时传播 | 5s 每进程配置缓存，实测突发 28/30 通过（roadmap 批次 M，已记录） | P2 | 配置写后突发按新限执行；或契约明确 5s 窗口 |
+| R11-07 | 限流配置跨实例即时传播 | **已关闭（走验收列的第二条路径：契约明确窗口）**。`docs/contracts/m0.md` §6.2 现写明：配置存 `tenant.rate_limits`、**每进程缓存 5 秒**；同进程内 `PATCH /v1/rate-limits` 立即失效缓存并清 `tenant.rate_limit_counters`，所以降低的限值对下一个请求即生效；跨实例靠**共享计数器行**（N 个实例共同执行一个部署级限值，而不是各执行一份），另一实例在 5 秒缓存窗口内取得配置写入。批 M 的实测（突发 28/30 通过）与这条契约一致，故按「契约明确 5s 窗口」关闭，而不是把它当缺陷继续挂着 | P2 | 配置写后突发按新限执行；或契约明确 5s 窗口 |
 
 ### R12 部署、可用性与规模
 
@@ -228,7 +228,7 @@
 | 编号 | 漂移 | 证据 | 处置 |
 |---|---|---|---|
 | R13-01 | README 状态停留在"M0 walk-through complete" | **已实现**：`README.md` 状态行现为「M0 + hardening batches A–N & Batch O complete; Batch P underway」 | 更新状态与能力摘要 |
-| R13-02 | roadmap 称 SAML SLO 未实现 | roadmap SAML 节 "Known limits"；实际 `saml.rs:343,366` 已实现双绑定 SLO | 更正 roadmap |
+| R13-02 | roadmap 称 SAML SLO 未实现 | roadmap SAML 节 "Known limits"；实际 `saml.rs:343,366` 已实现双绑定 SLO。**已关闭**：`docs/roadmap.md` 的该段现在写明「SAML Single Logout (HTTP-Redirect and HTTP-POST `LogoutRequest` plus SP-initiated `GET …/logout`) **is implemented**（见 `saml.rs` 与验收第 80 步）」，与代码一致 | 更正 roadmap |
 | R13-03 | roadmap 批次 B 宣称 OTLP 导出 | **已关闭**：该宣称原本与代码不符（`otlp` 零匹配），现由 R11-02 补齐——`crates/monaca-server/src/otlp.rs` 实现 OTLP/HTTP+JSON 导出并通过端到端验证。本行是**文档与实现对齐**的记录，不另计实现 |
 | R13-04 | README 宣称 SDK 含 agent helpers | **已实现**：`packages/sdk/src/agent.ts` 导出 `signClientAssertion` / `exchangeAgentToken`，README 与契约已同步 | 随 R8-01 | 与 R8-01 一并验收。**已关闭** |
 | R13-05 | discovery 虚标 front-channel logout | **已实现**：`discovery.rs` 返回 `false` 并有断言锁定 | 见 R1-03（已关闭） |
