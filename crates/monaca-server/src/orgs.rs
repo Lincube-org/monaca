@@ -20,7 +20,7 @@ use serde_json::{Value, json};
 use time::Duration;
 
 use crate::error::{ApiError, kinds};
-use crate::management::{authorize_admin, authorize_admin_read, ts};
+use crate::management::{ManagementAccess, ManagementFamily, authorize_admin_family, ts};
 use crate::schemas::{OrgList, OrgView};
 use crate::state::AppState;
 
@@ -63,7 +63,7 @@ pub async fn create_org(
     headers: HeaderMap,
     Json(body): Json<CreateOrgBody>,
 ) -> Result<Response, ApiError> {
-    let (tenant, admin) = authorize_admin(&state, &headers).await?;
+    let (tenant, admin) = authorize_admin_family(&state, &headers, ManagementAccess::Write, ManagementFamily::Orgs).await?;
     let slug = body.slug.trim();
     if !valid_slug(slug) {
         return Err(ApiError::problem(
@@ -112,7 +112,7 @@ pub async fn list_orgs(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
 ) -> Result<Json<OrgList>, ApiError> {
-    let (tenant, _) = authorize_admin_read(&state, &headers).await?;
+    let (tenant, _) = authorize_admin_family(&state, &headers, ManagementAccess::Read, ManagementFamily::Orgs).await?;
     let rows = state.store.all_orgs(&tenant).await?;
     let items: Vec<OrgView> = rows.iter().map(org_json).collect();
     Ok(Json(OrgList { items, next: None }))
@@ -135,7 +135,7 @@ pub async fn get_org(
     headers: HeaderMap,
     Path(org): Path<String>,
 ) -> Result<Json<OrgView>, ApiError> {
-    let (tenant, _) = authorize_admin_read(&state, &headers).await?;
+    let (tenant, _) = authorize_admin_family(&state, &headers, ManagementAccess::Read, ManagementFamily::Orgs).await?;
     let row = load_org(&state, &tenant, &org).await?;
     Ok(Json(org_json(&row)))
 }
@@ -160,7 +160,7 @@ pub async fn update_org(
     Path(org): Path<String>,
     Json(body): Json<UpdateOrgBody>,
 ) -> Result<Json<OrgView>, ApiError> {
-    let (tenant, admin) = authorize_admin(&state, &headers).await?;
+    let (tenant, admin) = authorize_admin_family(&state, &headers, ManagementAccess::Write, ManagementFamily::Orgs).await?;
     let Some(target) = body.state.as_deref() else {
         return Err(ApiError::problem(
             kinds::INVALID_REQUEST,
@@ -228,7 +228,7 @@ pub async fn list_email_domains(
     headers: HeaderMap,
     Path(org): Path<String>,
 ) -> Result<Json<Value>, ApiError> {
-    let (tenant, _) = authorize_admin_read(&state, &headers).await?;
+    let (tenant, _) = authorize_admin_family(&state, &headers, ManagementAccess::Read, ManagementFamily::Orgs).await?;
     let org = state.store.org_by_slug(&tenant, &org).await?;
     let rows = state.store.org_email_domains(&tenant, org.org_id()).await?;
     let items: Vec<Value> = rows
@@ -245,7 +245,7 @@ pub async fn add_email_domain(
     Path(org): Path<String>,
     Json(body): Json<AddDomainBody>,
 ) -> Result<Response, ApiError> {
-    let (tenant, admin) = authorize_admin(&state, &headers).await?;
+    let (tenant, admin) = authorize_admin_family(&state, &headers, ManagementAccess::Write, ManagementFamily::Orgs).await?;
     let org = state.store.org_by_slug(&tenant, &org).await?;
     let Some(domain) = normalise_domain(&body.domain) else {
         return Err(ApiError::problem(
@@ -289,7 +289,7 @@ pub async fn remove_email_domain(
     headers: HeaderMap,
     Path((org, domain)): Path<(String, String)>,
 ) -> Result<StatusCode, ApiError> {
-    let (tenant, admin) = authorize_admin(&state, &headers).await?;
+    let (tenant, admin) = authorize_admin_family(&state, &headers, ManagementAccess::Write, ManagementFamily::Orgs).await?;
     let org = state.store.org_by_slug(&tenant, &org).await?;
     let Some(domain) = normalise_domain(&domain) else {
         return Err(ApiError::problem(
@@ -346,7 +346,7 @@ pub async fn list_invitations(
     headers: HeaderMap,
     Path(org): Path<String>,
 ) -> Result<Json<Value>, ApiError> {
-    let (tenant, _) = authorize_admin_read(&state, &headers).await?;
+    let (tenant, _) = authorize_admin_family(&state, &headers, ManagementAccess::Read, ManagementFamily::Orgs).await?;
     let org = state.store.org_by_slug(&tenant, &org).await?;
     let rows = state.store.org_invitations(&tenant, org.org_id()).await?;
     let items: Vec<Value> = rows.iter().map(invitation_json).collect();
@@ -363,7 +363,7 @@ pub async fn create_invitation(
     Path(org): Path<String>,
     Json(body): Json<CreateInvitationBody>,
 ) -> Result<Response, ApiError> {
-    let (tenant, admin) = authorize_admin(&state, &headers).await?;
+    let (tenant, admin) = authorize_admin_family(&state, &headers, ManagementAccess::Write, ManagementFamily::Orgs).await?;
     let org = state.store.org_by_slug(&tenant, &org).await?;
     let Some(email) = normalise_email(&body.email) else {
         return Err(ApiError::problem(
@@ -475,7 +475,7 @@ pub async fn revoke_invitation(
     headers: HeaderMap,
     Path((org, raw)): Path<(String, String)>,
 ) -> Result<StatusCode, ApiError> {
-    let (tenant, admin) = authorize_admin(&state, &headers).await?;
+    let (tenant, admin) = authorize_admin_family(&state, &headers, ManagementAccess::Write, ManagementFamily::Orgs).await?;
     let org = state.store.org_by_slug(&tenant, &org).await?;
     let invitation = OrgInvitationId::parse(&raw).map_err(|_| {
         ApiError::problem(kinds::INVALID_REQUEST, "not an organization invitation id")

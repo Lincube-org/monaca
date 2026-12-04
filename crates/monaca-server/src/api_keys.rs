@@ -346,7 +346,16 @@ async fn tenant_for_key(
 fn is_universal_scope(scope: &str) -> bool {
     matches!(
         scope,
-        "openid" | "profile" | "email" | "phone" | "offline_access" | "monaca:admin"
+        "openid"
+            | "profile"
+            | "email"
+            | "phone"
+            | "offline_access"
+            | "monaca:admin"
+            // ADR 0010: a family scope is narrower than the admin tier it derives from, so a key
+            // may name one without the owner having to grant it explicitly as a role permission.
+            | "monaca:admin:clients"
+            | "monaca:admin:orgs"
     )
 }
 

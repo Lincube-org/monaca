@@ -20,7 +20,9 @@ use serde::Deserialize;
 use serde_json::json;
 
 use crate::error::{ApiError, kinds};
-use crate::management::{authorize_admin, authorize_admin_read, ts, validate_custom_css};
+use crate::management::{
+    ManagementAccess, ManagementFamily, authorize_admin_family, ts, validate_custom_css,
+};
 use crate::schemas::{ClientList, ClientSecretView, ClientView, CreatedClientView};
 use crate::state::AppState;
 
@@ -129,7 +131,7 @@ pub async fn create_client(
     headers: HeaderMap,
     Json(body): Json<CreateClientBody>,
 ) -> Result<Response, ApiError> {
-    let (tenant, admin) = authorize_admin(&state, &headers).await?;
+    let (tenant, admin) = authorize_admin_family(&state, &headers, ManagementAccess::Write, ManagementFamily::Clients).await?;
 
     let client_id = body.client_id.trim();
     if !valid_client_id(client_id) {
@@ -255,7 +257,7 @@ pub async fn list_clients(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
 ) -> Result<Json<ClientList>, ApiError> {
-    let (tenant, _) = authorize_admin_read(&state, &headers).await?;
+    let (tenant, _) = authorize_admin_family(&state, &headers, ManagementAccess::Read, ManagementFamily::Clients).await?;
     let rows = state.store.clients(&tenant).await?;
     let mut items = Vec::with_capacity(rows.len());
     for row in &rows {
@@ -288,7 +290,7 @@ pub async fn get_client(
     headers: HeaderMap,
     Path(client): Path<String>,
 ) -> Result<Json<ClientView>, ApiError> {
-    let (tenant, _) = authorize_admin_read(&state, &headers).await?;
+    let (tenant, _) = authorize_admin_family(&state, &headers, ManagementAccess::Read, ManagementFamily::Clients).await?;
     let row = load_client(&state, &tenant, &client).await?;
     let (redirect_uris, post_logout, backchannel) = registered_uris(&state, &tenant, &row).await?;
     Ok(Json(client_json(
@@ -319,7 +321,7 @@ pub async fn update_client(
     Path(client): Path<String>,
     Json(body): Json<UpdateClientBody>,
 ) -> Result<Json<ClientView>, ApiError> {
-    let (tenant, admin) = authorize_admin(&state, &headers).await?;
+    let (tenant, admin) = authorize_admin_family(&state, &headers, ManagementAccess::Write, ManagementFamily::Clients).await?;
     let row = load_client(&state, &tenant, &client).await?;
 
     // The certificate pin is applied on its own rather than threaded through the wide update
@@ -466,7 +468,7 @@ pub async fn rotate_client_secret(
     headers: HeaderMap,
     Path(client): Path<String>,
 ) -> Result<Json<ClientSecretView>, ApiError> {
-    let (tenant, admin) = authorize_admin(&state, &headers).await?;
+    let (tenant, admin) = authorize_admin_family(&state, &headers, ManagementAccess::Write, ManagementFamily::Clients).await?;
     let row = load_client(&state, &tenant, &client).await?;
     if !row.secret_hash.is_some() {
         return Err(ApiError::problem(
@@ -513,7 +515,7 @@ pub async fn delete_client(
     headers: HeaderMap,
     Path(client): Path<String>,
 ) -> Result<StatusCode, ApiError> {
-    let (tenant, admin) = authorize_admin(&state, &headers).await?;
+    let (tenant, admin) = authorize_admin_family(&state, &headers, ManagementAccess::Write, ManagementFamily::Clients).await?;
     let row = load_client(&state, &tenant, &client).await?;
     if !state.store.delete_client(&tenant, row.id).await? {
         return Err(ApiError::not_found("client"));
