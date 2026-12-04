@@ -9,7 +9,7 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::provision::TenantRow;
-use crate::{Store, StoreError};
+use crate::{Store, StoreError, q};
 
 /// One trust relationship in `tenant.workload_trust`.
 #[derive(Debug, Clone, FromRow)]
@@ -56,10 +56,10 @@ impl Store {
         new: NewWorkloadTrust<'_>,
     ) -> Result<WorkloadTrustRow, StoreError> {
         let pool = self.tenant_pool(&tenant.db_name).await?;
-        let row = sqlx::query_as::<_, WorkloadTrustRow>(&format!(
+        let row = sqlx::query_as::<_, WorkloadTrustRow>(q(format!(
             "INSERT INTO tenant.workload_trust (id, issuer, jwks_uri, audience, agent_id, scopes)
              VALUES ($1,$2,$3,$4,$5,$6) RETURNING {COLUMNS}"
-        ))
+        )))
         .bind(Uuid::now_v7())
         .bind(new.issuer)
         .bind(new.jwks_uri)
@@ -77,9 +77,9 @@ impl Store {
         tenant: &TenantRow,
     ) -> Result<Vec<WorkloadTrustRow>, StoreError> {
         let pool = self.tenant_pool(&tenant.db_name).await?;
-        Ok(sqlx::query_as::<_, WorkloadTrustRow>(&format!(
+        Ok(sqlx::query_as::<_, WorkloadTrustRow>(q(format!(
             "SELECT {COLUMNS} FROM tenant.workload_trust ORDER BY issuer, audience"
-        ))
+        )))
         .fetch_all(&pool)
         .await?)
     }
@@ -92,9 +92,9 @@ impl Store {
         audience: &str,
     ) -> Result<Option<WorkloadTrustRow>, StoreError> {
         let pool = self.tenant_pool(&tenant.db_name).await?;
-        Ok(sqlx::query_as::<_, WorkloadTrustRow>(&format!(
+        Ok(sqlx::query_as::<_, WorkloadTrustRow>(q(format!(
             "SELECT {COLUMNS} FROM tenant.workload_trust WHERE issuer = $1 AND audience = $2"
-        ))
+        )))
         .bind(issuer)
         .bind(audience)
         .fetch_optional(&pool)
