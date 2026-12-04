@@ -2102,7 +2102,12 @@ carries the count. Three clauses remain unobserved and each is the reason its ro
 "部分实现": the `monaca:attributes` claim was never seen in a decoded token (the scripted PKCE walk did
 not recover the interaction id from the hosted page's redirect), sign-up carrying custom fields was
 never exercised, the quota refusal was only unit-tested, and no live LDAP/AD directory was contacted at
-all.
+all. The first two were closed in a follow-up round — the hosted flow answers the interaction id as a
+query parameter of its sign-in redirect, sign-in returns `redirect_to` in a **JSON body** (not a
+`Location` header) and consumes the interaction in the same call, confidential clients authenticate at
+the token endpoint with **Basic** rather than form fields, and `/v1/usage` nests the counter under
+`users` — so custom fields and bulk import/export are now counted as implemented (41/77) with a
+directory connector still open.
 
 **Four failure modes worth remembering**, because each cost a CI round (10–13 minutes) that a local
 toolchain would have saved:
