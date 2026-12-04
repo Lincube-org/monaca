@@ -32,6 +32,8 @@ pub struct CreateWorkloadTrustBody {
     pub agent_id: String,
     /// The `grnt_…` whose permissions a token minted through this relationship carries.
     pub grant_id: String,
+    /// Whether the relationship may authenticate anyone yet; omitted means enabled.
+    pub enabled: Option<bool>,
 }
 
 fn trust_json(row: &monaca_store::WorkloadTrustRow) -> Value {
@@ -96,6 +98,7 @@ pub async fn create_workload_trust(
                 audience,
                 agent_id,
                 grant_id,
+                enabled: body.enabled.unwrap_or(true),
             },
         )
         .await
