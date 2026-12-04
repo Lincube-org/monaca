@@ -441,6 +441,11 @@ const TENANT: &[(i64, &str, &str)] = &[
         "Step-up authentication: acr/amr on the code (R1-05)",
         include_str!("../migrations/tenant_76.sql"),
     ),
+    (
+        77,
+        "Workload identity federation trust rows (R4-06)",
+        include_str!("../migrations/tenant_77.sql"),
+    ),
 ];
 
 /// The org template (§5.7). Applied to a fresh `org_<oshort>` schema and replayed on every
@@ -679,11 +684,11 @@ mod tests {
     }
 
     #[test]
-    fn tenant_migrations_are_sequential_through_76() {
+    fn tenant_migrations_are_sequential_through_77() {
         for (idx, (version, _, _)) in TENANT.iter().enumerate() {
             assert_eq!(*version, (idx + 1) as i64);
         }
-        assert_eq!(TENANT.last().map(|t| t.0), Some(76));
+        assert_eq!(TENANT.last().map(|t| t.0), Some(77));
         assert!(TENANT[57].2.contains("client_assertion_replays"));
         assert!(TENANT[57].2.contains("is_active"));
         assert!(TENANT[58].2.contains("session_idle_timeout_secs"));
@@ -701,5 +706,6 @@ mod tests {
         assert!(TENANT[74].2.contains("client_backchannel_logout"));
         assert!(TENANT[75].2.contains("acr"));
         assert!(TENANT[75].2.contains("amr"));
+        assert!(TENANT[76].2.contains("workload_trust"));
     }
 }
