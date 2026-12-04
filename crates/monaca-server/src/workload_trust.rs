@@ -64,10 +64,12 @@ pub async fn create_workload_trust(
 ) -> Result<Response, ApiError> {
     let (tenant, _admin) = authorize_admin(&state, &headers).await?;
     let issuer = body.issuer.trim();
-    if !issuer.starts_with("https://") {
+    // An absolute http(s) URL: the administrator chose it, and a local or in-cluster issuer is a
+    // legitimate test and staging target. Production issuers are https by policy, not by this check.
+    if !monaca_oidc::is_absolute_http_url(issuer) {
         return Err(ApiError::problem(
             kinds::INVALID_REQUEST,
-            "issuer must be an https URL",
+            "issuer must be an absolute http(s) URL",
         ));
     }
     let jwks_uri = body.jwks_uri.trim();
