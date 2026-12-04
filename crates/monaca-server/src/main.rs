@@ -58,6 +58,7 @@ mod rewrap;
 mod routes;
 mod scim;
 mod saml;
+mod saml_keys;
 mod schemas;
 mod session;
 mod sms;

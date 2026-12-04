@@ -977,6 +977,11 @@ const SURFACE: &[(&str, &[&str], &str)] = &[
     ("/v1/roles/{role}", &["patch", "delete"], "One tenant role"),
     ("/v1/webhooks", &["get", "post"], "Webhooks"),
     (
+        "/v1/saml/sp-key",
+        &["put"],
+        "Register the SP signing key",
+    ),
+    (
         "/v1/workload-trust",
         &["get", "post"],
         "Workload identity trust relationships (R4-06)",
@@ -1443,6 +1448,8 @@ pub fn account_routes() -> Router<Arc<AppState>> {
 /// The `/v1` management API — §6.2.
 pub fn management_routes() -> Router<Arc<AppState>> {
     Router::new()
+        // R4-03: the SP's own signing key, supplied by an administrator (ADR 0012).
+        .route("/v1/saml/sp-key", put(crate::saml_keys::put_sp_key))
         .route(
             "/v1/accounts",
             get(crate::management::list_accounts).post(crate::management::create_account),
