@@ -2116,8 +2116,14 @@ injection candidate comes back 401 with the mock recording `(uid=alice)` rather 
 fragment, and a duplicate connector is 409. The positive path did not: the service bind and the
 search both succeed at the directory, and then `ldap.rs` abandons with "the directory sent a malformed
 response" — the `SearchResultEntry` decoder does not accept the reference encoding. That is a real
-interop defect and the exact reason the row stays partial; re-running the same script after fixing
-the entry parser decides it.
+interop defect — but not where it looked. The decoder was fine; the search loop dispatched on
+`decode_element(&frame).tag`, which is the **envelope** tag (`0x30` for every LDAPMessage) rather than
+the protocolOp inside it, so every real response fell through to "unexpected search response". A unit
+test built from a hand-written vector could not have caught this, because the vector shares the
+author's misreading; the test that pins it now asserts against the octets captured from the live
+exchange. After the fix the same script is 8/8: the directory password is accepted, the JIT account
+appears, an empty password is refused with the mock's bind counter unchanged, and an entry whose
+`mail` belongs to another domain is 403 with no account created.
 
 **Four failure modes worth remembering**, because each cost a CI round (10–13 minutes) that a local
 toolchain would have saved:
