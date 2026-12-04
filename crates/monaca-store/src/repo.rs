@@ -5378,6 +5378,22 @@ impl Store {
         .await?)
     }
 
+    /// Pin (or clear) the TLS certificate fingerprint a client authenticates with (R1-08).
+    pub async fn set_client_tls_cert(
+        &self,
+        tenant: &TenantRow,
+        id: Uuid,
+        fingerprint: Option<&str>,
+    ) -> Result<(), StoreError> {
+        let pool = self.tenant_pool(&tenant.db_name).await?;
+        sqlx::query("UPDATE tenant.clients SET tls_client_cert_sha256 = $2 WHERE id = $1")
+            .bind(id)
+            .bind(fingerprint)
+            .execute(&pool)
+            .await?;
+        Ok(())
+    }
+
     /// A client by row id.
     pub async fn client_by_id(
         &self,

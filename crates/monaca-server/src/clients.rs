@@ -105,6 +105,10 @@ pub struct UpdateClientBody {
     /// `{"keys":[]}` clears the registration; absent leaves it alone.
     #[serde(default)]
     pub jwks: Option<serde_json::Value>,
+    /// Pinned TLS certificate fingerprint for `tls_client_auth` (R1-08), 64 hex characters. An
+    /// empty string clears the pin; absent leaves it alone.
+    #[serde(default)]
+    pub tls_client_cert_sha256: Option<String>,
 }
 
 /// `POST /v1/clients` — register an application.
@@ -317,6 +321,31 @@ pub async fn update_client(
 ) -> Result<Json<ClientView>, ApiError> {
     let (tenant, admin) = authorize_admin(&state, &headers).await?;
     let row = load_client(&state, &tenant, &client).await?;
+
+    // The certificate pin is applied on its own rather than threaded through the wide update
+    // below: it is a credential, and a change to it deserves its own validation and its own line
+    // in the audit trail.
+    if let Some(raw) = body.tls_client_cert_sha256.as_deref() {
+        let fingerprint = raw.trim().to_ascii_lowercase();
+        let cleared = fingerprint.is_empty();
+        let well_formed =
+            fingerprint.len() == 64 && fingerprint.chars().all(|c| c.is_ascii_hexdigit());
+        if !cleared && !well_formed {
+            return Err(ApiError::problem(
+                kinds::INVALID_REQUEST,
+                "tls_client_cert_sha256 must be 64 hex characters",
+            ));
+        }
+        let pinned = if cleared {
+            None
+        } else {
+            Some(fingerprint.as_str())
+        };
+        state
+            .store
+            .set_client_tls_cert(&tenant, row.id, pinned)
+            .await?;
+    }
 
     let name = match body.name.as_deref().map(str::trim) {
         Some(name) if name.is_empty() || name.len() > 80 => {
