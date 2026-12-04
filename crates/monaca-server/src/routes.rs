@@ -965,6 +965,11 @@ const SURFACE: &[(&str, &[&str], &str)] = &[
     ("/v1/roles", &["get", "post"], "Tenant roles"),
     ("/v1/roles/{role}", &["patch", "delete"], "One tenant role"),
     ("/v1/webhooks", &["get", "post"], "Webhooks"),
+    (
+        "/v1/workload-trust",
+        &["get", "post"],
+        "Workload identity trust relationships (R4-06)",
+    ),
     ("/v1/hooks", &["get", "post"], "Synchronous hooks"),
     (
         "/v1/hooks/{hook}",
@@ -1733,6 +1738,11 @@ pub fn management_routes() -> Router<Arc<AppState>> {
         .route(
             "/v1/webhooks",
             get(crate::webhooks::list_webhooks).post(crate::webhooks::create_webhook),
+        )
+        .route(
+            "/v1/workload-trust",
+            get(crate::workload_trust::list_workload_trust)
+                .post(crate::workload_trust::create_workload_trust),
         )
         .route(
             "/v1/hooks",

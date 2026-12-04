@@ -1,0 +1,118 @@
+//! Workload identity federation trust rows — R4-06, ADR-0009.
+//!
+//! This slice is the registration surface only: an administrator writes down which external
+//! platform may become which agent. The token exchange that consumes these rows is the next slice.
+//! No audit action is appended here yet, deliberately: adding one means editing the §8.1 list and
+//! its generated schemas together, and this slice owes neither.
+
+use std::sync::Arc;
+
+use axum::Json;
+use axum::extract::State;
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Response};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+use crate::error::{ApiError, kinds};
+use crate::management::{authorize_admin, authorize_admin_read, ts};
+use crate::state::AppState;
+
+/// The body of `POST /v1/workload-trust` (ADR-0009 §1).
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+pub struct CreateWorkloadTrustBody {
+    /// The exact `iss` the platform stamps.
+    pub issuer: String,
+    /// Where the platform publishes its signing keys.
+    pub jwks_uri: String,
+    /// The `aud` this deployment expects.
+    pub audience: String,
+    /// The `agt_…` id of the agent this relationship impersonates.
+    pub agent_id: String,
+    /// The ceiling of what a token minted through this relationship may carry.
+    #[serde(default)]
+    pub scopes: Vec<String>,
+}
+
+fn trust_json(row: &monaca_store::WorkloadTrustRow) -> Value {
+    json!({
+        "id": row.id.to_string(),
+        "issuer": row.issuer,
+        "jwks_uri": row.jwks_uri,
+        "audience": row.audience,
+        "agent_id": row.agent_id.to_string(),
+        "scopes": row.scopes,
+        "enabled": row.enabled,
+        "created_at": ts(row.created_at),
+    })
+}
+
+/// `POST /v1/workload-trust` — register an external platform as one agent.
+#[utoipa::path(post, path = "/v1/workload-trust", tag = "management",
+    summary = "Register a workload identity trust relationship",
+    request_body = CreateWorkloadTrustBody,
+    responses(
+        (status = 201, description = "The trust relationship.", body = serde_json::Value),
+        (status = 400, description = "The issuer, JWKS URI, audience or agent id is invalid."),
+    ))]
+pub async fn create_workload_trust(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(body): Json<CreateWorkloadTrustBody>,
+) -> Result<Response, ApiError> {
+    let (tenant, _admin) = authorize_admin(&state, &headers).await?;
+    let issuer = body.issuer.trim();
+    if !issuer.starts_with("https://") {
+        return Err(ApiError::problem(
+            kinds::INVALID_REQUEST,
+            "issuer must be an https URL",
+        ));
+    }
+    let jwks_uri = body.jwks_uri.trim();
+    if !monaca_oidc::is_absolute_http_url(jwks_uri) {
+        return Err(ApiError::problem(
+            kinds::INVALID_REQUEST,
+            "jwks_uri must be an absolute http(s) URL",
+        ));
+    }
+    let audience = body.audience.trim();
+    if audience.is_empty() {
+        return Err(ApiError::problem(
+            kinds::INVALID_REQUEST,
+            "audience must not be empty",
+        ));
+    }
+    let agent_id = Uuid::parse_str(body.agent_id.trim())
+        .map_err(|_| ApiError::problem(kinds::INVALID_REQUEST, "agent_id must be a uuid"))?;
+    let row = state
+        .store
+        .insert_workload_trust(
+            &tenant,
+            monaca_store::NewWorkloadTrust {
+                issuer,
+                jwks_uri,
+                audience,
+                agent_id,
+                scopes: &body.scopes,
+            },
+        )
+        .await
+        .map_err(|err| ApiError::internal(format!("workload trust: {err}")))?;
+    Ok((StatusCode::CREATED, Json(trust_json(&row))).into_response())
+}
+
+/// `GET /v1/workload-trust` — every trust relationship in the tenant.
+#[utoipa::path(get, path = "/v1/workload-trust", tag = "management",
+    summary = "List workload identity trust relationships",
+    responses((status = 200, description = "The relationships.", body = serde_json::Value)))]
+pub async fn list_workload_trust(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+) -> Result<Json<Value>, ApiError> {
+    let (tenant, _) = authorize_admin_read(&state, &headers).await?;
+    let rows = state.store.workload_trusts(&tenant).await?;
+    Ok(Json(json!({
+        "items": rows.iter().map(trust_json).collect::<Vec<_>>(),
+    })))
+}

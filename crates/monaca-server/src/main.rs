@@ -66,6 +66,7 @@ mod sso;
 mod state;
 mod tenant;
 mod webhooks;
+mod workload_trust;
 
 #[cfg(test)]
 mod tests;
