@@ -714,6 +714,14 @@ async fn scim_admin(
     Ok((tenant, admin))
 }
 
+/// The tenant, the acting principal, and the organisation a SCIM key is bound to (`None` when the
+/// key is tenant-wide).
+type ScimAuth = (
+    monaca_store::TenantRow,
+    crate::management::AdminPrincipal,
+    Option<uuid::Uuid>,
+);
+
 /// Authentication plus the organisation a SCIM key is bound to.
 ///
 /// `None` means the key is tenant-wide. The Groups surface refuses that with 400 rather than
@@ -722,14 +730,7 @@ async fn scim_binding(
     state: &Arc<AppState>,
     headers: &HeaderMap,
     slug: &str,
-) -> Result<
-    (
-        monaca_store::TenantRow,
-        crate::management::AdminPrincipal,
-        Option<uuid::Uuid>,
-    ),
-    ApiError,
-> {
+) -> Result<ScimAuth, ApiError> {
     let (tenant, admin) = crate::api_keys::principal_from_key(
         state,
         headers,
