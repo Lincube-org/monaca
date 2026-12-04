@@ -12,7 +12,7 @@ use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
-use monaca_audit::{AuditActorType, AuditDecision, AuditEvent, AuditSubject};
+use monaca_audit::{AuditActor, AuditActorType, AuditDecision, AuditEvent, AuditSubject};
 use monaca_store::{OrgInvitationRow, OrgRow, TenantRow};
 use monaca_types::{AccountId, EventId, OrgId, OrgInvitationId, TypedId};
 use serde::Deserialize;
