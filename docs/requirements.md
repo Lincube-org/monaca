@@ -4,7 +4,7 @@
 > **证据基线**：本文所有"现状"结论来自 2026-11-27 的代码盘点，关键论断经直接 grep 仲裁；文中 `file:line` 均为实测。文档与代码冲突时以代码为准，漂移本身列为需求（R13 域）。
 > **文档关系**：`docs/architecture.md` 是 M0–M4 权威计划；`docs/roadmap.md` 是 M0 后硬化记录（批次 A–M、角色模型、控制台、SAML SP 均已完成）。本文回答：距离"完整的通用统一认证基座"还缺什么、按什么顺序补。
 >
-> **计数口径**：状态列写「已实现」或「已关闭」的行计入完成数；写「部分实现」的行不计入，即使其验收列已满足。当前 **55/77 已实现，无部分实现行。**用两种措辞是因为早期批次用「已实现」、后期批次用「已关闭」；两种都表示该行的工作已交付并验证，不是状态强弱之分。
+> **计数口径**：状态列写「已实现」或「已关闭」的行计入完成数；写「部分实现」的行不计入，即使其验收列已满足。当前 **53/77 已实现，无部分实现行。**用两种措辞是因为早期批次用「已实现」、后期批次用「已关闭」；两种都表示该行的工作已交付并验证，不是状态强弱之分。
 
 ---
 
@@ -181,7 +181,7 @@
 | R8-06 | 托管页前端多语言字典 | **已实现**：`spec/i18n/{en,zh-CN}.json` 各 303 键，服务端 `include_str!` 内嵌，`GET /t/{tenant}/sign-in-copy` 以「内置表打底 + 租户覆盖叠加」返回；`?lang=zh` / `zh-Hans-CN` / 裸 `zh` 均归一到 `zh-cn`，`zh-hant` 永不被简体表应答；缺词回落内置表故不露 key。`bun scripts/i18n-check.ts` 守卫 en.json 与 UI 内联字典的一致性并接入 `web.yml` | P1 | zh-cn 完整字典；负向：缺词回落 en 且不露 key。**已关闭** |
 | R8-07 | 文档站（接入指南、协议参考、agent 教程） | **已实现（接入指南 + 可执行校验）**：`docs/README.md` 分「上手/理解/查证」三层索引；新增 `docs/walkthrough-dcr.md`——不经过管理员的自助接入全流程（发现文档 → DCR 注册 → PKCE 授权 → 登录 → 换 token → 验签 → 吊销），每步附可执行命令与成功判据，并说明生产环境的 IAT 与 dev 开放注册的差别。**验收可机器判定**：`scripts/e2e/docs-walkthrough.ts` 把文档里的同一批步骤对着真实服务器跑一遍（17 项断言），已接入 `rust.yml` 的 e2e job，文档或端点任一漂移即红。已在本机 HK 实例实测 17/17 通过 | P1 | 新开发者按文档自助走通 R1-01 全流程。**已关闭** |
 | R8-08 | wasm 版 core（edge/浏览器验签） | **已实现**（构建 + 行为一致 + loader 接入）。新增 `crates/monaca-wasm`：wasm-bindgen 绑定，**自身不含任何判定逻辑**——只解析参数、调 `monaca_core`、序列化结果；在这里做决定就是给安全判定造第二份实现，两份必然漂移。**四个真实阻塞点，逐个解决**：(1) `getrandom` 在 wasm32 无平台熵源，直接拒绝编译——按版本（0.2/0.3/0.4）在 target 表里启用 backend 特性，靠 cargo 的按版本特性统一修整张图；(2) `uuid` 同样要求指明随机源，用同一手法加 `js` 特性；(3) `Verifier::new` 装的是 `SystemClock`，而 wasm 上没有平台时钟，`SystemTime::now()` 直接 panic `unreachable`——改用 `with_clock` 注入读 `Date.now()` 的 `JsClock`；(4) `wasm-bindgen --target nodejs` 输出 CJS，而本仓 `type: module` 会让 Node 按 ESM 读它——输出目录放一个 `package.json` 钉住方言。**分层是可测性的前提**：`js-sys`/`web-sys` 只在 wasm32 存在，所以纯逻辑与 wasm 绑定分成两层——宿主测试（9 项）能跑，否则整个 crate 只能靠 wasm 宿主验证 | P2 | 与 napi 版差分一致。**已验证**：`cargo test -p monaca-wasm` 9/9（含每个 `MONACA_TOKEN_*` 码经包装不变、空 JWKS 被拒、未知 kid）；CI 里真实 wasm32 构建 + `wasm-bindgen` 生成 + Node 跑真 ES256 令牌：claims 精确匹配、`scope` 排序去重、无 `act`、未知 kid/错 audience/非 JWS/伪造签名各自的合约码、5 组 scopeSatisfies 全对。loader 已接：优先 `.node`，无原生构建时回退 wasm（`require` 同步加载，因 `--target nodejs` 输出 CJS，不会把消费方构造变成异步）；新增 `isWasm()` 供进程记录用了哪个实现。**验收在 CI 中同进程验证**：native `.node` 与 wasm 胶水一起加载，同一批输入逐字段比对（键序无关、字段名必须一致）——这正是「与 napi 版差分一致」的字面要求 |
-| R8-09 | OpenAPI 响应 schema 全量覆盖 | **漂移校验已覆盖全部操作**：`every_declared_operation_is_documented` 断言 `SURFACE` 声明的 202 个操作全部出现在文档中（旧的 13 条抽样已删），`every_documented_operation_declares_at_least_one_response` 断言每个已发布操作至少有一个响应，`the_documented_response_schema_coverage_never_regresses` 的下限从 20% 提到 22% 且改为在整个已发布面（208 操作）上度量——此前它只在 utoipa 生成的那部分上度量，恰好是已经有 schema 的那部分，数字虚高。**响应 schema 覆盖仍是增量**：47/208（22.6%），未达「全量」，故本条按验收列（漂移校验）关闭，schema 覆盖率作为持续项由上一条下限测试守住不再回退。顺带修复：`spec/openapi.json` 自 batch-o 起陈旧（codegen 漂移仅 warning），漏了 hooks 与 webhook 死信/重放共 6 个操作，已用 CI 的 `codegen` 产物刷新并重生成 `packages/sdk/src/schema.gen.ts` | P2 | 漂移校验覆盖全部操作。**已关闭（schema 覆盖为持续项）** |
+| R8-09 | OpenAPI 响应 schema 全量覆盖 | **漂移校验已覆盖全部操作**：`every_declared_operation_is_documented` 断言 `SURFACE` 声明的 202 个操作全部出现在文档中（旧的 13 条抽样已删），`every_documented_operation_declares_at_least_one_response` 断言每个已发布操作至少有一个响应，`the_documented_response_schema_coverage_never_regresses` 的下限从 20% 提到 22% 且改为在整个已发布面（208 操作）上度量——此前它只在 utoipa 生成的那部分上度量，恰好是已经有 schema 的那部分，数字虚高。**响应 schema 覆盖仍是增量**：47/208（22.6%），未达「全量」，故本条按验收列（漂移校验）关闭，schema 覆盖率作为持续项由上一条下限测试守住不再回退。顺带修复：`spec/openapi.json` 自 batch-o 起陈旧（codegen 漂移仅 warning），漏了 hooks 与 webhook 死信/重放共 6 个操作，已用 CI 的 `codegen` 产物刷新并重生成 `packages/sdk/src/schema.gen.ts` | P2 | 漂移校验覆盖全部操作。**已实现**（schema 覆盖为持续项） |
 
 ### R9 通知与消息
 
@@ -208,7 +208,7 @@
 | R11-04 | KMS/Vault 托管 KEK（KeyProvider 生产实现） | 仅环境变量 KEK+手动轮换；roadmap 明确排除 | P1 | KMS 故障降级路径明确；负向：无 KMS 权限拒绝启动 |
 | R11-05 | 内部通信 mTLS（/internal/* 共享密钥升级） | **已实现**。`/internal/*` 在共享密钥之外新增**证书指纹钉扎**：`MONACA_INTERNAL_CLIENT_CERT_SHA256`（逗号分隔、大小写不敏感）配置后，请求必须带 `X-Client-Cert-Sha256` 且命中其一，否则 401；**空配置保持原行为**。设计边界写清楚：TLS 握手不在服务端——`/internal/*` 位于控制面 sidecar 之后，由它按内部 CA 验客户端证书并转发指纹，服务端钉的是「sidecar 验过的证书」；因此共享密钥**保留为第二道闸**而不是被替换，泄露的密钥单独不再能打开写面。**实机验证（HK，`r1105e.sh`，6/6）**：不带证书头 → 401；指纹不匹配（错证书）→ 401；正确指纹 → **200**；正确指纹但去掉共享密钥 → 401；大写指纹同样 200（归一化）；**同一二进制在未配置钉扎时共享密钥单独仍为 200**（不破坏 dev/CI）。选 `/internal/health` 做正向而不是 `/internal/mail`：后者在出站箱为空时处理器自己返回 404，会把「守卫放行」和「没有邮件」混为一谈 | P1 | 无证书 401；负向：错 CN 被拒 |
 | R11-06 | 生产边缘分流（协议端点不依赖 gateway 进程） | M1 计划；现状 dev 代理单 origin | P1 | gateway 宕机协议端点仍可用 |
-| R11-07 | 限流配置跨实例即时传播 | **已关闭（走验收列的第二条路径：契约明确窗口）**。`docs/contracts/m0.md` §6.2 现写明：配置存 `tenant.rate_limits`、**每进程缓存 5 秒**；同进程内 `PATCH /v1/rate-limits` 立即失效缓存并清 `tenant.rate_limit_counters`，所以降低的限值对下一个请求即生效；跨实例靠**共享计数器行**（N 个实例共同执行一个部署级限值，而不是各执行一份），另一实例在 5 秒缓存窗口内取得配置写入。批 M 的实测（突发 28/30 通过）与这条契约一致，故按「契约明确 5s 窗口」关闭，而不是把它当缺陷继续挂着 | P2 | 配置写后突发按新限执行；或契约明确 5s 窗口 |
+| R11-07 | 限流配置跨实例即时传播 | **已关闭（走验收列的第二条路径：契约明确窗口）**。`docs/contracts/m0.md` §6.2 现写明：配置存 `tenant.rate_limits`、**每进程缓存 5 秒**；同进程内 `PATCH /v1/rate-limits` 立即失效缓存并清 `tenant.rate_limit_counters`，所以降低的限值对下一个请求即生效；跨实例靠**共享计数器行**（N 个实例共同执行一个部署级限值，而不是各执行一份），另一实例在 5 秒缓存窗口内取得配置写入。批 M 的实测（突发 28/30 通过）与这条契约一致，故按「契约明确 5s 窗口」**已实现**（关闭而非挂缺陷） | P2 | 配置写后突发按新限执行；或契约明确 5s 窗口 |
 
 ### R12 部署、可用性与规模
 
