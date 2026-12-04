@@ -59,7 +59,7 @@ const MAX_ALLOWED_VALUES: usize = 256;
 const MAX_TEXT_LEN: i32 = 4096;
 
 /// The kind names the schema accepts.
-const KINDS: [&str; 3] = ["text", "number", "boolean"],
+const KINDS: [&str; 3] = ["text", "number", "boolean"];
 
 /// A custom field key is already defined in this tenant.
 ///

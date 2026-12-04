@@ -85,10 +85,8 @@ impl Store {
         tenant: &TenantRow,
     ) -> Result<Vec<CustomFieldDefinitionRow>, StoreError> {
         let pool = self.tenant_pool(&tenant.db_name).await?;
-        Ok(sqlx::query_as::<_, CustomFieldDefinitionRow>(
-            sqlx::AssertSqlSafe(format!(
-                "SELECT {DEFINITION_COLUMNS} FROM tenant.custom_field_definitions ORDER BY key"
-            )),
+        Ok(sqlx::query_as::<_, CustomFieldDefinitionRow>(sqlx::AssertSqlSafe(
+            format!("SELECT {DEFINITION_COLUMNS} FROM tenant.custom_field_definitions ORDER BY key"),
         ))
         .fetch_all(&pool)
         .await?)
@@ -102,10 +100,8 @@ impl Store {
         key: &str,
     ) -> Result<Option<CustomFieldDefinitionRow>, StoreError> {
         let pool = self.tenant_pool(&tenant.db_name).await?;
-        Ok(sqlx::query_as::<_, CustomFieldDefinitionRow>(
-            sqlx::AssertSqlSafe(format!(
-                "SELECT {DEFINITION_COLUMNS} FROM tenant.custom_field_definitions WHERE key = $1"
-            )),
+        Ok(sqlx::query_as::<_, CustomFieldDefinitionRow>(sqlx::AssertSqlSafe(
+            format!("SELECT {DEFINITION_COLUMNS} FROM tenant.custom_field_definitions WHERE key = $1"),
         ))
         .bind(key)
         .fetch_optional(&pool)
@@ -237,11 +233,8 @@ impl Store {
         account: Uuid,
     ) -> Result<Vec<AccountCustomFieldRow>, StoreError> {
         let pool = self.tenant_pool(&tenant.db_name).await?;
-        Ok(sqlx::query_as::<_, AccountCustomFieldRow>(
-            sqlx::AssertSqlSafe(format!(
-                "SELECT {ACCOUNT_COLUMNS} FROM tenant.account_custom_fields
-             WHERE account_id = $1 ORDER BY field_key"
-            )),
+        Ok(sqlx::query_as::<_, AccountCustomFieldRow>(sqlx::AssertSqlSafe(
+            format!("SELECT {ACCOUNT_COLUMNS} FROM tenant.account_custom_fields WHERE account_id = $1 ORDER BY field_key"),
         ))
         .bind(account)
         .fetch_all(&pool)
