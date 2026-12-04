@@ -400,6 +400,21 @@ pub async fn create_invitation(
         )
         .await?;
 
+    // R3-07: a one-time acceptance token. Only its digest is stored, so a database read cannot be
+    // replayed as an acceptance; the plaintext leaves in this response and nowhere else.
+    let acceptance_token = monaca_crypto::encode_base64url(&monaca_crypto::generate_challenge());
+    let token_hash = monaca_crypto::sha256_hex(acceptance_token.as_bytes());
+    if !state
+        .store
+        .set_org_invitation_token(&tenant, org.org_id(), row.id, &token_hash)
+        .await?
+    {
+        return Err(ApiError::problem(
+            kinds::STATE_CONFLICT,
+            "the invitation was consumed or expired before its token could be issued",
+        ));
+    }
+
     let (subject, text) = crate::message_templates::message_copy(
         &state,
         &tenant,
@@ -447,7 +462,11 @@ pub async fn create_invitation(
         tracing::warn!(%err, "could not append org.invitation.created audit event");
     }
 
-    Ok((StatusCode::CREATED, Json(invitation_json(&row))).into_response())
+    // The plaintext token is returned exactly once, here. Later reads of the invitation cannot
+    // reproduce it — that is what makes acceptance single-use rather than merely single-attempt.
+    let mut view = invitation_json(&row);
+    view["acceptance_token"] = json!(acceptance_token);
+    Ok((StatusCode::CREATED, Json(view)).into_response())
 }
 
 /// `DELETE /v1/orgs/{org}/invitations/{invitation}` — revoke a pending invitation.
