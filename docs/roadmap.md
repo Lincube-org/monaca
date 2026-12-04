@@ -770,6 +770,30 @@ missing role-assignment operation. The generated document is 110 paths / 152 ope
 coverage precisely: paths/methods complete outside `/internal/*`, response schemas still
 incremental, and `/internal/*` deliberately absent.
 
+## 验证纪律 — 从 R1-05 的两次返工里提炼
+
+这一节不是计划，是操作规则。R1-05 用了三轮才落地，两轮代价都来自流程而不是设计。
+
+**1. 派发 CI 后必须读到最后一个 job，尤其是 `e2e`。**
+R1-05 第一次合并（`cfd6638`）的 `e2e` job **失败**了，三十多步报同一句
+`409 interaction already consumed`（`browser flow`、`session & logout`、`roles`、`applications`、
+`api resources`、`org …`、`enterprise SSO`、`mandatory MFA`）。我派发后没读结果，转去验证机，
+在那边发现同一个 409 就回退了——**测试早就喊过，只是没人听**。
+`check`/`test`/`build` 绿不等于 CI 绿；覆盖交互流程的 job 恰好跑得最久。
+
+**2. 「CI 绿」和「功能可用」是两个断言。**
+同一个提交：编译通过、全量单测通过、四平台构建通过，而登录流程整体不可用。单测覆盖不到
+`crates/monaca-server` 的交互链；那一条由 `scripts/e2e/skeleton.ts` 覆盖（三十多处 sign-in）。
+
+**3. 改交互流程前，先跑两分钟的探测脚本。**
+`/opt/monaca-dev-e2e/r105c.sh`（起服务 + 建客户端 + 一次 authorize + 一次 sign-in）能在一分钟内
+复现这类断裂，比等一轮 CI（10–13 分钟）快一个数量级。**先红，再改；改完让它变绿**，然后才去排队 CI。
+
+**4. 验收证据要能被别人重跑。**
+只在验证机上跑过、没有脚本留在仓库里的断言，等同于没有。R1-04 的令牌形状因此被抽成纯函数 + 4 个单测，
+随每次 CI 执行——那是这两轮里最值钱的一次改动。
+
+
 `deploy/README.md` said KEK rotation was unsupported. It now describes the real three-step
 procedure (new key + `MONACA_KEK_PREVIOUS`, `monaca-server rewrap`, restart with only the new key)
 and names what is not supported: a KMS-hosted KEK, automatic/online rotation, per-ciphertext key
