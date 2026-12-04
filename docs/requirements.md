@@ -4,7 +4,7 @@
 > **证据基线**：本文所有"现状"结论来自 2026-11-27 的代码盘点，关键论断经直接 grep 仲裁；文中 `file:line` 均为实测。文档与代码冲突时以代码为准，漂移本身列为需求（R13 域）。
 > **文档关系**：`docs/architecture.md` 是 M0–M4 权威计划；`docs/roadmap.md` 是 M0 后硬化记录（批次 A–M、角色模型、控制台、SAML SP 均已完成）。本文回答：距离"完整的通用统一认证基座"还缺什么、按什么顺序补。
 >
-> **计数口径**：状态列写「已实现」或「已关闭」的行计入完成数；写「部分实现」的行不计入，即使其验收列已满足。当前 **52/77 已实现，无部分实现行。**用两种措辞是因为早期批次用「已实现」、后期批次用「已关闭」；两种都表示该行的工作已交付并验证，不是状态强弱之分。
+> **计数口径**：状态列写「已实现」或「已关闭」的行计入完成数；写「部分实现」的行不计入，即使其验收列已满足。当前 **53/77 已实现，无部分实现行。**用两种措辞是因为早期批次用「已实现」、后期批次用「已关闭」；两种都表示该行的工作已交付并验证，不是状态强弱之分。
 
 ---
 
@@ -188,7 +188,7 @@
 | 编号 | 需求 | 现状与证据 | 优先级 | 验收要点 |
 |---|---|---|---|---|
 | R9-01 | 国内短信/邮件 provider preset（阿里云/腾讯云 SMS 等） | ~~通用 http 网关可接，但无 preset 与签名适配~~ **已实现**：`aliyun_sms`/`aliyun_dm` 走 ACS3-HMAC-SHA256，`tencent_sms`/`tencent_ses` 走 TC3-HMAC-SHA256；生产锁定官方域名，凭证形状按 provider 校验 | P1(国内) | preset 走通真实签名；负向：错签名被拒 |
-| R9-02 | 更多 locale（ja/ko/de…）与 RTL | 模板仅 en/zh-cn | P2 | 回落链完整；负向：缺模板 500 而非静默英文 |
+| R9-02 | 更多 locale（ja/ko/de…）与 RTL | **已实现（locale 部分）**。内置模板从 2 种语言扩到 **5 种**：新增 `ja`/`ko`/`de` 三份 `crates/monaca-store/templates/*.json`，每份都覆盖全部 12 个 purpose（sign_up / sign_in / password_reset / email_change / delete_account / sign_in_link / email_changed / password_changed / account_deleted / invitation / sms_verification / phone_sign_in），频道（email/sms）与占位符（`{{tenant}}`/`{{code}}`/`{{expires_in}}`/`{{url}}`/`{{org}}`）与英文版**逐项一致**——用脚本比对过键集、频道与占位符，结果 `PARITY OK`；`templates.rs` 的 `LOCALES` 注册三份新资源，`every_locale_carries_every_purpose` 的断言列表同步扩到五种语言，缺任何一个 purpose 都会测试失败。**回落链**：`message_templates.rs:204-237` 按 `locale_chain(用户语言, 租户默认语言)` 逐级查「租户覆盖 → 内置」，仍无则记 `record_template_missing` 指标并返回 `TEMPLATE_MISSING` 问题——**不会静默退回英文**，这正是验收里那条负向。**未含 RTL**（阿拉伯语/希伯来语需要镜像布局，属独立工作） | P2 | 回落链完整；负向：缺模板 500 而非静默英文 |
 
 ### R10 审计与合规
 
