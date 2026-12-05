@@ -6799,6 +6799,27 @@ impl Store {
         Ok(())
     }
 
+    /// Remove the policy for one (resource type, action); `false` when there was none.
+    ///
+    /// Removing a policy must make the next decision a denial, not a default: that is what
+    /// "fail-closed" means operationally, and it is why the read side returns `Option`.
+    pub async fn delete_instance_policy(
+        &self,
+        tenant: &TenantRow,
+        resource_type: &str,
+        action: &str,
+    ) -> Result<bool, StoreError> {
+        let pool = self.tenant_pool(&tenant.db_name).await?;
+        let result = sqlx::query(
+            "DELETE FROM tenant.instance_policies WHERE resource_type = $1 AND action = $2",
+        )
+        .bind(resource_type)
+        .bind(action)
+        .execute(&pool)
+        .await?;
+        Ok(result.rows_affected() > 0)
+    }
+
     /// The live checkpoint signing key, if one has been cut yet (R6-06).
     pub async fn active_checkpoint_key(
         &self,

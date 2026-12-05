@@ -977,6 +977,16 @@ const SURFACE: &[(&str, &[&str], &str)] = &[
     ("/v1/roles/{role}", &["patch", "delete"], "One tenant role"),
     ("/v1/webhooks", &["get", "post"], "Webhooks"),
     (
+        "/v1/instance-policies",
+        &["put"],
+        "Register one instance policy",
+    ),
+    (
+        "/v1/instance-policies/{resource_type}/{action}",
+        &["delete"],
+        "Remove one instance policy",
+    ),
+    (
         "/v1/authorize/instance",
         &["post"],
         "Decide one instance-level question",
@@ -1463,6 +1473,15 @@ pub fn account_routes() -> Router<Arc<AppState>> {
 /// The `/v1` management API — §6.2.
 pub fn management_routes() -> Router<Arc<AppState>> {
     Router::new()
+        // R5-02: the policies those decisions are made from.
+        .route(
+            "/v1/instance-policies",
+            put(crate::authorize_instance::upsert_instance_policy),
+        )
+        .route(
+            "/v1/instance-policies/{resource_type}/{action}",
+            delete(crate::authorize_instance::delete_instance_policy),
+        )
         // R5-02: an instance-level decision.
         .route(
             "/v1/authorize/instance",

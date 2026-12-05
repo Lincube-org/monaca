@@ -10,7 +10,7 @@
 
 use std::sync::Arc;
 
-use axum::extract::State;
+use axum::extract::{Path, State};
 use axum::http::HeaderMap;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
@@ -18,7 +18,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::error::ApiError;
-use crate::management::authorize_admin_read;
+use crate::management::{authorize_admin, authorize_admin_read};
 use crate::state::AppState;
 
 /// The body of `POST /v1/authorize/instance`.
@@ -33,6 +33,48 @@ pub struct InstanceAuthorizationBody {
     /// The instance's attributes, as the resource server loaded them.
     #[serde(default)]
     pub attributes: Value,
+}
+
+/// The body of `PUT /v1/instance-policies`.
+#[derive(Debug, Deserialize)]
+pub struct UpsertPolicyBody {
+    /// The resource type, e.g. `note`.
+    pub resource_type: String,
+    /// The action, e.g. `delete`.
+    pub action: String,
+    /// The Cedar policy text.
+    pub policy: String,
+}
+
+/// `PUT /v1/instance-policies` — register or replace one policy.
+pub async fn upsert_instance_policy(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(body): Json<UpsertPolicyBody>,
+) -> Result<Response, ApiError> {
+    let (tenant, _) = authorize_admin(&state, &headers).await?;
+    state
+        .store
+        .upsert_instance_policy(&tenant, &body.resource_type, &body.action, &body.policy)
+        .await?;
+    Ok(Json(json!({"resource_type": body.resource_type, "action": body.action, "stored": true}))
+        .into_response())
+}
+
+/// `DELETE /v1/instance-policies/{resource_type}/{action}`.
+pub async fn delete_instance_policy(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path((resource_type, action)): Path<(String, String)>,
+) -> Result<Response, ApiError> {
+    let (tenant, _) = authorize_admin(&state, &headers).await?;
+    let removed = state
+        .store
+        .delete_instance_policy(&tenant, &resource_type, &action)
+        .await?;
+    // Removing a policy is not an error when there was none: the state the caller asked for is the
+    // state that now holds. What matters is that the *next* decision will be a denial.
+    Ok(Json(json!({"removed": removed})).into_response())
 }
 
 /// `POST /v1/authorize/instance`.
