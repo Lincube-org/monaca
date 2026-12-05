@@ -149,6 +149,17 @@ pub async fn create_client(
     }
     let (token_auth_method, secret) = match body.kind.as_str() {
         "public" => ("none", None),
+        "confidential" if body.token_auth_method.as_deref() == Some("tls_client_auth") => {
+            // RFC 8705: the certificate is the credential, so there is no secret. Registering one
+            // would give the client two ways in, and the weaker one would become the way in.
+            if body.tls_client_cert_sha256.as_deref().unwrap_or("").trim().is_empty() {
+                return Err(ApiError::problem(
+                    kinds::INVALID_REQUEST,
+                    "a tls_client_auth client must be registered with tls_client_cert_sha256",
+                ));
+            }
+            ("tls_client_auth", None)
+        }
         "confidential" => {
             let secret = generate_client_secret();
             let phc = hash_password(secret.clone(), state.argon)

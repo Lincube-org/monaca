@@ -491,6 +491,11 @@ const TENANT: &[(i64, &str, &str)] = &[
         "instance-level authorization policies (R5-02)",
         include_str!("../migrations/tenant_86.sql"),
     ),
+    (
+        87,
+        "mTLS clients hold no secret (R1-08)",
+        include_str!("../migrations/tenant_87.sql"),
+    ),
 ];
 
 /// The org template (§5.7). Applied to a fresh `org_<oshort>` schema and replayed on every
@@ -734,11 +739,11 @@ mod tests {
     }
 
     #[test]
-    fn tenant_migrations_are_sequential_through_86() {
+    fn tenant_migrations_are_sequential_through_87() {
         for (idx, (version, _, _)) in TENANT.iter().enumerate() {
             assert_eq!(*version, (idx + 1) as i64);
         }
-        assert_eq!(TENANT.last().map(|t| t.0), Some(86));
+        assert_eq!(TENANT.last().map(|t| t.0), Some(87));
         assert!(TENANT[57].2.contains("client_assertion_replays"));
         assert!(TENANT[57].2.contains("is_active"));
         assert!(TENANT[58].2.contains("session_idle_timeout_secs"));
@@ -766,5 +771,6 @@ mod tests {
         assert!(TENANT[83].2.contains("metadata_url"));
         assert!(TENANT[84].2.contains("audit_checkpoint_keys"));
         assert!(TENANT[85].2.contains("instance_policies"));
+        assert!(TENANT[86].2.contains("tls_client_auth"));
     }
 }
