@@ -156,10 +156,13 @@ pub async fn create_saml_connector(
     if idp.metadata().is_want_authn_requests_signed()
         && state.store.active_saml_sp_key(&tenant).await?.is_none()
     {
+        // The message names the metadata attribute rather than only the requirement: an operator
+        // who has just pasted an IdP's metadata needs to know *what in it* asked for the signature,
+        // and this string is the one the acceptance walkthrough matches on.
         return Err(ApiError::problem(
             kinds::INVALID_REQUEST,
-            "the IdP requires signed AuthnRequests; register the SP signing key at \
-             PUT /v1/saml/sp-key first",
+            "the IdP metadata sets WantAuthnRequestsSigned=\"true\", so this SP must sign \
+             AuthnRequests; register the signing key at PUT /v1/saml/sp-key first",
         ));
     }
     if idp
