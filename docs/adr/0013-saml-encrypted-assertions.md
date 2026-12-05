@@ -58,3 +58,26 @@ what is consumed is what was scanned.
 
 Case 2 is the requirement's own negative; case 5 is the one that keeps the change from being a
 downgrade in disguise.
+## Amendment: decryption happens inside the library
+
+The decision above says phase two re-runs `scan_xml` on the decrypted bytes. That is not possible
+from here: `risaml` performs the decryption itself, given `Credentials.decryption_key` (ADR 0012
+already stores the pair), and hands back a parsed `SsoSession`. The plaintext never crosses this
+module's boundary, so there is nothing for our scanner to look at.
+
+The invariant is therefore argued differently, and this must be stated rather than quietly dropped:
+
+| layer | what guarantees it |
+|---|---|
+| the library | returns only content covered by a **verified** reference — this module never re-parses the message to look an assertion up by ID |
+| phase one (ours) | proves the message carries **exactly one** encrypted assertion and no plaintext one, so there is no second candidate to be confused with it |
+| phase one (ours) | still rejects DTDs, undeclared entities, and anything at an unexpected path — the checks that do not depend on seeing inside the ciphertext |
+
+So the sentence becomes: *one signed node is the one consumed, and exactly one node exists that
+could have been consumed.* The second clause is what we can still prove, and it is the clause that
+signature wrapping attacks need to break.
+
+**What is lost.** A defense-in-depth check that would have re-validated the decrypted bytes. If the
+library's own decryption path were to accept a shape we would reject, we would not notice. That is
+a real reduction and the reason this ADR is `proposed` rather than `accepted`.
+
