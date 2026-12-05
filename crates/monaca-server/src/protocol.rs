@@ -187,16 +187,39 @@ pub async fn authorize(
     state
         .enforce_rate_limit(&tenant, "authorize", Some(client_id))
         .await?;
-    let client = state
-        .store
-        .client_by_client_id(&tenant, client_id)
-        .await?
-        .ok_or_else(|| {
-            ApiError::problem(
-                kinds::INVALID_REQUEST,
-                format!("unknown client `{client_id}`"),
-            )
-        })?;
+    let client = match state.store.client_by_client_id(&tenant, client_id).await? {
+        Some(client) => client,
+        None => {
+            // R1-10: a client id that is a URL names a document. It is fetched once and written
+            // into the ordinary tables, so every check below is the one a registered client goes
+            // through (docs/contracts/client-id-metadata.md).
+            if !crate::client_metadata::is_url_shaped(client_id) {
+                return Err(ApiError::problem(
+                    kinds::INVALID_REQUEST,
+                    format!("unknown client `{client_id}`"),
+                ));
+            }
+            let metadata = crate::client_metadata::fetch(client_id)
+                .await
+                // Every refusal becomes the same `unknown client`: a body that distinguishes
+                // "private address" from "404" would be a probe oracle.
+                .map_err(|_| {
+                    ApiError::problem(
+                        kinds::INVALID_REQUEST,
+                        format!("unknown client `{client_id}`"),
+                    )
+                })?;
+            let name = metadata
+                .client_name
+                .clone()
+                .filter(|name| !name.trim().is_empty())
+                .unwrap_or_else(|| metadata.client_id.clone());
+            state
+                .store
+                .materialize_metadata_client(&tenant, client_id, &name, &metadata.redirect_uris)
+                .await?
+        }
+    };
 
     // A pushed request may only be redeemed by the client that pushed it.
     if let Some(row_id) = pushed_for
