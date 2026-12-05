@@ -11,7 +11,7 @@ acting on the old value?*
 | token `jti` revocation | **0** | `account_liveness` covers the `jti` | Same reason; revocation is the one thing an operator reaches for in an incident |
 | client registration | **0** | `client_by_id` / `client_by_client_id` per request | A deleted client must not mint another token |
 | tenant state (suspended/archived) | **0** | `tenant_by_id` per management request | Suspension is an incident control |
-| rate-limit configuration | 64s | `rate_limit::config_ttl_secs` | A wrong limit costs a few throttled requests, not a security decision |
+| rate-limit configuration | 5s | `rate_limit::config_ttl_secs` | A wrong limit costs a few throttled requests, not a security decision |
 | custom-domain → tenant routing | 5s | `MONACA_DOMAIN_CACHE_REFRESH_SECS` (default 5) | Host routing is on the request path; a stale binding sends traffic to the previous tenant for at most one refresh interval, and the previous map is kept until the new one is complete |
 | Google JWKS | 3600s | `GOOGLE_JWKS_TTL_SECS`, with forced refresh on an unknown `kid` | Provider keys rotate on the provider's schedule; the unknown-`kid` path is what makes rotation immediate |
 | tenant JWT signing keys | 0 | `signing_key` cache keyed by tenant id, invalidated on rotation | A rotated key must be usable immediately; the cache holds the *current* key, not a version |
