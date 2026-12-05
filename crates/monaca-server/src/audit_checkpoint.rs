@@ -34,8 +34,17 @@ pub fn claims(from_seq: i64, through_seq: i64, head_hash: &[u8], issued_at: &str
         "through_seq": through_seq,
         "head_hash": hex(head_hash),
         "issued_at": issued_at,
+        // A checkpoint must still verify in a decade, so it cannot carry a near-term expiry. The
+        // JWS layer requires one anyway (`verify_inner` sets `validate_exp` and requires `exp`),
+        // and there is no flag to opt out — so this is the maximum representable instant rather
+        // than a lifetime. What actually guarantees the statement is the signed range and hash;
+        // `exp` here is a formality the verifier's code demands.
+        "exp": EXPIRY_NEVER,
     })
 }
+
+/// 9999-12-31T23:59:59Z — the JWS layer requires an `exp`; a checkpoint must not really expire.
+pub const EXPIRY_NEVER: i64 = 253_402_300_799;
 
 /// Sign a checkpoint with the org's checkpoint key.
 pub fn sign(key: &SigningKeyPair, claims: &Value) -> Result<String, CryptoError> {
@@ -62,6 +71,12 @@ mod tests {
 
     fn statement() -> Value {
         claims(1, 42, b"\x01\x02\x03", "2026-12-05T00:00:00Z")
+    }
+
+    #[test]
+    fn a_checkpoint_outlives_the_service() {
+        // If this ever becomes a near-term timestamp, an archived chain stops being verifiable.
+        assert_eq!(statement()["exp"], json!(EXPIRY_NEVER));
     }
 
     #[test]
