@@ -977,6 +977,11 @@ const SURFACE: &[(&str, &[&str], &str)] = &[
     ("/v1/roles/{role}", &["patch", "delete"], "One tenant role"),
     ("/v1/webhooks", &["get", "post"], "Webhooks"),
     (
+        "/v1/accounts/{account}/merge",
+        &["post"],
+        "Absorb one account into another",
+    ),
+    (
         "/v1/instance-policies",
         &["put"],
         "Register one instance policy",
@@ -1473,6 +1478,11 @@ pub fn account_routes() -> Router<Arc<AppState>> {
 /// The `/v1` management API — §6.2.
 pub fn management_routes() -> Router<Arc<AppState>> {
     Router::new()
+        // R3-06: absorb one account into another.
+        .route(
+            "/v1/accounts/{account}/merge",
+            post(crate::account_merge::merge_account),
+        )
         // R5-02: the policies those decisions are made from.
         .route(
             "/v1/instance-policies",
