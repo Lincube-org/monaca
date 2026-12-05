@@ -501,6 +501,11 @@ const ORG: &[(i64, &str, &str)] = &[
         "user groups, membership and role bindings (R3-03, ADR-0006)",
         include_str!("../migrations/org_3.sql"),
     ),
+    (
+        4,
+        "signed audit chain checkpoints (R6-06)",
+        include_str!("../migrations/org_4.sql"),
+    ),
 ];
 
 // R3-03's role model is settled in ADR-0006: groups are organisation-scoped and bind this schema's

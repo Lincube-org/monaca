@@ -7635,6 +7635,50 @@ impl Store {
         Ok(true)
     }
 
+    // --------------------------------------------------------- audit checkpoints
+
+    /// The position a checkpoint would be cut at: the newest committed event of this org's chain.
+    ///
+    /// Runs on an **org** connection: the chain lives in the org schema.
+    pub async fn audit_chain_position(
+        conn: &mut PgConnection,
+    ) -> Result<Option<(i64, Vec<u8>)>, StoreError> {
+        Ok(
+            sqlx::query_as::<_, (i64, Vec<u8>)>(
+                "SELECT seq, hash FROM audit_events ORDER BY seq DESC LIMIT 1",
+            )
+            .fetch_optional(&mut *conn)
+            .await?,
+        )
+    }
+
+    /// Record a checkpoint. Nothing updates an existing one: a checkpoint is a statement about a
+    /// range that was true when it was made, and rewriting it would defeat its purpose.
+    pub async fn insert_audit_checkpoint(
+        conn: &mut PgConnection,
+        from_seq: i64,
+        through_seq: i64,
+        head_hash: &[u8],
+        signer_kid: &str,
+        signature: &str,
+    ) -> Result<Uuid, StoreError> {
+        let id = Uuid::now_v7();
+        sqlx::query(
+            "INSERT INTO audit_checkpoints
+                 (id, from_seq, through_seq, head_hash, signer_kid, signature)
+             VALUES ($1,$2,$3,$4,$5,$6)",
+        )
+        .bind(id)
+        .bind(from_seq)
+        .bind(through_seq)
+        .bind(head_hash)
+        .bind(signer_kid)
+        .bind(signature)
+        .execute(&mut *conn)
+        .await?;
+        Ok(id)
+    }
+
     // --------------------------------------------------------------- revocation log
 
     /// Revocations a verifier has not seen yet, oldest first — R6-04.
