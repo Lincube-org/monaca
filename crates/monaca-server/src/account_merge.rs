@@ -57,11 +57,11 @@ pub async fn merge_account(
         .await?
     {
         Ok(()) => {}
-        Err(MergeRefusal::DifferentEmail) => {
+        Err(MergeRefusal::WouldEscalate) => {
             return Err(ApiError::problem(
                 kinds::INVALID_REQUEST,
-                "the two accounts carry different verified addresses; merging them would give one \
-                 account two of them",
+                "the absorbed account is a tenant administrator and the survivor is not; a merge \
+                 must not hand over administrator rights as a side effect",
             ));
         }
         Err(MergeRefusal::IdentifierCollision(which)) => {

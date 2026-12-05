@@ -997,10 +997,9 @@ pub struct SigningKeyRow {
 /// Why a merge was refused, before anything was written (R3-06, ADR 0016).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MergeRefusal {
-    /// Kept for the shape of the type, but no longer produced: the two addresses are always
-    /// different (the column is unique), so refusing on that difference would refuse every merge.
-    /// The absorbed address now travels as an identifier instead.
-    DifferentEmail,
+    /// The absorbed account is a tenant administrator and the survivor is not: a merge must not
+    /// hand over administrator rights as a side effect.
+    WouldEscalate,
     /// An identifier on the absorbed account already exists on the survivor.
     IdentifierCollision(String),
     /// One of the two accounts does not exist.
@@ -6783,18 +6782,27 @@ impl Store {
     ) -> Result<Result<(), MergeRefusal>, StoreError> {
         let pool = self.tenant_pool(&tenant.db_name).await?;
         let mut tx = pool.begin().await?;
-        let emails: Vec<(Uuid, String)> = sqlx::query_as(
-            "SELECT id, primary_email FROM tenant.accounts WHERE id = ANY($1)",
+        let emails: Vec<(Uuid, String, bool)> = sqlx::query_as(
+            "SELECT id, primary_email, is_tenant_admin FROM tenant.accounts WHERE id = ANY($1)",
         )
         .bind(&[survivor, absorbed][..])
         .fetch_all(&mut *tx)
         .await?;
-        let Some((_, survivor_email)) = emails.iter().find(|(id, _)| *id == survivor) else {
+        let Some((_, survivor_email, survivor_admin)) =
+            emails.iter().find(|(id, _, _)| *id == survivor)
+        else {
             return Ok(Err(MergeRefusal::UnknownAccount));
         };
-        let Some((_, absorbed_email)) = emails.iter().find(|(id, _)| *id == absorbed) else {
+        let Some((_, absorbed_email, absorbed_admin)) =
+            emails.iter().find(|(id, _, _)| *id == absorbed)
+        else {
             return Ok(Err(MergeRefusal::UnknownAccount));
         };
+        // Authority must not be inherited by accident: absorbing an administrator into an ordinary
+        // account is an escalation, and it is refused rather than performed quietly.
+        if *absorbed_admin && !*survivor_admin {
+            return Ok(Err(MergeRefusal::WouldEscalate));
+        }
         // The two addresses are necessarily different — `accounts.primary_email` is unique — so
         // refusing on a difference would refuse every merge. The right move is to keep the
         // survivor's address and carry the absorbed one over as an **identifier**, which is what
