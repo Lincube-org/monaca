@@ -1,0 +1,58 @@
+# Probes
+
+Every row marked 「已实现」 in `docs/requirements.md` is supposed to have re-runnable evidence.
+These scripts are that evidence. CI passing is not evidence — it says the code compiles and the unit
+tests pass, not that the feature works against a real database and a real HTTP surface.
+
+## How to run one
+
+Each `*.sh` is self-contained: it bootstraps a demo tenant into a throwaway PostgreSQL, starts the
+server on `127.0.0.1:18081`, exercises the feature, and prints `PASS`/`FAIL` lines. They are written
+to run inside a container that has the server binary and the database on the same network.
+
+The `*.ts` files are Bun scripts that do the part curl cannot (JWS verification with WebCrypto).
+
+## Index
+
+| probe | requirement | what a green run proves |
+|---|---|---|
+| `account-merge.sh` | R3-06 | merging moves credentials, grants, agent ownership and the absorbed address onto the survivor; the absorbed account disappears; the merge is recorded as `account.merged` |
+| `audit-checkpoint-verify.sh` + `.ts` | R6-06 | a checkpoint JWS verifies against the published `public_jwk`; a changed `through_seq` does **not** verify; a foreign key does not verify |
+| `audit-throughput.sh` | R6-06 | the audited-write rate before any optimisation (the number the ADR had to argue against) |
+| `audit-throughput-sweep.sh` | R6-06 | the concurrency sweep that **refuted** the batched-sealing premise: reads without audit plateau at the same ~350/s |
+| `delegation-graph.sh` | R6-06 | a new agent appears as a node, its grant as a root edge (`from` is null), and a revoked grant stops being an edge |
+| `instance-authorization.sh` | R5-02 | five decisions: absent policy denies, a matching policy allows, a malformed policy denies, removing it turns allow into deny, and a credential without management access never reaches the policy |
+| `client-id-metadata.sh` | R1-10 | a loopback `client_id` is refused **and no connection is made** (a listener proves it by recording the self-check connection and no other), `http://` is refused, an unknown opaque id is refused |
+| `multi-instance-edge.sh` + `.ts` | R12-04 | one sign-in completes across two server processes behind a non-sticky edge: authorize on one, password sign-in on the other, code redeemed on a third hop |
+| `revocation-propagation.sh` | R12-06 | an API key revoked on instance A is refused by instance B on the **first** attempt, with no waiting |
+
+## What this directory does not contain
+
+Several rows were verified before this directory existed, and their probes live only in the shell
+history of the machine that ran them. Until they are ported here, treat those rows as
+**verified once, not re-runnable**:
+
+| requirement | what the lost probe did |
+|---|---|---|
+| R4-06 workload federation | six cases including "an unknown issuer causes zero outbound requests" |
+| R1-08 mTLS | nine cases including `cnf.x5t#S256` and per-client isolation |
+| R3-07 invitations | eight assertions: the token identifies the invitation, the email still decides |
+| R5-03 families | narrow key reaches its own family (200) and is refused on another (403, naming it) |
+| R2-04 adaptive step-up | fresh browser → `mfa_required`; known device + seen IP → 200; `acr_values=2` still forced |
+| R11-06 edge split | gateway stopped → `/bff` 502 while `/t/…/authorize` still 302 |
+| R4-03 SP-signed AuthnRequests | the redirect-binding signature verified with `openssl` against the SP certificate |
+
+Porting them is the highest-value next step for anyone continuing this work: an evidence claim that
+cannot be re-run is a claim with a shelf life.
+
+## A note on what these probes are written to catch
+
+Most of them fail a *fake* implementation, not a broken one. The pattern that recurs:
+
+- a system that always says yes passes every "allows" test;
+- a system that never ran the work passes every "did not disturb" measurement;
+- a system that never connected passes every "did not connect" assertion.
+
+So the interesting probes here are the controls: revoking a grant and expecting the edge to vanish,
+deleting a policy and expecting a denial, recording a self-check connection before asserting no
+connection was made, and comparing against a baseline before claiming a load had no effect.
