@@ -150,12 +150,16 @@ pub async fn create_saml_connector(
     // The SP does not sign AuthnRequests (§6.1 SAML). An IdP that requires a signature would
     // refuse every sign-in, so the connector is not created instead of being stored and left to
     // fail on the first attempt.
-    if idp.metadata().is_want_authn_requests_signed() {
+    // R4-03: an IdP that requires signed AuthnRequests is connectable once an administrator has
+    // registered the key that signs them. Refusing up front is still better than a connector that
+    // fails on every sign-in, so the check moved from "never" to "when the key is missing".
+    if idp.metadata().is_want_authn_requests_signed()
+        && state.store.active_saml_sp_key(&tenant).await?.is_none()
+    {
         return Err(ApiError::problem(
             kinds::INVALID_REQUEST,
-            "the IdP metadata sets WantAuthnRequestsSigned=true; this SP sends unsigned \
-             AuthnRequests, so the connector cannot be created without silently downgrading \
-             the IdP's requirement",
+            "the IdP requires signed AuthnRequests; register the SP signing key at \
+             PUT /v1/saml/sp-key first",
         ));
     }
     if idp
@@ -1340,11 +1344,22 @@ async fn saml_sp(
         }
         None => None,
     };
+    // Whether this IdP demands a signature is read from the metadata stored with the connector —
+    // the same document the sign-in itself will be validated against.
+    let connector = state
+        .store
+        .saml_connector(tenant, connector_id)
+        .await?
+        .ok_or_else(|| ApiError::not_found("saml connector"))?;
+    let sign = saml_idp(&connector)?
+        .metadata()
+        .is_want_authn_requests_signed();
     sp_facade(
         &sp_metadata_url(state, &tenant.slug, connector_id),
         &acs_url(state, &tenant.slug, connector_id),
         &slo_url(state, &tenant.slug, connector_id),
         credentials,
+        sign,
     )
 }
 
@@ -1354,9 +1369,17 @@ fn sp_facade(
     acs_url: &str,
     slo_url: &str,
     credentials: Option<(String, String)>,
+    sign: bool,
 ) -> Result<Saml<Sp>, ApiError> {
     let mut policy = SpValidationPolicy::strict();
-    policy.authn_requests = AuthnRequestSigningPolicy::DoNotSignForCompatibility;
+    // Sign only when the IdP asked. Signing a request an IdP never required is harmless in theory
+    // and a support incident in practice: the IdPs that reject what they cannot validate are
+    // exactly the ones that never asked.
+    policy.authn_requests = if sign {
+        AuthnRequestSigningPolicy::Sign
+    } else {
+        AuthnRequestSigningPolicy::DoNotSignForCompatibility
+    };
     // An absent key yields empty credentials, so an IdP that never asked for a signature receives
     // byte for byte the request it received before this feature existed.
     let credentials = credentials
@@ -1875,6 +1898,7 @@ yBmB6zxGbMUOJqnBXVciUg==
             "https://sp.example.com/t/acme/sso/okta/acs",
             "https://sp.example.com/t/acme/sso/okta/slo",
             None,
+            false,
         )
         .expect("the SP configuration");
         let sp_descriptor = SpDescriptor::from_metadata_xml_for(
@@ -1995,7 +2019,7 @@ yBmB6zxGbMUOJqnBXVciUg==
     const SP_SLO: &str = "https://sp.example.com/t/acme/sso/okta/slo";
 
     fn test_sp() -> Saml<Sp> {
-        sp_facade(SP_METADATA, SP_ACS, SP_SLO, None).expect("the SP configuration")
+        sp_facade(SP_METADATA, SP_ACS, SP_SLO, None, false).expect("the SP configuration")
     }
 
     fn test_idp_descriptor() -> IdpDescriptor {
