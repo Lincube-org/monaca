@@ -73,3 +73,51 @@ pub fn evaluate_instance(
         CedarDecision::Deny => InstanceDecision::Deny { layer: "no_match" },
     }
 }
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn request() -> InstanceRequest {
+        InstanceRequest {
+            principal: r#"User::"alice""#.to_owned(),
+            action: r#"Action::"delete""#.to_owned(),
+            resource: r#"Note::"note_01""#.to_owned(),
+        }
+    }
+
+    const ALLOW_ALL: &str = r#"permit(principal, action, resource);"#;
+    const EMPTY: &str = "";
+
+    #[test]
+    fn a_matching_policy_allows() {
+        let decision = evaluate_instance(ALLOW_ALL, &request(), "[]");
+        assert_eq!(decision, InstanceDecision::Allow);
+    }
+
+    #[test]
+    fn an_empty_policy_set_denies() {
+        // Fail-closed: a missing policy is not a permission.
+        assert_eq!(
+            evaluate_instance(EMPTY, &request(), "[]"),
+            InstanceDecision::Deny { layer: "no_match" }
+        );
+    }
+
+    #[test]
+    fn a_malformed_policy_denies() {
+        let decision = evaluate_instance("permit(principal, action", &request(), "[]");
+        assert_eq!(decision, InstanceDecision::Deny { layer: "malformed" });
+    }
+
+    #[test]
+    fn a_request_that_cannot_be_built_denies() {
+        let broken = InstanceRequest {
+            principal: "alice".to_owned(),
+            ..request()
+        };
+        assert_eq!(
+            evaluate_instance(ALLOW_ALL, &broken, "[]"),
+            InstanceDecision::Deny { layer: "error" }
+        );
+    }
+}
