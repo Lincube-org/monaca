@@ -476,6 +476,11 @@ const TENANT: &[(i64, &str, &str)] = &[
         "SAML SP signing keys (R4-03)",
         include_str!("../migrations/tenant_83.sql"),
     ),
+    (
+        84,
+        "Client id metadata documents (R1-10)",
+        include_str!("../migrations/tenant_84.sql"),
+    ),
 ];
 
 /// The org template (§5.7). Applied to a fresh `org_<oshort>` schema and replayed on every
@@ -714,11 +719,11 @@ mod tests {
     }
 
     #[test]
-    fn tenant_migrations_are_sequential_through_83() {
+    fn tenant_migrations_are_sequential_through_84() {
         for (idx, (version, _, _)) in TENANT.iter().enumerate() {
             assert_eq!(*version, (idx + 1) as i64);
         }
-        assert_eq!(TENANT.last().map(|t| t.0), Some(83));
+        assert_eq!(TENANT.last().map(|t| t.0), Some(84));
         assert!(TENANT[57].2.contains("client_assertion_replays"));
         assert!(TENANT[57].2.contains("is_active"));
         assert!(TENANT[58].2.contains("session_idle_timeout_secs"));
@@ -743,5 +748,6 @@ mod tests {
         assert!(TENANT[80].2.contains("acceptance_token_hash"));
         assert!(TENANT[81].2.contains("mfa_adaptive"));
         assert!(TENANT[82].2.contains("saml_sp_keys"));
+        assert!(TENANT[83].2.contains("metadata_url"));
     }
 }

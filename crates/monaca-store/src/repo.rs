@@ -6699,6 +6699,50 @@ impl Store {
 
     // ------------------------------------------------------------- signing keys
 
+    /// Materialize a client whose identity is a URL (R1-10).
+    ///
+    /// The fetched document is the source of truth; this writes it into the ordinary tables so every
+    /// existing check — redirect matching, PKCE, grant types — keeps working unchanged. A repeated
+    /// call replaces the name and the redirect URIs, which is what a TTL refresh means.
+    pub async fn materialize_metadata_client(
+        &self,
+        tenant: &TenantRow,
+        client_id: &str,
+        name: &str,
+        redirect_uris: &[String],
+    ) -> Result<ClientRow, StoreError> {
+        let pool = self.tenant_pool(&tenant.db_name).await?;
+        let mut tx = pool.begin().await?;
+        let row: ClientRow = sqlx::query_as(
+            "INSERT INTO tenant.clients
+                 (id, client_id, name, kind, token_auth_method, metadata_url)
+             VALUES ($1, $2, $3, 'public', 'none', $2)
+             ON CONFLICT (client_id) DO UPDATE
+                 SET name = EXCLUDED.name, metadata_url = EXCLUDED.metadata_url
+             RETURNING id, client_id, name, kind, secret_hash, token_auth_method, jwks,
+                       tls_client_cert_sha256, custom_css, cors_allowed_origins, scopes,
+                       is_third_party, created_at",
+        )
+        .bind(Uuid::now_v7())
+        .bind(client_id)
+        .bind(name)
+        .fetch_one(&mut *tx)
+        .await?;
+        sqlx::query("DELETE FROM tenant.redirect_uris WHERE client_id = $1")
+            .bind(row.id)
+            .execute(&mut *tx)
+            .await?;
+        for uri in redirect_uris {
+            sqlx::query("INSERT INTO tenant.redirect_uris (client_id, redirect_uri) VALUES ($1,$2)")
+                .bind(row.id)
+                .bind(uri)
+                .execute(&mut *tx)
+                .await?;
+        }
+        tx.commit().await?;
+        Ok(row)
+    }
+
     /// The SP's live RSA key, if one has been generated (R4-03).
     pub async fn active_saml_sp_key(
         &self,
