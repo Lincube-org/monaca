@@ -4,7 +4,7 @@
 > **证据基线**：本文所有"现状"结论来自 2026-11-27 的代码盘点，关键论断经直接 grep 仲裁；文中 `file:line` 均为实测。文档与代码冲突时以代码为准，漂移本身列为需求（R13 域）。
 > **文档关系**：`docs/architecture.md` 是 M0–M4 权威计划；`docs/roadmap.md` 是 M0 后硬化记录（批次 A–M、角色模型、控制台、SAML SP 均已完成）。本文回答：距离"完整的通用统一认证基座"还缺什么、按什么顺序补。
 >
-> **计数口径**：状态列写「已实现」或「已关闭」的行计入完成数；写「部分实现」的行不计入，即使其验收列已满足。当前 **61/77 已实现，无部分实现行。**用两种措辞是因为早期批次用「已实现」、后期批次用「已关闭」；两种都表示该行的工作已交付并验证，不是状态强弱之分。
+> **计数口径**：状态列写「已实现」或「已关闭」的行计入完成数；写「部分实现」的行不计入，即使其验收列已满足。当前 **62/77 已实现，无部分实现行。**用两种措辞是因为早期批次用「已实现」、后期批次用「已关闭」；两种都表示该行的工作已交付并验证，不是状态强弱之分。
 
 ---
 
@@ -143,7 +143,7 @@
 | 编号 | 需求 | 现状与证据 | 优先级 | 验收要点 |
 |---|---|---|---|---|
 | R5-01 | Cedar 策略引擎（组织级版本化策略集，进 napi 与 server） | **刻意留空**（`crates/monaca-policy/src/lib.rs:34-38`）；`policies` 表已建无人读（`crates/monaca-store/migrations/org.sql:101`）。M1 计划 | P1 | 策略变更→下一请求生效；负向：默认拒绝、策略绕过路径不存在；proptest 覆盖 |
-| R5-02 | 资源实例级 RBAC/ABAC（超出 scope+resource indicator） | 业务授权仅到 OAuth scope/resource（`crates/monaca-server/src/resources.rs`） | P1 | 实例级允许/拒绝可演示；与 R5-01 协同 |
+| R5-02 | 资源实例级 RBAC/ABAC（超出 scope+resource indicator） | **已实现**（ADR 0015）。三层，粗到细，每层只能收窄前一层：**scope**（凭据必须持有管理访问权）→ **resource**（该 `(type, action)` 必须有策略）→ **policy**（Cedar 求值）。`tenant_86` 建 `instance_policies`（每 `(type,action)` 一条，`UNIQUE`）；`instance_policy` 返回 `Option<String>`，**用类型逼调用方处理「没有策略」**。`PUT /v1/instance-policies` 写入、`DELETE /v1/instance-policies/{type}/{action}` 删除。策略由 **R5-01 同一个 Cedar 引擎**求值（`monaca-policy` 的 `cedar` feature，服务端已启用；二进制由 20.9 MB 增至 24.4 MB 佐证其确被编译进去）。`POST /v1/authorize/instance` 的 **principal 来自凭据（`AdminPrincipal.subject`），绝不取自请求体**。**实机验证 5/5**：无策略→`deny/no_policy`；允许策略→`allow/policy`；畸形策略→`deny/malformed`；**删掉策略后同一请求由 allow 变 deny**；无管理权限的凭据→**403 在第一层被拒**，根本走不到策略。求值器另有 4 条单元测试随 CI 执行（`cargo nextest -p monaca-policy --features cedar`） | P1 | 实例级允许/拒绝可演示；与 R5-01 协同 |
 | R5-03 | 管理 API 细粒度权限（超越 read/write/admin 三层） | **已实现**（ADR 0010）。引入**资源族**维度：`ManagementFamily::{Clients, Orgs}`，凭据可被收窄到某一族（`monaca:admin:clients`），而在既有三层之上的**宽层仍然等于全部族**——收紧既有令牌会让部署瞬间 fail closed，所以只有显式命名的窄凭据才窄。执行点是一个包装 `authorize_admin_family`，而非给 `authorize_management` 加参数：用户令牌的权限来自**实时角色**（`scope_ceiling: None`）、API key 来自 **scope 天花板**，两条路径都在原函数内收敛，包装层因此能逐端点迁移而不改变未迁移端点的语义。已迁移：`clients` 族 7 处、`orgs` 族 11 处。**实机验证（HK `r503.sh`，6/6）**：签发 `monaca:admin:clients` 的 key（201）→ `GET /v1/clients` **200**；同一 key → `GET /v1/orgs/acme/invitations` **403**，且信息点名 `orgs` 族；管理员宽令牌 → 两者皆 **200**（宽层未变） | P2 | 按资源族授权；负向：越权族 403 |
 | R5-04 | API key（面向自动化/开发者，区别于 client secret） | **已实现**（`tenant_65` 新增 `tenant.api_keys`；`POST/GET /v1/api-keys`、`POST /v1/api-keys/{key}/rotate`、`GET/DELETE /v1/api-keys/{key}`）。凭据形如 `mon_<id>_<secret>`，资源 id 形如 `akey_<id>`，只存 secret 的 SHA-256，明文仅创建/轮换时返回一次。**key 是上限不是授权**：`access`（read<write<full）与 `scopes` 每次请求都与所属账户的**实时**角色取较弱者，因此收回角色即刻收窄该账户所有 key；由自动化 client 创建的租户级 key（`account_id: null`）自成一级，但不会超过创建它的 client 凭据。吊销是每次请求的主键读，立即生效。凭据不含租户，多租户部署用 `X-Monaca-Tenant` 指定，缺省时以 key id 定位 | P1 | 创建/轮换/吊销/范围限定；负向：吊销后立即 401。**已验收**：HK `e2e-suite` F22 tier 1–2 共 11/11 通过 |
 
