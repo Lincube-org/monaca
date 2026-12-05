@@ -4,6 +4,7 @@ import { createApp } from "vue";
 
 import App from "./App.vue";
 import "./app.css";
+import { USE_MOCKS } from "./api";
 import { router } from "./router";
 
 /**
@@ -28,4 +29,40 @@ const queryClient = new QueryClient({
   },
 });
 
-createApp(App).use(createPinia()).use(router).use(VueQueryPlugin, { queryClient }).mount("#app");
+/**
+ * Refuse to render the console for a visitor the BFF has not authenticated.
+ *
+ * Without this the shell mounts for everyone and every query answers 401, which produces the worst
+ * of both outcomes: a console that *looks* usable and silently does nothing. The BFF already knows
+ * the answer (`/bff/session` is the same call the shell makes), so the shell asks once, before
+ * mounting, and hands the visitor to the BFF's sign-in route.
+ *
+ * Three deliberate non-behaviours:
+ *
+ * * a failed request does not block the console — the BFF being unreachable is an outage the
+ *   console cannot fix, and a blank page is a worse outage report than a console that says so;
+ * * mock mode skips the check, because there is no BFF to ask;
+ * * `replace` rather than `assign`, so an unauthenticated console never sits in the history as a
+ *   page the user could go back to.
+ */
+async function requireSession(): Promise<void> {
+  if (USE_MOCKS) return;
+  let authenticated = true;
+  try {
+    const response = await fetch("/bff/session", {
+      credentials: "same-origin",
+      headers: { accept: "application/json" },
+    });
+    if (response.ok) {
+      const body = (await response.json()) as { authenticated?: boolean };
+      authenticated = body.authenticated !== false;
+    }
+  } catch {
+    return;
+  }
+  if (!authenticated) window.location.replace("/bff/login");
+}
+
+void requireSession().then(() => {
+  createApp(App).use(createPinia()).use(router).use(VueQueryPlugin, { queryClient }).mount("#app");
+});
