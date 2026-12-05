@@ -18,6 +18,11 @@ WORKDIR /app
 # of a from-scratch compile of the whole dependency tree.
 COPY Cargo.toml rust-toolchain.toml ./
 COPY crates ./crates
+# `include_str!` reaches out of `crates/` for data the binary embeds: the breached-password list
+# and the built-in consent/notice copy. Without this the compile fails with "couldn't read
+# ../../../spec/…", which is what made every server image build fail while rust.yml stayed green
+# (that job builds from a full checkout, so it never noticed the missing context).
+COPY spec ./spec
 
 RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     --mount=type=cache,target=/app/target,sharing=locked \

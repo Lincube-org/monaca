@@ -15,7 +15,8 @@ modules/
 scripts/
 docs/
 deploy/
-spec/
+# `spec/` stays in: monaca-crypto embeds the breached-password list and monaca-server embeds the
+# built-in copy, both via `include_str!`. It is ~220 KB of data and changes rarely.
 .github/
 
 # Repository metadata and local state.
