@@ -9,10 +9,22 @@
 //! signing and verification paths are already exercised by every access token this server mints, and
 //! a bespoke encoding would be a second thing to get wrong.
 
-#![allow(dead_code)]
+use std::sync::Arc;
 
-use monaca_crypto::{CryptoError, SigningKeyPair, verify_jws};
+use axum::extract::{Path, State};
+use axum::http::HeaderMap;
+use axum::response::{IntoResponse, Response};
+use axum::Json;
+use monaca_crypto::{CryptoError, SigningKeyPair, open, seal, verify_jws};
+use monaca_store::Store;
+use monaca_types::KeyId;
 use serde_json::{Value, json};
+use time::OffsetDateTime;
+use time::format_description::well_known::Rfc3339;
+
+use crate::error::{ApiError, kinds};
+use crate::management::authorize_admin;
+use crate::state::AppState;
 
 /// The JWS `typ` that distinguishes a checkpoint from any other token this server signs.
 pub const CHECKPOINT_TYP: &str = "monaca-audit-checkpoint+jws";
@@ -58,6 +70,66 @@ pub fn sign(key: &SigningKeyPair, claims: &Value) -> Result<String, CryptoError>
 pub fn verify(jws: &str, jwks: &[Value], expected: &Value) -> Result<bool, CryptoError> {
     let signed = verify_jws(jws, jwks, CHECKPOINT_TYP)?;
     Ok(signed == *expected)
+}
+
+/// The org's checkpoint key, generated on first use and sealed with the tenant DEK.
+async fn checkpoint_key(state: &AppState, tenant: &monaca_store::TenantRow) -> Result<SigningKeyPair, ApiError> {
+    if let Some(row) = state.store.active_checkpoint_key(tenant).await? {
+        let der = open(&state.tenant_dek(tenant)?, &row.private_enc).map_err(ApiError::internal)?;
+        return SigningKeyPair::from_pkcs8_der(KeyId::from_uuid(row.id), der)
+            .map_err(ApiError::internal);
+    }
+    let key = SigningKeyPair::generate(KeyId::new()).map_err(ApiError::internal)?;
+    let sealed = seal(&state.tenant_dek(tenant)?, key.pkcs8_der()).map_err(ApiError::internal)?;
+    state
+        .store
+        .insert_checkpoint_key(tenant, key.kid().uuid(), &sealed, key.public_jwk())
+        .await?;
+    Ok(key)
+}
+
+/// `POST /v1/orgs/{org}/audit/checkpoints` — cut and sign a checkpoint at the chain head.
+pub async fn create_org_checkpoint(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(org): Path<String>,
+) -> Result<Response, ApiError> {
+    let (tenant, _) = authorize_admin(&state, &headers).await?;
+    let org = state.store.org_by_slug(&tenant, &org).await?;
+    let ctx = org.ctx(&tenant);
+    let mut tx = state.store.begin_org(&ctx).await?;
+    let Some((seq, hash)) = Store::audit_chain_position(&mut *tx).await? else {
+        return Err(ApiError::problem(
+            kinds::INVALID_REQUEST,
+            "the organization has no audit events to check-point",
+        ));
+    };
+    let issued_at = OffsetDateTime::now_utc()
+        .format(&Rfc3339)
+        .map_err(ApiError::internal)?;
+    // From the start of the chain to its current head: a checkpoint is a statement about a prefix,
+    // and a prefix with a hole in it would be a statement nobody can check.
+    let statement = claims(1, seq, &hash, &issued_at);
+    let key = checkpoint_key(&state, &tenant).await?;
+    let signature = sign(&key, &statement).map_err(ApiError::internal)?;
+    let id = Store::insert_audit_checkpoint(
+        &mut *tx,
+        1,
+        seq,
+        &hash,
+        &key.kid_string(),
+        &signature,
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(Json(json!({
+        "id": id.to_string(),
+        "from_seq": 1,
+        "through_seq": seq,
+        "checkpoint": signature,
+        "public_jwk": key.public_jwk(),
+    }))
+    .into_response())
 }
 
 #[cfg(test)]

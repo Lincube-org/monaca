@@ -977,6 +977,11 @@ const SURFACE: &[(&str, &[&str], &str)] = &[
     ("/v1/roles/{role}", &["patch", "delete"], "One tenant role"),
     ("/v1/webhooks", &["get", "post"], "Webhooks"),
     (
+        "/v1/orgs/{org}/audit/checkpoints",
+        &["post"],
+        "Cut a signed audit checkpoint",
+    ),
+    (
         "/v1/saml/sp-key",
         &["put"],
         "Register the SP signing key",
@@ -1448,6 +1453,11 @@ pub fn account_routes() -> Router<Arc<AppState>> {
 /// The `/v1` management API — §6.2.
 pub fn management_routes() -> Router<Arc<AppState>> {
     Router::new()
+        // R6-06: cut a signed checkpoint at an organization's chain head.
+        .route(
+            "/v1/orgs/{org}/audit/checkpoints",
+            post(crate::audit_checkpoint::create_org_checkpoint),
+        )
         // R4-03: the SP's own signing key, supplied by an administrator (ADR 0012).
         .route("/v1/saml/sp-key", put(crate::saml_keys::put_sp_key))
         .route(
