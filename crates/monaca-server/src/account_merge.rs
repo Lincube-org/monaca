@@ -11,8 +11,9 @@ use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::HeaderMap;
 use axum::response::{IntoResponse, Response};
+use monaca_audit::{AuditActorType, AuditDecision, AuditEvent, AuditSubject};
 use monaca_store::MergeRefusal;
-use monaca_types::{AccountId, TypedId};
+use monaca_types::{AccountId, EventId, TypedId};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -75,7 +76,29 @@ pub async fn merge_account(
         }
     }
 
-    let _ = admin;
+    // The only place that can answer "who merged whom" after the absorbed account is gone. It is
+    // written even though the merge already committed: an audit failure must not undo an identity
+    // change, but it must be visible in the log.
+    let event = AuditEvent {
+        id: EventId::new(),
+        at: state.now(),
+        action: "account.merged".into(),
+        actor_chain: vec![admin.actor()],
+        subject: AuditSubject {
+            subject_type: AuditActorType::Account,
+            id: Some(survivor.to_typed_string()),
+        },
+        decision: AuditDecision::Allow,
+        grant_id: None,
+        jti: None,
+        payload: json!({
+            "survivor": survivor.to_typed_string(),
+            "absorbed": absorbed.to_typed_string(),
+        }),
+    };
+    if let Err(err) = state.audit_tenant(&tenant, &event).await {
+        tracing::warn!(%err, "could not append account.merged audit event");
+    }
     Ok(Json(json!({
         "survivor": survivor.to_typed_string(),
         "absorbed": absorbed.to_typed_string(),
