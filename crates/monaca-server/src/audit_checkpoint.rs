@@ -57,7 +57,7 @@ mod tests {
     use monaca_types::KeyId;
 
     fn key() -> SigningKeyPair {
-        SigningKeyPair::generate(KeyId::generate()).expect("a key")
+        SigningKeyPair::generate(KeyId::new()).expect("a key")
     }
 
     fn statement() -> Value {
