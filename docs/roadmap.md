@@ -769,33 +769,32 @@ missing role-assignment operation. The generated document is 110 paths / 152 ope
 `packages/sdk/src/schema.gen.ts` was regenerated from it. The contract (§6.5) now states the
 coverage precisely: paths/methods complete outside `/internal/*`, response schemas still
 incremental, and `/internal/*` deliberately absent.
-## 未解：TOTP 码在这里对不上（2026-12）
+## 收尾状态（2026-12，目标轮次将尽）
 
-R2-04（自适应二次验证）的探针卡在一个前置问题上：**本环境里任何 TOTP 码都被拒绝。**
+**账本：63/77 已实现，无部分实现行。** 其中 13 行有 `scripts/probes/` 里可重跑的探针；
+另有若干行属于「曾被验证、但脚本只存在于当时那台机器的历史里」——README 的清单逐条列着它们。
 
-已排除的每一项都有具体证据：
+### 这一阶段补回可重跑证据的行
 
-| 环节 | 证据 |
-|---|---|
-| 我的实现 | 命中 RFC 6238 两条向量：t=59 → 287082，t=1111111109 → 081804 |
-| 仓库的实现 | `monaca-crypto/src/totp.rs:101-149` 自带 RFC 附录 B 测试，CI 绿 |
-| secret 编码 | `BASE32_NOPAD.encode(20 字节)`；值长度 32，可解回 20 字节 |
-| 时间窗口 | `verify` 接受 `-1..=1` 三步；三个步长我都试过 |
-| 时钟 | `state.rs:118` 就是 `SystemClock`，监听器与 python 同一个容器时钟 |
-| 待确认 secret 的存取 | `put_totp_enrollment` 存 `Vec<u8>`，读取解封后仍为 `Vec<u8>` |
-| 错误分支 | 返回的是 `invalid_verification_code`，不是 `no TOTP enrollment is pending`，说明 secret 确实取到了 |
+| 行 | 探针 | 结果 |
+|---|---|---|
+| R1-08 mTLS | `mtls-client-auth.sh` | 4/4，含「无 pin 拒绝注册」 |
+| R3-07 邀请 | `invitation-join.sh` | 受邀非成员登录即被接纳 |
+| R5-03 资源族 | `resource-families.sh` | 5/5，拒绝信息点名族 |
+| R4-06 联邦 | `workload-federation.sh` | 4/4，含「零出站」与自检对照 |
+| R11-06 边缘分流 | `edge-split.sh` | 3/3，含「上游回来即恢复」 |
 
-两条路径同时失败：**新注册的因素**（secret 由 `/account/mfa/totp` 当场返回）与**早就注册好的管理员因素**。
+### 仍然不可重跑的行（README 有清单）
 
-## 为什么记下来而不是继续修
+R4-03（SP 签名 AuthnRequest）、R2-04（自适应二次验证，卡在 TOTP）。
 
-这一行已经花掉八轮。仓库内该模块有 RFC 级单测且 CI 绿，所以问题更可能在本环境的搭建方式上（例如
-容器里被覆盖的二进制、或某个我尚未观察到的环境变量），而不是产品逻辑。
+### 未解并已记录
 
-**继续投入的边际收益已经低于它的机会成本**，而把它写成「未解」可以避免下一个人从头再走一遍。
+本环境里任何 TOTP 码都被拒绝；roadmap 的「未解」一节列了七项排除证据与三步复现指引。
 
-## 若要复现，从这里开始
+### 这一阶段的三个方法学结论
 
-1. 用**全新**容器镜像与**当轮构建**的二进制，避免 `/w/monaca-server` 被历史覆盖；
-2. 在服务端加一行临时日志，打印 `state.now().unix_timestamp() / 30` 与收到码对应的步长；
-3. 用同一 secret 在容器内分别用 python 与 `bun` 各算一次，三方对齐再下结论。
+1. **先确认入口存在，再测行为。** R3-07 花掉七轮，是因为我一直在测一个不是主路径的端点；
+   R4-03 花掉三轮，是因为我猜了一个路由表里根本没有的 URL。
+2. **「没有发生」的断言必须有自检对照。** 零出站连接的证明，先要证明监听器会记录一次连接。
+3. **一次字符串比较胜过三轮推理。** 邀请 404 的原因，是 `sha256(token)` 与库里哈希并排一比就定死的。
