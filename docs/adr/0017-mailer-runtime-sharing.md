@@ -44,3 +44,39 @@ unnecessary, and it is the cheapest possible outcome.
 Whether the mailer should be a separate deployable for **operational** reasons (independent
 scaling, blast radius, restart granularity). Those arguments stand on their own and are not
 measured here.
+## Measurement: the sweep is not what the requirement assumed
+
+Measured on one tenant, with a connector pointing at a black-holed SMTP host so every delivery
+runs to its timeout, 805 pending outbox rows, hot path at concurrency 8:
+
+| window | p50 | p95 |
+|---|---|---|
+| baseline, no pending mail | 7.1 ms | 24.7 ms |
+| during the sweep | 7.3 ms | 19.2 ms |
+| during the sweep (again) | 7.9 ms | 17.0 ms |
+
+The mailer was **verified to be working** in that window — the log shows repeated
+`message delivery failed: SMTP delivery timed out` for the same outbox id. So these numbers are not
+another silent zero.
+
+### What the sweep actually is
+
+Three facts from the code and the log change the shape of the question:
+
+1. **The mailer uses its own pool** (`state.rs:108`, `separate_tenant_cache`), so it does not
+   compete with requests for connections.
+2. **Delivery is serial per connector** (`mailer.rs:106`: *one request at a time*). 400 backlogged
+   rows do **not** produce 400 concurrent sends; the queue head blocks the rest.
+3. The tenant list comes from a **control-plane index** (`store/lib.rs:758`), not from opening every
+   tenant database.
+
+### Conclusion
+
+**The separate process is not justified by this measurement.** At the load this deployment can
+produce, the hot path is unaffected, and the design already isolates the two paths by pool and by
+serialisation.
+
+**What is not measured, and cannot be here:** the requirement's own scale — 400 tenants, which needs
+400 tenant databases. The claim "400 tenants sweep does not disturb the hot path" remains
+unverified at that scale, and this ADR does not pretend the single-tenant number implies it.
+
