@@ -3,8 +3,9 @@
 const body = JSON.parse(await Bun.file("/tmp/cp.json").text()) as { checkpoint: string; public_jwk: any; from_seq: number; through_seq: number };
 const [h, p, s] = body.checkpoint.split(".");
 const key = await crypto.subtle.importKey("jwk", body.public_jwk, { name: "ECDSA", namedCurve: "P-256" }, false, ["verify"]);
-const sig = Buffer.from(s, "base64url");
-const signingInput = Buffer.from(h + "." + p);
+// `Buffer` is not a `BufferSource` under the DOM lib types; WebCrypto wants the bytes.
+const sig = new Uint8Array(Buffer.from(s, "base64url"));
+const signingInput = new TextEncoder().encode(h + "." + p);
 
 const ok = await crypto.subtle.verify({ name: "ECDSA", hash: "SHA-256" }, key, sig, signingInput);
 console.log("  signature over the exact bytes: " + (ok ? "VALID" : "INVALID"));
@@ -17,7 +18,12 @@ console.log("  exp=" + claims.exp + " (9999-12-31)");
 
 const tamperedClaims = { ...claims, through_seq: claims.through_seq + 1 };
 const tamperedPayload = Buffer.from(JSON.stringify(tamperedClaims)).toString("base64url");
-const tamperedOk = await crypto.subtle.verify({ name: "ECDSA", hash: "SHA-256" }, key, sig, Buffer.from(h + "." + tamperedPayload));
+const tamperedOk = await crypto.subtle.verify(
+  { name: "ECDSA", hash: "SHA-256" },
+  key,
+  sig,
+  new TextEncoder().encode(h + "." + tamperedPayload),
+);
 console.log("  a changed through_seq still verifies: " + (tamperedOk ? "VALID (BAD)" : "INVALID (correct)"));
 
 const otherKey = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]);

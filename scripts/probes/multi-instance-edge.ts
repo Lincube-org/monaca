@@ -49,7 +49,9 @@ const jar = new Map<string, string>();
 const remember = (res: Response) => {
   for (const raw of res.headers.getSetCookie?.() ?? []) {
     const [pair] = raw.split(";");
+    if (!pair) continue;
     const i = pair.indexOf("=");
+    if (i < 0) continue;
     jar.set(pair.slice(0, i).trim(), pair.slice(i + 1));
   }
 };
