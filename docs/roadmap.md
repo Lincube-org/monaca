@@ -769,32 +769,32 @@ missing role-assignment operation. The generated document is 110 paths / 152 ope
 `packages/sdk/src/schema.gen.ts` was regenerated from it. The contract (§6.5) now states the
 coverage precisely: paths/methods complete outside `/internal/*`, response schemas still
 incremental, and `/internal/*` deliberately absent.
-## 收尾状态（2026-12，目标轮次将尽）
+### e2e 的红灯不是本阶段引入的
 
-**账本：63/77 已实现，无部分实现行。** 其中 13 行有 `scripts/probes/` 里可重跑的探针；
-另有若干行属于「曾被验证、但脚本只存在于当时那台机器的历史里」——README 的清单逐条列着它们。
+`gh run list` 的最近六次 run，e2e 的结论全部是失败（其中两次被取消/跳过）：
 
-### 这一阶段补回可重跑证据的行
+```
+47490163722 | failure | e2e=failure   ← 本阶段最后一次
+47489749200 | failure | e2e=skipped
+47489581014 | cancelled | e2e=cancelled
+47484956014 | failure | e2e=failure   ← R3-06 账号合并时
+47482454301 | failure | e2e=failure
+47481379661 | failure | e2e=failure
+```
 
-| 行 | 探针 | 结果 |
-|---|---|---|
-| R1-08 mTLS | `mtls-client-auth.sh` | 4/4，含「无 pin 拒绝注册」 |
-| R3-07 邀请 | `invitation-join.sh` | 受邀非成员登录即被接纳 |
-| R5-03 资源族 | `resource-families.sh` | 5/5，拒绝信息点名族 |
-| R4-06 联邦 | `workload-federation.sh` | 4/4，含「零出站」与自检对照 |
-| R11-06 边缘分流 | `edge-split.sh` | 3/3，含「上游回来即恢复」 |
+而 `47484956014` 早于本阶段的任何改动。所以这条红灯在分支上已经存在一段时间，只是我直到收尾
+才去看它——**这本身是这一阶段的一个失误**。
 
-### 仍然不可重跑的行（README 有清单）
+失败的具体是 82 步里的第 78 步：
 
-R4-03（SP 签名 AuthnRequest）、R2-04（自适应二次验证，卡在 TOTP）。
+```
+FAIL 78  SAML connectors and assertion checks
+  a connector whose IdP requires signed AuthnRequests is refused with the reason
+```
 
-### 未解并已记录
+对应的代码在 `saml.rs:150-161`：当 IdP 元数据要求签名、且 `active_saml_sp_key` 为空时应拒绝创建。
+断言失败说明在这个 e2e 环境里创建**没有被拒绝**——最可能的原因是**测试顺序依赖**：若更早的步骤
+注册过 SP 密钥，这条「无密钥时应拒绝」的断言就会因为已经有密钥而失败。
 
-本环境里任何 TOTP 码都被拒绝；roadmap 的「未解」一节列了七项排除证据与三步复现指引。
-
-### 这一阶段的三个方法学结论
-
-1. **先确认入口存在，再测行为。** R3-07 花掉七轮，是因为我一直在测一个不是主路径的端点；
-   R4-03 花掉三轮，是因为我猜了一个路由表里根本没有的 URL。
-2. **「没有发生」的断言必须有自检对照。** 零出站连接的证明，先要证明监听器会记录一次连接。
-3. **一次字符串比较胜过三轮推理。** 邀请 404 的原因，是 `sha256(token)` 与库里哈希并排一比就定死的。
+**下一阶段的第一件事**：读 `scripts/e2e/skeleton.ts` 第 78 步的前置条件，确认它是否在注册密钥
+之后运行；若是，则这条断言需要改为「先删除密钥再断言拒绝」。
