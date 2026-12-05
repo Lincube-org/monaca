@@ -66,3 +66,31 @@ error that distinguishes "private IP" from "404" tells an attacker which URLs ex
 
 Cases 3 and 4 are the ones worth writing down: they are about requests that must **not** happen, and
 a test that only checks the response code would pass even if the server had dutifully tried.
+## Amendment after reading the schema: materialize, do not synthesize
+
+The first draft of the implementation plan was going to build a `ClientRow` in memory from the
+fetched document and hand it to the existing checks. Reading the schema shows that cannot work:
+**`tenant.clients` has no `redirect_uris` column** — redirect URIs live in `tenant.redirect_uris`,
+keyed by the client's row id (`repo.rs:5509`). A synthesized row would carry no redirects, so the
+redirect check would reject every metadata client.
+
+**Decision: the first use of a metadata client materializes it.** The fetched document is written
+into `tenant.clients` and `tenant.redirect_uris` (and refreshed when the TTL expires), and from
+then on the ordinary resolution path serves it.
+
+The reasons this is better than a second code path:
+
+- **Every existing check keeps working unchanged** — redirect matching, PKCE, grant types, secret
+  handling. A parallel reader of the document would have to re-implement each one, and the two
+  implementations would drift.
+- **There is one place where a client exists**, so revocation, listing and audit do not need to
+  know that some clients come from a URL.
+- **A refresh is an update, not a new concept**: the same TTL that bounds staleness bounds how long
+  a removed redirect URI keeps working.
+
+**What this costs, stated rather than hidden.** A fetched document writes rows in the tenant's
+schema, triggered by an unauthenticated request. That needs: a rate limit on the fetch (there
+already is one on `authorize`, keyed by `client_id`), a bound on how many metadata clients a tenant
+may hold, and a marker on the row recording that its source is a URL so an administrator can see
+why it exists and what will overwrite it.
+
