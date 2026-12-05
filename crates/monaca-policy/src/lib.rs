@@ -34,4 +34,4 @@ impl Decision {
 #[cfg(feature = "cedar")]
 mod cedar;
 #[cfg(feature = "cedar")]
-pub use cedar::{InstanceRequest, evaluate_instance};
+pub use cedar::{InstanceDecision, InstanceRequest, evaluate_instance};
