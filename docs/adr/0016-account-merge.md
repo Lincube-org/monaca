@@ -62,3 +62,21 @@ Both refusals happen **before** anything is written.
 6. The audit chain still verifies, and contains one merge event naming both ids.
 
 Case 2 is the one that separates a merge from a takeover; case 4 is the one the requirement names.
+## Amendment: what the absorbed address can and cannot do
+
+The first draft said carrying the address over as an identifier *is what lets the person still sign
+in with the address they used before*. Measurement says otherwise:
+
+`account_by_identifier` (`repo.rs:2855`) resolves an **primary_email** first, then matches
+identifiers with `kind = 'username'` — it **never** matches `kind = 'email'` identifiers. So an
+email identifier added by a merge is real, is listed, and is **not usable for password sign-in**.
+
+The measured facts after a merge (checked directly in the database): one password credential
+remains, and both addresses are present as identifiers. The person signs in with the **survivor's**
+address.
+
+The absorbed address is therefore carried for the flows that do read identifiers — account
+recovery, future email-code sign-in — and not for password sign-in. Widening the password lookup to
+`kind = 'email'` is a change to a security-sensitive path and does not belong in a merge: an
+unverified identifier would become a way in.
+
