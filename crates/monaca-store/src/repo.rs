@@ -6754,6 +6754,51 @@ impl Store {
         Ok(row)
     }
 
+    /// The policy for one (resource type, action), or `None` when none is registered (R5-02).
+    ///
+    /// `None` is not "allow": the caller must treat the absence of a policy as a denial, and the
+    /// type here is `Option` rather than a defaulted string so that it has to.
+    pub async fn instance_policy(
+        &self,
+        tenant: &TenantRow,
+        resource_type: &str,
+        action: &str,
+    ) -> Result<Option<String>, StoreError> {
+        let pool = self.tenant_pool(&tenant.db_name).await?;
+        Ok(sqlx::query_scalar::<_, String>(
+            "SELECT policy_text FROM tenant.instance_policies
+             WHERE resource_type = $1 AND action = $2",
+        )
+        .bind(resource_type)
+        .bind(action)
+        .fetch_optional(&pool)
+        .await?)
+    }
+
+    /// Register or replace the policy for one (resource type, action).
+    pub async fn upsert_instance_policy(
+        &self,
+        tenant: &TenantRow,
+        resource_type: &str,
+        action: &str,
+        policy_text: &str,
+    ) -> Result<(), StoreError> {
+        let pool = self.tenant_pool(&tenant.db_name).await?;
+        sqlx::query(
+            "INSERT INTO tenant.instance_policies (id, resource_type, action, policy_text)
+             VALUES ($1,$2,$3,$4)
+             ON CONFLICT (resource_type, action) DO UPDATE
+                 SET policy_text = EXCLUDED.policy_text, updated_at = now()",
+        )
+        .bind(Uuid::now_v7())
+        .bind(resource_type)
+        .bind(action)
+        .bind(policy_text)
+        .execute(&pool)
+        .await?;
+        Ok(())
+    }
+
     /// The live checkpoint signing key, if one has been cut yet (R6-06).
     pub async fn active_checkpoint_key(
         &self,
