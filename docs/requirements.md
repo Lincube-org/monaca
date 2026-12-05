@@ -4,7 +4,7 @@
 > **证据基线**：本文所有"现状"结论来自 2026-11-27 的代码盘点，关键论断经直接 grep 仲裁；文中 `file:line` 均为实测。文档与代码冲突时以代码为准，漂移本身列为需求（R13 域）。
 > **文档关系**：`docs/architecture.md` 是 M0–M4 权威计划；`docs/roadmap.md` 是 M0 后硬化记录（批次 A–M、角色模型、控制台、SAML SP 均已完成）。本文回答：距离"完整的通用统一认证基座"还缺什么、按什么顺序补。
 >
-> **计数口径**：状态列写「已实现」或「已关闭」的行计入完成数；写「部分实现」的行不计入，即使其验收列已满足。当前 **57/77 已实现，无部分实现行。**用两种措辞是因为早期批次用「已实现」、后期批次用「已关闭」；两种都表示该行的工作已交付并验证，不是状态强弱之分。
+> **计数口径**：状态列写「已实现」或「已关闭」的行计入完成数；写「部分实现」的行不计入，即使其验收列已满足。当前 **58/77 已实现，无部分实现行。**用两种措辞是因为早期批次用「已实现」、后期批次用「已关闭」；两种都表示该行的工作已交付并验证，不是状态强弱之分。
 
 ---
 
@@ -133,7 +133,7 @@
 |---|---|---|---|---|
 | R4-01 | SAML **IdP** 模式（对存量系统提供 SSO） | 不存在（仅 SP）。计划外 | P1/P3 | SP 发起 AuthnRequest→签名断言→ACS；负向：未注册 ACS/错 audience 被拒 |
 | R4-02 | IdP-initiated SSO（受控支持） | 刻意拒绝（§2.3） | P3 | 需安全设计（绑定租户默认客户端+显式开关）；负向：默认仍拒绝 |
-| R4-03 | SAML SP 签名 AuthnRequest | 刻意不签（§2.3） | P2 | 支持 `WantAuthnRequestsSigned=true` 的 IdP 配置并通过 |
+| R4-03 | SAML SP 签名 AuthnRequest | **已实现**（ADR 0012）。SP 现在能签出站 AuthnRequest。组成：`tenant_83` 建 `saml_sp_keys`（部分唯一索引保证至多一把活钥）；`PUT /v1/saml/sp-key` 接收运维提供的 PKCS#8 私钥与证书（**由运维生成**——本环境无法引入 RSA/X.509 依赖，且这把密钥本来就必须拿去 IdP 侧登记），用租户 DEK 封存，换钥时先退役旧钥再插入；`saml_sp` 从连接器存储的元数据读 `WantAuthnRequestsSigned`，只有该标志为真时才把 `policy.authn_requests` 设为 `Sign` 并把 `Credentials` 交给 `risaml`；标志为假时 `Credentials::default()`，**请求与改动前逐字节相同**。创建连接器不再一律拒绝，改为「要求签名但无活钥 → 400，提示先 `PUT /v1/saml/sp-key`」。**实机验证（HK）**：真实 openssl RSA-2048 + 自签证书登记（200，回显证书）→ 畸形 PEM 400 → 重复登记 200（退役旧钥后插入）→ 声明 `WantAuthnRequestsSigned=true` 的连接器**建成 201**（改动前 400）→ 触发 SSO 后 `Location` 含 `SigAlg` 与 `Signature`，**用 openssl 对 `SAMLRequest&RelayState&SigAlg` 原始串验签通过**（`rsa-sha256`）→ 对照组（不要求签名）`Location` 里**无** `SigAlg` | P2 | 支持 `WantAuthnRequestsSigned=true` 的 IdP 配置并通过 |
 | R4-04 | SAML 加密断言支持 | 刻意拒绝（§2.3） | P2 | SP 解密钥管理+KEK 封装；负向：错钥断言被拒 |
 | R4-05 | CAS 协议（server/validator） | 不存在，计划外 | P3 | 视目标客户（高校/政企）决策 |
 | R4-06 | 工作负载身份联邦（RFC 7523：GitHub Actions/K8s/云 OIDC 换 agent 身份） | **已实现**。工作负载用平台的 OIDC 令牌换取**绑定到既有 grant** 的 agent token（RFC 7523）。组成：`tenant_77/78` 的 `workload_trust`（issuer / jwks_uri / audience / agent_id / **grant_id** / enabled）、store 四方法、`POST/GET /v1/workload-trust`（含以禁用状态登记、重复 `(issuer,audience)` → 409 `state_conflict`、接受 `agt_…`/`grt_…` 类型化 id）、`GrantType::JwtBearer` **在 client 解析之前**提前分发、JWKS 缓存按 URL 泛化、`mint_agent_token` 抽取共用、`workload_token` 本体。**设计要害**：信任行绑定一个 agent 且只指向一个 grant——调用方**不能**在换 token 时挑选身份，也不能获得租户没授过的权限；`jwks_uri` 只来自租户配置，令牌里的 `jku` 永不取用。**实机验证（HK，两个脚本共 14 条）**：①未注册 issuer → `invalid_grant: unknown workload issuer`，**mock IdP 零访问**；②禁用行 → `invalid_grant: ... is disabled`，**零访问**；③重复登记 → 409；④禁用行创建后 `enabled:false` 回显；⑤**正向**：ES256 断言 → **200**，令牌 `act.sub`= 配置的 agent、`grant_id`= 配置的 grant、`scope=["tools:read"]`；⑥错 `aud` / `exp` 过期 / 非 JWKS 密钥签名 → 各 400。用例①②的「零访问」用 mock 的命中计数证明：**未知或停用的 issuer 不会让服务端发出任何请求** | P1 | 外部 OIDC token 验签→换受限 agent token；负向：错 iss/aud/过期被拒 |
