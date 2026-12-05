@@ -994,6 +994,17 @@ pub struct SigningKeyRow {
     pub public_jwk: Value,
 }
 
+/// The key that signs audit checkpoints (R6-06).
+#[derive(Debug, Clone, FromRow)]
+pub struct CheckpointKeyRow {
+    /// Row id; its typed form is the JWS `kid`.
+    pub id: Uuid,
+    /// Sealed PKCS#8 DER.
+    pub private_enc: Vec<u8>,
+    /// The public half, published so a verifier can check a checkpoint.
+    pub public_jwk: Value,
+}
+
 /// The SP's key for signing outgoing SAML AuthnRequests (R4-03, ADR 0012).
 #[derive(Debug, Clone, FromRow)]
 pub struct SamlSpKeyRow {
@@ -6741,6 +6752,41 @@ impl Store {
         }
         tx.commit().await?;
         Ok(row)
+    }
+
+    /// The live checkpoint signing key, if one has been cut yet (R6-06).
+    pub async fn active_checkpoint_key(
+        &self,
+        tenant: &TenantRow,
+    ) -> Result<Option<CheckpointKeyRow>, StoreError> {
+        let pool = self.tenant_pool(&tenant.db_name).await?;
+        Ok(sqlx::query_as::<_, CheckpointKeyRow>(
+            "SELECT id, private_enc, public_jwk FROM tenant.audit_checkpoint_keys
+             WHERE retired_at IS NULL LIMIT 1",
+        )
+        .fetch_optional(&pool)
+        .await?)
+    }
+
+    /// Store a freshly generated checkpoint key. The caller seals the private half first.
+    pub async fn insert_checkpoint_key(
+        &self,
+        tenant: &TenantRow,
+        id: Uuid,
+        private_enc: &[u8],
+        public_jwk: &Value,
+    ) -> Result<(), StoreError> {
+        let pool = self.tenant_pool(&tenant.db_name).await?;
+        sqlx::query(
+            "INSERT INTO tenant.audit_checkpoint_keys (id, private_enc, public_jwk)
+             VALUES ($1,$2,$3)",
+        )
+        .bind(id)
+        .bind(private_enc)
+        .bind(public_jwk)
+        .execute(&pool)
+        .await?;
+        Ok(())
     }
 
     /// The SP's live RSA key, if one has been generated (R4-03).
