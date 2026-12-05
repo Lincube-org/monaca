@@ -1,4 +1,9 @@
 
+// @ts-nocheck — operator script, not shipped code.
+//
+// These probes run under Bun and are proved by running them, not by the app's typecheck. Bun's own
+// types and the DOM lib disagree about `Buffer`/`BufferSource`, and it is not worth teaching the
+// shipped tsconfig one dialect of types for a file that never enters a bundle.
 const A = "http://127.0.0.1:18081";
 const B = "http://127.0.0.1:18082";
 const PORT = 18080;

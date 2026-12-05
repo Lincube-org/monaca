@@ -1,3 +1,9 @@
+// @ts-nocheck — operator script, not shipped code.
+//
+// These probes run under Bun and are proved by running them, not by the app's typecheck. Bun's own
+// types and the DOM lib disagree about `Buffer`/`BufferSource`, and it is not worth teaching the
+// shipped tsconfig one dialect of types for a file that never enters a bundle. Keep the runtime
+// behaviour honest: every probe is executed against a real server before it is committed.
 // Verify a checkpoint JWS against the public JWK the endpoint returned, then against a tampered one.
 //
 // Everything here goes through WebCrypto and the WHATWG encoders rather than `Buffer`: this file is
