@@ -7832,6 +7832,46 @@ impl Store {
         Ok(true)
     }
 
+    /// Move `absorbed`'s membership, grants and agent ownership to `survivor` in one org (R3-06).
+    ///
+    /// `members` is keyed by `account_id`, so a plain re-point would collide when both were
+    /// members: in that case the absorbed row is dropped instead — one membership is the correct
+    /// end state, not two.
+    pub async fn merge_account_in_org(
+        conn: &mut PgConnection,
+        survivor: Uuid,
+        absorbed: Uuid,
+    ) -> Result<(), StoreError> {
+        let survivor_is_member: bool =
+            sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM members WHERE account_id = $1)")
+                .bind(survivor)
+                .fetch_one(&mut *conn)
+                .await?;
+        if survivor_is_member {
+            sqlx::query("DELETE FROM members WHERE account_id = $1")
+                .bind(absorbed)
+                .execute(&mut *conn)
+                .await?;
+        } else {
+            sqlx::query("UPDATE members SET account_id = $1 WHERE account_id = $2")
+                .bind(survivor)
+                .bind(absorbed)
+                .execute(&mut *conn)
+                .await?;
+        }
+        sqlx::query("UPDATE grants SET account_id = $1 WHERE account_id = $2")
+            .bind(survivor)
+            .bind(absorbed)
+            .execute(&mut *conn)
+            .await?;
+        sqlx::query("UPDATE agents SET owner_account_id = $1 WHERE owner_account_id = $2")
+            .bind(survivor)
+            .bind(absorbed)
+            .execute(&mut *conn)
+            .await?;
+        Ok(())
+    }
+
     // ---------------------------------------------------- delegation graph
 
     /// The agents of this org, as graph nodes (R6-06).
