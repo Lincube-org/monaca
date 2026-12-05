@@ -977,6 +977,11 @@ const SURFACE: &[(&str, &[&str], &str)] = &[
     ("/v1/roles/{role}", &["patch", "delete"], "One tenant role"),
     ("/v1/webhooks", &["get", "post"], "Webhooks"),
     (
+        "/v1/authorize/instance",
+        &["post"],
+        "Decide one instance-level question",
+    ),
+    (
         "/v1/orgs/{org}/agents/delegation-graph",
         &["get"],
         "The organization's delegation graph",
@@ -1458,6 +1463,11 @@ pub fn account_routes() -> Router<Arc<AppState>> {
 /// The `/v1` management API — §6.2.
 pub fn management_routes() -> Router<Arc<AppState>> {
     Router::new()
+        // R5-02: an instance-level decision.
+        .route(
+            "/v1/authorize/instance",
+            post(crate::authorize_instance::authorize_instance),
+        )
         // R6-06: the delegation graph, for a browser and for a verifier.
         .route(
             "/v1/orgs/{org}/agents/delegation-graph",

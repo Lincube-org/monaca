@@ -22,6 +22,7 @@ mod china_messaging;
 mod china_social;
 mod cli;
 mod audit_checkpoint;
+mod authorize_instance;
 mod client_ip;
 mod delegation_graph;
 mod client_metadata;

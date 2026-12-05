@@ -20,7 +20,7 @@ monaca-crypto = { workspace = true }
 monaca-store = { workspace = true }
 monaca-oidc = { workspace = true }
 monaca-agent = { workspace = true }
-monaca-policy = { workspace = true }
+monaca-policy = { workspace = true, features = ["cedar"] }
 axum = { workspace = true }
 tokio = { workspace = true }
 tokio-stream = { workspace = true }
