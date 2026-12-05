@@ -1,0 +1,64 @@
+# Handoff
+
+Written at the end of a long stage, for whoever picks this up next.
+
+## Where the ledger stands (verified, not remembered)
+
+```
+rows  = 77      # rg '^\| R[0-9]+-[0-9]+ \|' docs/requirements.md | wc -l
+done  = 63      # ... | rg -c '已实现'
+probes= 14      # ls scripts/probes/*.sh | wc -l
+```
+
+**No row is marked partially implemented.** A row says 「已实现」 only when there is a machine-verifiable
+probe for it, or when the row's own acceptance is a document rather than a behaviour.
+
+## What the probes are, and why they exist
+
+`scripts/probes/README.md` is the index. Each probe bootstraps a demo tenant against a throwaway
+PostgreSQL, starts the server, exercises one requirement and prints PASS/FAIL lines. CI passing is
+not evidence: it says the code compiles, not that the behaviour exists.
+
+The probes are written to fail a *fake* implementation, not a broken one — the recurring patterns:
+
+- a system that always answers yes passes every "allows" test;
+- a system that never ran the work passes every "did not disturb" measurement;
+- a system that never connected passes every "did not connect" assertion.
+
+So the load-bearing assertions are the controls: revoke a grant and expect the edge to vanish;
+delete a policy and expect a denial; record a self-check connection before asserting that no
+connection was made; measure a baseline before claiming a load had no effect.
+
+## What is still not re-runnable
+
+`scripts/probes/README.md` lists the rows whose verification happened before this directory existed.
+Two remain: **R4-03** (SP-signed AuthnRequests) and **R2-04** (adaptive step-up).
+
+For R2-04 the blocker is recorded in `docs/roadmap.md`: in this environment every TOTP code is
+rejected, and the section lists seven things that were ruled out with their evidence. Do not
+re-derive them; start from the three-step reproduction guide there.
+
+## The one red CI job, and its exact step
+
+`e2e` fails at step 78 of 82 — *"a connector whose IdP requires signed AuthnRequests is refused with
+the reason"*. Six consecutive runs on this branch show it, including runs older than the most
+recent changes, so it is not a regression from that work. The likely cause is test-order
+dependence (an earlier step registering an SP key makes "refuse when no key exists" unreachable).
+
+Start by reading `scripts/e2e/skeleton.ts` around that step, and either delete the key first or
+assert the refusal before any key is registered.
+
+## Three things this stage learned the hard way
+
+1. **Confirm the entry point exists before testing its behaviour.** One row cost seven rounds
+   because the probe exercised an endpoint that is not the main path; another cost three because
+   the URL was not in the router at all.
+2. **Every "did not happen" assertion needs a positive control.** A listener that never started and
+   a system that never connected produce identical evidence.
+3. **One string comparison beats three rounds of reasoning.** A mysterious 404 was settled by
+   printing `sha256(token)` next to the stored hash.
+
+## If you have one hour
+
+Fix the e2e step above. It is the only red light on the branch, the cause is almost certainly
+ordering, and leaving it red trains everyone to ignore CI.
