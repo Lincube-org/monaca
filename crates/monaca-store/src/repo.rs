@@ -6699,53 +6699,6 @@ impl Store {
 
     // ------------------------------------------------------------- signing keys
 
-    /// The chain head a checkpoint would be cut at: the largest committed `seq` for an org.
-    pub async fn audit_chain_position(
-        &self,
-        tenant: &TenantRow,
-        org_id: Uuid,
-    ) -> Result<Option<(i64, String)>, StoreError> {
-        let pool = self.tenant_pool(&tenant.db_name).await?;
-        Ok(sqlx::query_as::<_, (i64, String)>(
-            "SELECT seq, hash FROM tenant.audit_events WHERE org_id = $1
-             ORDER BY seq DESC LIMIT 1",
-        )
-        .bind(org_id)
-        .fetch_optional(&pool)
-        .await?)
-    }
-
-    /// Record a checkpoint. Nothing updates an existing one: a checkpoint is a statement about a
-    /// range that was true when it was made.
-    pub async fn insert_audit_checkpoint(
-        &self,
-        tenant: &TenantRow,
-        org_id: Uuid,
-        from_seq: i64,
-        through_seq: i64,
-        head_hash: &str,
-        signer_kid: &str,
-        signature: &str,
-    ) -> Result<Uuid, StoreError> {
-        let pool = self.tenant_pool(&tenant.db_name).await?;
-        let id = Uuid::now_v7();
-        sqlx::query(
-            "INSERT INTO tenant.audit_checkpoints
-                 (id, org_id, from_seq, through_seq, head_hash, signer_kid, signature)
-             VALUES ($1,$2,$3,$4,$5,$6,$7)",
-        )
-        .bind(id)
-        .bind(org_id)
-        .bind(from_seq)
-        .bind(through_seq)
-        .bind(head_hash)
-        .bind(signer_kid)
-        .bind(signature)
-        .execute(&pool)
-        .await?;
-        Ok(id)
-    }
-
     /// Materialize a client whose identity is a URL (R1-10).
     ///
     /// The fetched document is the source of truth; this writes it into the ordinary tables so every
