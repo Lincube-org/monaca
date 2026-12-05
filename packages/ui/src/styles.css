@@ -5,7 +5,7 @@
 
 /* Monaca console theming.
  *
- * Cool ink-slate neutrals, one petrol-teal brand colour that carries every interactive affordance,
+ * Zinc neutrals, one monochrome brand that carries every interactive affordance by lightness,
  * and four semantic hues (allow / deny / info / warn) that only ever encode a decision or risk.
  * Components use semantic names (paper / surface / ink / rule / brand / allow / deny) and never a
  * literal colour, so theming is a handful of custom properties.
@@ -56,25 +56,28 @@
 :root {
   color-scheme: light;
 
-  /* Poster-lilac, aligned 2026-12 with Tinadec Office's accent palette
-   * (.tinadec_dev/evidence/2026-10-22-accent-palette). Their #675687 (light) and #d2bdf5 (dark)
-   * both sit at hue 302 with chroma ~0.079, so the per-tenant derivation below still works. */
-  --brand-h: 302;
-  --brand-c: 0.079;
+  /* Monochrome zinc, aligned with Tinadec Office's *current* palette
+   * (apps/desktop/src/styles.css: --accent-primary #18181b light / #fafafa dark).
+   *
+   * The hue and chroma stay as variables so per-tenant branding keeps working, but a monochrome
+   * palette means they are effectively neutral: #18181b and #fafafa both sit near hue 286 with
+   * chroma ~0. The brand is carried by lightness, not by hue. */
+  --brand-h: 286;
+  --brand-c: 0.006;
 
   --paper: oklch(1 0 0);
   --surface: oklch(1 0 0);
-  --surface-muted: oklch(0.968 0.012 306);
-  --ink: oklch(0.22 0.02 302);
-  --ink-muted: oklch(0.46 0.02 302);
-  --ink-faint: oklch(0.62 0.015 302);
-  --rule: oklch(0.91 0.008 302);
-  --rule-strong: oklch(0.84 0.012 302);
+  --surface-muted: oklch(0.967 0.001 286);
+  --ink: oklch(0.210 0.006 286);
+  --ink-muted: oklch(0.442 0.015 286);
+  --ink-faint: oklch(0.552 0.014 286);
+  --rule: oklch(0.920 0.004 286);
+  --rule-strong: oklch(0.871 0.005 286);
 
-  --brand: oklch(0.49 var(--brand-c) var(--brand-h));
-  --brand-ink: oklch(0.404 calc(var(--brand-c) * 1.02) var(--brand-h));
-  --brand-soft: oklch(0.921 0.038 306);
-  --brand-on: oklch(0.99 0.004 var(--brand-h));
+  --brand: oklch(0.210 0.006 286);
+  --brand-ink: oklch(0.210 0.006 286);
+  --brand-soft: oklch(0.967 0.001 286);
+  --brand-on: oklch(0.985 0 0);
 
   --allow: oklch(0.5 0.11 152);
   --allow-soft: oklch(0.95 0.03 152);
@@ -91,19 +94,19 @@
 .dark {
   color-scheme: dark;
 
-  --paper: oklch(0.19 0.017 302);
-  --surface: oklch(0.225 0.016 302);
-  --surface-muted: oklch(0.268 0.016 308);
-  --ink: oklch(0.94 0.008 302);
-  --ink-muted: oklch(0.74 0.015 302);
-  --ink-faint: oklch(0.6 0.018 302);
-  --rule: oklch(0.3 0.016 305);
-  --rule-strong: oklch(0.38 0.018 305);
+  --paper: oklch(0.141 0.004 286);
+  --surface: oklch(0.179 0.004 286);
+  --surface-muted: oklch(0.274 0.005 286);
+  --ink: oklch(0.985 0 0);
+  --ink-muted: oklch(0.705 0.015 286);
+  --ink-faint: oklch(0.552 0.014 286);
+  --rule: oklch(0.274 0.005 286);
+  --rule-strong: oklch(0.370 0.012 286);
 
-  --brand: oklch(0.835 var(--brand-c) var(--brand-h));
-  --brand-ink: oklch(0.9 calc(var(--brand-c) * 0.75) var(--brand-h));
-  --brand-soft: oklch(0.3 calc(var(--brand-c) * 0.55) var(--brand-h));
-  --brand-on: oklch(0.19 0.02 var(--brand-h));
+  --brand: oklch(0.985 0 0);
+  --brand-ink: oklch(0.985 0 0);
+  --brand-soft: oklch(0.274 0.005 286);
+  --brand-on: oklch(0.210 0.006 286);
 
   --allow: oklch(0.76 0.13 152);
   --allow-soft: oklch(0.28 0.05 152);
