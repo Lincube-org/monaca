@@ -1384,8 +1384,13 @@ fn sp_facade(
     // byte for byte the request it received before this feature existed.
     let credentials = credentials
         .map(|(key, cert)| Credentials {
-            signing_key: Some(PrivateKeyPem::new(key)),
-            signing_certificate: Some(CertificatePem::new(cert)),
+            signing_key: Some(PrivateKeyPem::new(key.clone())),
+            signing_certificate: Some(CertificatePem::new(cert.clone())),
+            // R4-04: the same key pair decrypts what an IdP encrypts to our certificate. One SP
+            // key, advertised under both `use="signing"` and `use="encryption"`, is the normal
+            // arrangement — a second pair would be a second thing to rotate and to register.
+            decryption_key: Some(PrivateKeyPem::new(key)),
+            encryption_certificate: Some(CertificatePem::new(cert)),
             ..Credentials::default()
         })
         .unwrap_or_default();
