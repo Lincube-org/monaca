@@ -25,6 +25,7 @@ The `*.ts` files are Bun scripts that do the part curl cannot (JWS verification 
 | `client-id-metadata.sh` | R1-10 | a loopback `client_id` is refused **and no connection is made** (a listener proves it by recording the self-check connection and no other), `http://` is refused, an unknown opaque id is refused |
 | `multi-instance-edge.sh` + `.ts` | R12-04 | one sign-in completes across two server processes behind a non-sticky edge: authorize on one, password sign-in on the other, code redeemed on a third hop |
 | `revocation-propagation.sh` | R12-06 | an API key revoked on instance A is refused by instance B on the **first** attempt, with no waiting |
+| `edge-split.sh` | R11-06 | with the BFF upstream stopped, `/bff/*` returns 502 while `/t/…/authorize` still answers 302 — and the BFF path recovers on its own once an upstream exists |
 | `workload-federation.sh` | R4-06 | an assertion from an issuer no trust row names is refused, and the server makes **zero outbound requests** for it — proven by a listener that records a self-check connection and nothing else |
 | `resource-families.sh` | R5-03 | a key scoped to one resource family reaches that family (200) and is refused on another (403 whose detail **names** it), while a broad admin credential still reaches both |
 | `invitation-join.sh` | R3-07 | an invited non-member signs in and is **auto-admitted** by the pending invitation naming their address; the membership exists afterwards and the invitation is marked accepted. A non-invited account cannot sign in at all (`account is not a member`) |
@@ -39,7 +40,6 @@ history of the machine that ran them. Until they are ported here, treat those ro
 | requirement | what the lost probe did |
 |---|---|---|
 | R2-04 adaptive step-up | fresh browser → `mfa_required`; known device + seen IP → 200; `acr_values=2` still forced |
-| R11-06 edge split | gateway stopped → `/bff` 502 while `/t/…/authorize` still 302 |
 | R4-03 SP-signed AuthnRequests | the redirect-binding signature verified with `openssl` against the SP certificate |
 
 Porting them is the highest-value next step for anyone continuing this work: an evidence claim that
