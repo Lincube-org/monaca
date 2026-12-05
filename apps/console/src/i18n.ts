@@ -8,6 +8,10 @@
  *
  * Interpolation uses `{name}` placeholders resolved by `t()`.
  */
+import { ref } from "vue";
+
+import { zhCN } from "./i18n.zh-CN";
+
 export const messages = {
   app: {
     name: "monaca",
@@ -1326,13 +1330,72 @@ type Leaves<T, Prefix extends string = ""> = {
 /** Every dotted message key, so a typo is a compile error rather than a raw key on screen. */
 export type MessageKey = Leaves<typeof messages>;
 
-function lookup(key: string): string | undefined {
-  let node: unknown = messages;
+/** The locales the console ships. Adding one is a dictionary plus this list — no template changes. */
+export const locales = ["en", "zh-CN"] as const;
+export type Locale = (typeof locales)[number];
+
+const STORAGE_KEY = "monaca.console.locale";
+
+/** A Chinese browser gets Chinese on first visit; an explicit choice always wins. */
+/**
+ * `globalThis` rather than bare globals: this module is also imported by scripts that run under
+ * Bun (the coverage check), where neither `localStorage` nor `document` exists.
+ */
+const browser = globalThis as {
+  localStorage?: { getItem(key: string): string | null; setItem(key: string, value: string): void };
+  navigator?: { language?: string };
+  document?: { documentElement: { lang: string } };
+};
+
+function detectLocale(): Locale {
+  try {
+    const stored = browser.localStorage?.getItem(STORAGE_KEY);
+    if (stored === "en" || stored === "zh-CN") return stored;
+  } catch {
+    // No storage (private mode, embedded webview): fall through to the browser language.
+  }
+  const language = (browser.navigator?.language ?? "en").toLowerCase();
+  return language.startsWith("zh") ? "zh-CN" : "en";
+}
+
+export const locale = ref<Locale>(detectLocale());
+
+function applyDocumentLanguage(value: Locale): void {
+  if (browser.document) browser.document.documentElement.lang = value;
+}
+
+export function setLocale(next: Locale): void {
+  locale.value = next;
+  try {
+    browser.localStorage?.setItem(STORAGE_KEY, next);
+  } catch {
+    // A preference that cannot be stored still applies to this session.
+  }
+  applyDocumentLanguage(next);
+}
+
+applyDocumentLanguage(locale.value);
+
+const dictionaries: Record<Locale, unknown> = { en: messages, "zh-CN": zhCN };
+
+function walk(root: unknown, key: string): string | undefined {
+  let node: unknown = root;
   for (const part of key.split(".")) {
     if (typeof node !== "object" || node === null) return undefined;
     node = (node as Record<string, unknown>)[part];
   }
   return typeof node === "string" ? node : undefined;
+}
+
+/**
+ * The active locale's string, falling back to English key by key.
+ *
+ * Per-key fallback is what makes a partial translation safe: a page that is half translated shows
+ * the translated half and English for the rest, instead of key names. The gap is reported by
+ * `scripts/i18n-coverage.ts` rather than discovered by a user.
+ */
+function lookup(key: string): string | undefined {
+  return walk(dictionaries[locale.value], key) ?? walk(messages, key);
 }
 
 /** Resolve a message, substituting `{name}` placeholders. An unknown key renders as itself. */

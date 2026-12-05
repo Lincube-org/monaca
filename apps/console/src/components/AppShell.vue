@@ -45,11 +45,12 @@ import {
   Webhook,
 } from "lucide-vue-next";
 import { computed, onMounted, ref, watch, type Component } from "vue";
+import { Languages } from "lucide-vue-next";
 import { RouterLink, RouterView, useRoute } from "vue-router";
 
 import { USE_MOCKS } from "@/api";
 import { useTheme } from "@/composables/use-theme";
-import { t } from "@/i18n";
+import { locale, setLocale, t, type Locale } from "@/i18n";
 import { useSession } from "@/queries";
 import { useUiStore } from "@/stores/ui";
 
@@ -81,6 +82,14 @@ const orgs = computed(() => session.data.value?.orgs ?? []);
  * "the system is down" from "you are not allowed". Saying which one it is costs one line.
  */
 const lacksManagement = computed(() => session.data.value?.management === "none");
+
+/** The language the switch would take you to, named in that language — never "zh-CN". */
+const localeLabel = computed(() => (locale.value === "zh-CN" ? "English" : "简体中文"));
+
+function toggleLocale(): void {
+  const next: Locale = locale.value === "zh-CN" ? "en" : "zh-CN";
+  setLocale(next);
+}
 
 const navItems: { name: string; label: string; icon: Component }[] = [
   { name: "overview", label: t("nav.overview"), icon: LayoutDashboard },
@@ -248,6 +257,16 @@ onMounted(apply);
           </p>
 
           <div class="mt-1.5 flex items-center gap-1">
+            <!-- Language before theme: it changes every word on the page, so it is the first
+                 control a new operator looks for when the console is in the wrong language. -->
+            <Tooltip>
+              <TooltipTrigger as-child>
+                <Button variant="ghost" size="icon-sm" :aria-label="localeLabel" @click="toggleLocale">
+                  <Languages />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>{{ localeLabel }}</TooltipContent>
+            </Tooltip>
             <Tooltip>
               <TooltipTrigger as-child>
                 <Button
