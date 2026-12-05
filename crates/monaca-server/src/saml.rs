@@ -1903,10 +1903,32 @@ yBmB6zxGbMUOJqnBXVciUg==
         assert!(scan_xml(xml).is_err());
     }
 
+    /// ADR 0013: one encrypted assertion and no plaintext one is a legal shape, so the scan
+    /// classifies it instead of refusing it — the caller is what still refuses, and it now has a
+    /// flag telling it why.
     #[test]
-    fn an_encrypted_assertion_is_rejected() {
+    fn an_encrypted_assertion_is_recognised() {
         let xml = r#"<samlp:Response xmlns:samlp="urn:oasis:names:tc:SAML:2.0:protocol"><saml:EncryptedAssertion xmlns:saml="urn:oasis:names:tc:SAML:2.0:assertion"/></samlp:Response>"#;
+        let scan = scan_xml(xml).expect("one encrypted assertion is a legal shape");
+        assert!(scan.encrypted);
+        assert_eq!(scan.in_response_to, None);
+    }
+
+    /// Two of them is the shape whose consumed node cannot be identified, so it stays refused.
+    #[test]
+    fn two_encrypted_assertions_are_rejected() {
+        let xml = r#"<samlp:Response xmlns:samlp="urn:oasis:names:tc:SAML:2.0:protocol"><saml:EncryptedAssertion xmlns:saml="urn:oasis:names:tc:SAML:2.0:assertion"/><saml:EncryptedAssertion xmlns:saml="urn:oasis:names:tc:SAML:2.0:assertion"/></samlp:Response>"#;
         assert!(scan_xml(xml).is_err());
+    }
+
+    /// A plaintext and an encrypted assertion in one message: refused before any key is touched.
+    #[test]
+    fn a_mixed_plaintext_and_encrypted_response_is_rejected() {
+        let xml = RESPONSE.replace(
+            "</samlp:Response>",
+            "<saml:EncryptedAssertion xmlns:saml=\"urn:oasis:names:tc:SAML:2.0:assertion\"/></samlp:Response>",
+        );
+        assert!(scan_xml(&xml).is_err());
     }
 
     #[test]
