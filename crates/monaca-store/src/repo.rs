@@ -6754,6 +6754,90 @@ impl Store {
         Ok(row)
     }
 
+    /// Why a merge was refused, before anything was written (R3-06, ADR 0016).
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    pub enum MergeRefusal {
+        /// The two accounts carry different primary addresses.
+        DifferentEmail,
+        /// An identifier on the absorbed account already exists on the survivor.
+        IdentifierCollision(String),
+        /// One of the two accounts does not exist.
+        UnknownAccount,
+    }
+
+    /// Merge `absorbed` into `survivor` on the tenant side (R3-06).
+    ///
+    /// Refusals are checked **before** any write, and the writes are one transaction: a half-merged
+    /// account could sign in as one person and act as another.
+    ///
+    /// Sessions of the absorbed account are **deleted**, not moved — re-pointing them would turn
+    /// "merge two accounts" into "take over an active session" (ADR 0016).
+    pub async fn merge_accounts(
+        &self,
+        tenant: &TenantRow,
+        survivor: Uuid,
+        absorbed: Uuid,
+    ) -> Result<Result<(), MergeRefusal>, StoreError> {
+        let pool = self.tenant_pool(&tenant.db_name).await?;
+        let mut tx = pool.begin().await?;
+        let emails: Vec<(Uuid, String)> = sqlx::query_as(
+            "SELECT id, primary_email FROM tenant.accounts WHERE id = ANY($1)",
+        )
+        .bind(&[survivor, absorbed][..])
+        .fetch_all(&mut *tx)
+        .await?;
+        let Some((_, survivor_email)) = emails.iter().find(|(id, _)| *id == survivor) else {
+            return Ok(Err(MergeRefusal::UnknownAccount));
+        };
+        let Some((_, absorbed_email)) = emails.iter().find(|(id, _)| *id == absorbed) else {
+            return Ok(Err(MergeRefusal::UnknownAccount));
+        };
+        if !survivor_email.eq_ignore_ascii_case(absorbed_email) {
+            return Ok(Err(MergeRefusal::DifferentEmail));
+        }
+        // An identifier that already exists on the survivor cannot be moved; silently dropping it
+        // would leave the person unable to sign in the way they used to.
+        let collision: Option<(String, String)> = sqlx::query_as(
+            "SELECT l.kind, l.value FROM tenant.account_identifiers l
+              WHERE l.account_id = $1
+                AND EXISTS (SELECT 1 FROM tenant.account_identifiers s
+                             WHERE s.account_id = $2
+                               AND s.kind = l.kind AND lower(s.value) = lower(l.value))
+              LIMIT 1",
+        )
+        .bind(absorbed)
+        .bind(survivor)
+        .fetch_optional(&mut *tx)
+        .await?;
+        if let Some((kind, value)) = collision {
+            return Ok(Err(MergeRefusal::IdentifierCollision(format!("{kind}:{value}"))));
+        }
+        for statement in [
+            "UPDATE tenant.account_identifiers SET account_id = $1 WHERE account_id = $2",
+            "UPDATE tenant.credentials SET account_id = $1 WHERE account_id = $2",
+            "UPDATE tenant.auth_codes SET account_id = $1 WHERE account_id = $2",
+            "UPDATE tenant.refresh_tokens SET account_id = $1 WHERE account_id = $2",
+        ] {
+            sqlx::query(statement)
+                .bind(survivor)
+                .bind(absorbed)
+                .execute(&mut *tx)
+                .await?;
+        }
+        // Not moved: a merge must not extend the authority of whoever was signed in as the
+        // duplicate.
+        sqlx::query("DELETE FROM tenant.sessions WHERE account_id = $1")
+            .bind(absorbed)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("DELETE FROM tenant.accounts WHERE id = $1")
+            .bind(absorbed)
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        Ok(Ok(()))
+    }
+
     /// The policy for one (resource type, action), or `None` when none is registered (R5-02).
     ///
     /// `None` is not "allow": the caller must treat the absence of a policy as a denial, and the
