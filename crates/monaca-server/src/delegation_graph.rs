@@ -33,17 +33,26 @@ pub async fn delegation_graph(
     // A read must not be able to look like a write.
     tx.rollback().await?;
 
+    // Typed ids, because every other endpoint in this server speaks them: a graph whose nodes carry
+    // a different id spelling from the agent it names is a graph a caller has to translate.
     let nodes: Vec<Value> = nodes
         .into_iter()
-        .map(|(id, name, state)| json!({"id": id, "name": name, "state": state}))
+        .map(|(id, name, state)| {
+            json!({
+                "id": monaca_types::AgentId::from_uuid(id).to_typed_string(),
+                "name": name,
+                "state": state,
+            })
+        })
         .collect();
     let edges: Vec<Value> = edges
         .into_iter()
         .map(|(parent, child, grant, scopes)| {
             json!({
-                "from": parent,
-                "to": child,
-                "grant_id": grant,
+                // `null` is the root edge: the account delegated straight to the agent.
+                "from": parent.map(|id| monaca_types::AgentId::from_uuid(id).to_typed_string()),
+                "to": monaca_types::AgentId::from_uuid(child).to_typed_string(),
+                "grant_id": monaca_types::GrantId::from_uuid(grant).to_typed_string(),
                 "scopes": scopes,
             })
         })
