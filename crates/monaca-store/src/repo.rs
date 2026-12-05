@@ -7681,6 +7681,35 @@ impl Store {
         Ok(true)
     }
 
+    // ---------------------------------------------------- delegation graph
+
+    /// The agents of this org, as graph nodes (R6-06).
+    pub async fn delegation_nodes(
+        conn: &mut PgConnection,
+    ) -> Result<Vec<(Uuid, String, String)>, StoreError> {
+        Ok(
+            sqlx::query_as::<_, (Uuid, String, String)>(
+                "SELECT id, name, state FROM agents ORDER BY name",
+            )
+            .fetch_all(&mut *conn)
+            .await?,
+        )
+    }
+
+    /// The delegation edges: `parent` is null when the account delegated straight to the agent.
+    pub async fn delegation_edges(
+        conn: &mut PgConnection,
+    ) -> Result<Vec<(Option<Uuid>, Uuid, Uuid, Vec<String>)>, StoreError> {
+        Ok(
+            sqlx::query_as::<_, (Option<Uuid>, Uuid, Uuid, Vec<String>)>(
+                "SELECT parent_agent, child_agent, grant_id, scopes
+                 FROM delegations ORDER BY created_at",
+            )
+            .fetch_all(&mut *conn)
+            .await?,
+        )
+    }
+
     // --------------------------------------------------------- audit checkpoints
 
     /// The position a checkpoint would be cut at: the newest committed event of this org's chain.

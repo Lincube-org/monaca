@@ -977,6 +977,11 @@ const SURFACE: &[(&str, &[&str], &str)] = &[
     ("/v1/roles/{role}", &["patch", "delete"], "One tenant role"),
     ("/v1/webhooks", &["get", "post"], "Webhooks"),
     (
+        "/v1/orgs/{org}/agents/delegation-graph",
+        &["get"],
+        "The organization's delegation graph",
+    ),
+    (
         "/v1/orgs/{org}/audit/checkpoints",
         &["post"],
         "Cut a signed audit checkpoint",
@@ -1453,6 +1458,11 @@ pub fn account_routes() -> Router<Arc<AppState>> {
 /// The `/v1` management API — §6.2.
 pub fn management_routes() -> Router<Arc<AppState>> {
     Router::new()
+        // R6-06: the delegation graph, for a browser and for a verifier.
+        .route(
+            "/v1/orgs/{org}/agents/delegation-graph",
+            get(crate::delegation_graph::delegation_graph),
+        )
         // R6-06: cut a signed checkpoint at an organization's chain head.
         .route(
             "/v1/orgs/{org}/audit/checkpoints",
