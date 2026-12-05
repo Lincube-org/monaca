@@ -183,22 +183,22 @@ mod tests {
     #[test]
     fn a_document_naming_another_id_is_refused() {
         let body = document("https://other.example.com/metadata.json", r#""https://client.example.com/cb""#);
-        assert_eq!(accept(URL, &body), Err(Refusal::IdMismatch));
+        assert!(matches!(accept(URL, &body), Err(Refusal::IdMismatch)));
     }
 
     #[test]
     fn a_redirect_uri_on_another_host_is_refused() {
         let body = document(URL, r#""https://evil.example.net/cb""#);
-        assert_eq!(accept(URL, &body), Err(Refusal::ForeignRedirectUri));
+        assert!(matches!(accept(URL, &body), Err(Refusal::ForeignRedirectUri)));
     }
 
     #[test]
     fn an_http_client_id_is_refused_before_any_request() {
         let body = document("http://client.example.com/metadata.json", "");
-        assert_eq!(
+        assert!(matches!(
             accept("http://client.example.com/metadata.json", &body),
             Err(Refusal::NotHttps)
-        );
+        ));
     }
 
     #[test]
