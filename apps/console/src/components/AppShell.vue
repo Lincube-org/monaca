@@ -44,7 +44,7 @@ import {
   Users,
   Webhook,
 } from "lucide-vue-next";
-import { computed, onMounted, type Component } from "vue";
+import { computed, onMounted, ref, watch, type Component } from "vue";
 import { RouterLink, RouterView, useRoute } from "vue-router";
 
 import { USE_MOCKS } from "@/api";
@@ -99,6 +99,20 @@ const navItems: { name: string; label: string; icon: Component }[] = [
 
 /** The route name drives the active marker, so a detail route keeps its section lit. */
 const activeName = computed(() => String(route.name ?? ""));
+
+/**
+ * The four destinations a phone gets without opening anything.
+ *
+ * A bottom bar holding twenty items is a bottom bar nobody can hit: the thumb travel between the
+ * first and the last is wider than the phone, and no label survives at that width. The bar carries
+ * what a console is opened for, and the rest lives one tap away — in the same order the desktop rail
+ * uses, so the memory of where things are still transfers.
+ */
+const mobileTabs = computed(() => navItems.slice(0, 4));
+const mobileSheet = ref(false);
+
+/** A destination was chosen, so the sheet has done its job. */
+watch(() => route.name, () => { mobileSheet.value = false; });
 
 function setTheme(choice: "system" | "light" | "dark"): void {
   ui.setTheme(choice);
@@ -277,26 +291,72 @@ onMounted(apply);
             </span>
           </RouterLink>
 
-          <nav class="scroll-thin -mx-1 flex min-w-0 flex-1 items-center gap-1 overflow-x-auto sm:hidden">
-            <RouterLink
-              v-for="item in navItems"
-              :key="item.name"
-              :to="{ name: item.name }"
-              class="shrink-0 rounded-md px-2 py-1 text-[12.5px] font-medium transition-colors"
-              :class="activeName === item.name ? 'bg-surface-muted text-ink' : 'text-ink-muted hover:text-ink'"
-            >
-              {{ item.label }}
-            </RouterLink>
-          </nav>
-
           <span class="mono-data ml-auto hidden shrink-0 text-[11.5px] text-ink-faint sm:block">
             {{ ui.tenant }} / {{ ui.org }}
           </span>
         </header>
 
-        <main class="min-w-0 flex-1 px-4 py-5 sm:px-5">
+        <!-- The phone's bar needs room underneath, or the last card hides behind it. -->
+        <main class="min-w-0 flex-1 px-4 py-5 pb-24 sm:px-5 sm:pb-5">
           <RouterView />
         </main>
+      </div>
+
+      <!-- The phone's navigation. The rail is hidden below `sm`, and a horizontal strip of
+           twenty labels in the header was the previous answer to that — it is not navigation,
+           it is a list you scroll until you find the word you want. A thumb reaches the bottom of
+           a phone, so the four everyday destinations sit there and everything else is one tap
+           away. -->
+      <nav
+        class="fixed inset-x-0 bottom-0 z-30 flex items-stretch border-t border-rule bg-surface pb-[env(safe-area-inset-bottom)] sm:hidden"
+        :aria-label="t('nav.primary')"
+      >
+        <RouterLink
+          v-for="item in mobileTabs"
+          :key="item.name"
+          :to="{ name: item.name }"
+          class="flex flex-1 flex-col items-center gap-0.5 py-2 text-[10.5px] font-medium"
+          :class="activeName === item.name ? 'text-brand' : 'text-ink-muted'"
+        >
+          <component :is="item.icon" class="size-[18px]" aria-hidden="true" />
+          <span class="max-w-full truncate px-1">{{ item.label }}</span>
+        </RouterLink>
+        <button
+          type="button"
+          class="flex flex-1 flex-col items-center gap-0.5 py-2 text-[10.5px] font-medium"
+          :class="mobileSheet ? 'text-brand' : 'text-ink-muted'"
+          :aria-expanded="mobileSheet"
+          @click="mobileSheet = !mobileSheet"
+        >
+          <Menu class="size-[18px]" aria-hidden="true" />
+          <span class="max-w-full truncate px-1">{{ t("nav.more") }}</span>
+        </button>
+      </nav>
+
+      <div
+        v-if="mobileSheet"
+        class="fixed inset-0 z-40 bg-ink/30 sm:hidden"
+        role="presentation"
+        @click.self="mobileSheet = false"
+      >
+        <nav
+          class="absolute inset-x-0 bottom-0 max-h-[70vh] overflow-y-auto rounded-t-xl border-t border-rule bg-surface p-3 pb-[calc(env(safe-area-inset-bottom)+0.75rem)]"
+          :aria-label="t('nav.more')"
+        >
+          <p class="px-2 pb-2 text-[11px] font-semibold uppercase tracking-wide text-ink-faint">
+            {{ t("nav.more") }}
+          </p>
+          <RouterLink
+            v-for="item in navItems"
+            :key="item.name"
+            :to="{ name: item.name }"
+            class="flex items-center gap-3 rounded-md px-2 py-2 text-[13.5px]"
+            :class="activeName === item.name ? 'bg-surface-muted text-ink' : 'text-ink-muted'"
+          >
+            <component :is="item.icon" class="size-4" aria-hidden="true" />
+            <span class="truncate">{{ item.label }}</span>
+          </RouterLink>
+        </nav>
       </div>
     </div>
 

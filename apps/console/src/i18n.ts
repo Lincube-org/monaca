@@ -39,6 +39,7 @@ export const messages = {
     section: "Tenant",
     collapse: "Collapse sidebar",
     expand: "Expand sidebar",
+    more: "More",
   },
   org: {
     switcherLabel: "Tenant and organization",
