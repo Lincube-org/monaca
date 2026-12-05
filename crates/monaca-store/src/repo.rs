@@ -7697,13 +7697,26 @@ impl Store {
     }
 
     /// The delegation edges: `parent` is null when the account delegated straight to the agent.
+    ///
+    /// Two sources, because the graph has two kinds of edge and only one of them is a row:
+    ///
+    /// * an **active grant** is a delegation from the account to the agent — that is what a grant
+    ///   is, and it is written by every `POST /v1/orgs/{org}/grants`;
+    /// * a row in `delegations` is a hop **between agents**, which nothing writes yet.
+    ///
+    /// Reading only `delegations` would draw an empty graph in a system full of live delegations.
     pub async fn delegation_edges(
         conn: &mut PgConnection,
     ) -> Result<Vec<(Option<Uuid>, Uuid, Uuid, Vec<String>)>, StoreError> {
         Ok(
             sqlx::query_as::<_, (Option<Uuid>, Uuid, Uuid, Vec<String>)>(
-                "SELECT parent_agent, child_agent, grant_id, scopes
-                 FROM delegations ORDER BY created_at",
+                "SELECT NULL::uuid AS parent_agent, g.agent_id AS child_agent, g.id AS grant_id,
+                        g.scopes
+                   FROM grants g
+                  WHERE g.revoked_at IS NULL
+                  UNION ALL
+                 SELECT d.parent_agent, d.child_agent, d.grant_id, d.scopes
+                   FROM delegations d",
             )
             .fetch_all(&mut *conn)
             .await?,
