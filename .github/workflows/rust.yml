@@ -148,6 +148,12 @@ jobs:
       - name: cargo nextest run --workspace
         run: cargo nextest run --workspace --no-fail-fast
 
+      # R5-02. These tests live behind the `cedar` feature, so the workspace run above skips them.
+      # A test that is written but never selected is indistinguishable from a test that was never
+      # written, and this step is what makes the difference visible.
+      - name: cargo nextest run (monaca-policy, Cedar enabled)
+        run: cargo nextest run -p monaca-policy --features cedar --no-fail-fast
+
   # ---------------------------------------------------------------------------------------
   # Release build matrix. Produces the two artifact families fetch:native consumes: the
   # server executable and the napi .node. The binding is built through the package.json
