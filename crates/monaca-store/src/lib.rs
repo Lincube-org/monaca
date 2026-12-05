@@ -60,7 +60,7 @@ pub use repo::{
     SamlStateRow, SessionRow, SignInExperienceRow, SignInGuardrailsPatch, SignInPhraseRow,
     SigningKeyDetailRow, SigningKeyMetaRow, SigningKeyRow, SocialConnectorRow, SocialIdentityRow,
     SocialStateRow, SsoConnectorRow, SsoStateRow, TrustedDeviceRow, UsageSummaryRow,
-    VerificationRow, WebhookDeliveryRow, WebhookRow,
+    MergeRefusal, VerificationRow, WebhookDeliveryRow, WebhookRow,
 };
 pub use runtime_state::InteractionRow;
 
