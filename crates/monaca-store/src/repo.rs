@@ -6828,6 +6828,16 @@ impl Store {
         if let Some((kind, value)) = collision {
             return Ok(Err(MergeRefusal::IdentifierCollision(format!("{kind}:{value}"))));
         }
+        // A person has **one** password. Moving the absorbed account's password credential would
+        // leave the survivor with two, and a sign-in that picks the other one rejects the password
+        // the person actually uses. Other credential kinds (passkeys, social identities) move: they
+        // are additional doors into the same person, not a second password.
+        sqlx::query(
+            "DELETE FROM tenant.credentials WHERE account_id = $1 AND kind = 'password'",
+        )
+        .bind(absorbed)
+        .execute(&mut *tx)
+        .await?;
         for statement in [
             "UPDATE tenant.account_identifiers SET account_id = $1 WHERE account_id = $2",
             "UPDATE tenant.credentials SET account_id = $1 WHERE account_id = $2",
