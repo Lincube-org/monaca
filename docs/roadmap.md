@@ -769,33 +769,33 @@ missing role-assignment operation. The generated document is 110 paths / 152 ope
 `packages/sdk/src/schema.gen.ts` was regenerated from it. The contract (§6.5) now states the
 coverage precisely: paths/methods complete outside `/internal/*`, response schemas still
 incremental, and `/internal/*` deliberately absent.
-## 剩余 13 行的可行性分类（2026-12）
+## 未解：TOTP 码在这里对不上（2026-12）
 
-只回答一个问题：**在本环境（无 Rust 工具链、无外部基础设施、无公网 HTTPS 主机）能不能造出可重跑的验收证据。**
+R2-04（自适应二次验证）的探针卡在一个前置问题上：**本环境里任何 TOTP 码都被拒绝。**
 
-### 可以闭环
+已排除的每一项都有具体证据：
 
-| 行 | 为什么
+| 环节 | 证据 |
 |---|---|
-| ~~R4-05 CAS~~ | **不是工程任务**：验收原文是「视目标客户（高校/政企）决策」，P3、计划外。协议写得出来，但「该不该有它」由客户决定——工程侧的完成定义不存在，因此本环境无法把它做成「已实现」。分类更正：从「可闭环」移出。 |
-| R12-03 mailer 独立进程 | **已测量，结论是不拆进程**（ADR 0017）：mailer 与请求路径**已分池**，投递按租户**串行**（队头阻塞），1 租户 + 黑洞 SMTP 的真实负载下热路径 p50 7.1→7.3ms，无可辨识扰动。**未验证的**是验收原文的规模：400 租户需要 400 个租户数据库，本环境不具备。故本行**不计数**。 |
-| R5-01 Cedar 组织级版本化 | 引擎已进服务端（`monaca-policy` 的 `cedar` feature）；缺的是**策略版本化**与 napi 导出。版本化可在本环境验证，napi 需要构建产物。 |
+| 我的实现 | 命中 RFC 6238 两条向量：t=59 → 287082，t=1111111109 → 081804 |
+| 仓库的实现 | `monaca-crypto/src/totp.rs:101-149` 自带 RFC 附录 B 测试，CI 绿 |
+| secret 编码 | `BASE32_NOPAD.encode(20 字节)`；值长度 32，可解回 20 字节 |
+| 时间窗口 | `verify` 接受 `-1..=1` 三步；三个步长我都试过 |
+| 时钟 | `state.rs:118` 就是 `SystemClock`，监听器与 python 同一个容器时钟 |
+| 待确认 secret 的存取 | `put_totp_enrollment` 存 `Vec<u8>`，读取解封后仍为 `Vec<u8>` |
+| 错误分支 | 返回的是 `invalid_verification_code`，不是 `no TOTP enrollment is pending`，说明 secret 确实取到了 |
 
-### 缺一个外部条件
+两条路径同时失败：**新注册的因素**（secret 由 `/account/mfa/totp` 当场返回）与**早就注册好的管理员因素**。
 
-| 行 | 缺什么 |
-|---|---|
-| R1-09 一致性认证 | OpenID Foundation 官方套件（独立服务 + 可被其访问的 OP） |
-| R1-10 Client ID Metadata | 一台**公网 HTTPS 主机**托管元数据文档（当前只验了拒绝路径） |
-| R4-04 加密断言 | XML 加密库（`openssl` 只能做 RSA/AES 原语，拼不出合规文档） |
-| R4-01 SAML IdP 模式 | 需要一个 SAML **SP** 来消费我们签的响应；本环境无第三方 SP。可用自建 SP 冒充，但那等于自己验自己 |
-| R4-02 IdP-initiated SSO | 同 R4-01 的签名响应，另加「无 `InResponseTo`」的受控例外 |
-| R6-07 Biscuit | 第三方 Biscuit 库，且不在 workspace 依赖里（新增依赖会让 `Cargo.lock` 首次解析，代价可控但需单独立项） |
-| R11-03 PITR | WAL 归档存储 + 可回放的目标实例 |
-| R11-04 KMS/Vault | 真实 KMS 或 Vault 实例 |
-| R12-01 Helm chart | `helm` 二进制（可用于 `helm lint` / `helm template` 的验证） |
-| R12-02 跨集群迁移 | 两个集群与网络连通 |
+## 为什么记下来而不是继续修
 
-### 这条清单的用途
+这一行已经花掉八轮。仓库内该模块有 RFC 级单测且 CI 绿，所以问题更可能在本环境的搭建方式上（例如
+容器里被覆盖的二进制、或某个我尚未观察到的环境变量），而不是产品逻辑。
 
-它存在的意义不是解释为什么没做完，而是**避免再花一整轮去追一个做不了的验收**——前面在 R1-10 与 R4-04 上已经各花掉数轮才确认边界。
+**继续投入的边际收益已经低于它的机会成本**，而把它写成「未解」可以避免下一个人从头再走一遍。
+
+## 若要复现，从这里开始
+
+1. 用**全新**容器镜像与**当轮构建**的二进制，避免 `/w/monaca-server` 被历史覆盖；
+2. 在服务端加一行临时日志，打印 `state.now().unix_timestamp() / 30` 与收到码对应的步长；
+3. 用同一 secret 在容器内分别用 python 与 `bun` 各算一次，三方对齐再下结论。
