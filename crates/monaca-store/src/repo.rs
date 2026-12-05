@@ -994,6 +994,17 @@ pub struct SigningKeyRow {
     pub public_jwk: Value,
 }
 
+/// Why a merge was refused, before anything was written (R3-06, ADR 0016).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MergeRefusal {
+    /// The two accounts carry different primary addresses.
+    DifferentEmail,
+    /// An identifier on the absorbed account already exists on the survivor.
+    IdentifierCollision(String),
+    /// One of the two accounts does not exist.
+    UnknownAccount,
+}
+
 /// The key that signs audit checkpoints (R6-06).
 #[derive(Debug, Clone, FromRow)]
 pub struct CheckpointKeyRow {
@@ -6754,16 +6765,6 @@ impl Store {
         Ok(row)
     }
 
-    /// Why a merge was refused, before anything was written (R3-06, ADR 0016).
-    #[derive(Debug, Clone, PartialEq, Eq)]
-    pub enum MergeRefusal {
-        /// The two accounts carry different primary addresses.
-        DifferentEmail,
-        /// An identifier on the absorbed account already exists on the survivor.
-        IdentifierCollision(String),
-        /// One of the two accounts does not exist.
-        UnknownAccount,
-    }
 
     /// Merge `absorbed` into `survivor` on the tenant side (R3-06).
     ///
