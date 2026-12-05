@@ -22,6 +22,7 @@ mod china_messaging;
 mod china_social;
 mod cli;
 mod client_ip;
+mod client_metadata;
 mod clients;
 mod config;
 mod copy;
