@@ -1031,6 +1031,15 @@ pub async fn saml_acs(
     let xml = decode_saml_response(&form.saml_response)?;
     let scan =
         scan_xml(&xml).map_err(|detail| ApiError::problem(kinds::INVALID_REQUEST, detail))?;
+    // ADR 0013 phase two is not wired yet: the shape is now recognised and safe, but the decrypted
+    // assertion has not been through the same scan the plaintext one gets, so it is still refused.
+    // Refusing here keeps today's behaviour byte for byte until that half exists.
+    if scan.encrypted {
+        return Err(ApiError::problem(
+            kinds::INVALID_REQUEST,
+            "encrypted assertions are recognised but not yet accepted by this SP",
+        ));
+    }
     if scan.in_response_to.is_none() {
         return Err(ApiError::problem(
             kinds::INVALID_REQUEST,
@@ -1628,6 +1637,8 @@ fn decode_saml_request(value: &str) -> Result<String, ApiError> {
 struct XmlScan {
     /// The root `InResponseTo`, when present and non-empty.
     in_response_to: Option<String>,
+    /// Whether the message carries its assertion in an `<EncryptedAssertion>` (ADR 0013).
+    encrypted: bool,
 }
 
 /// Reject the constructs the SAML profile forbids and pin the one assertion the profile allows.
@@ -1712,10 +1723,22 @@ fn scan_xml(xml: &str) -> Result<XmlScan, String> {
             Err(err) => return Err(format!("the SAML XML is malformed: {err}")),
         }
     }
-    if encrypted > 0 {
-        return Err("encrypted assertions are not supported by this SP".into());
+    // ADR 0013 phase one: exactly one of two shapes is allowed. One plaintext assertion keeps
+    // today's meaning; one encrypted assertion with no plaintext one is what an encrypting IdP
+    // sends. Anything else — two encrypted, or one of each — is a shape whose consumed node could
+    // not be identified, so it is refused here, before any key is touched.
+    if root.as_deref() != Some("Response") && encrypted > 0 {
+        return Err("encrypted content is only accepted in a Response".into());
     }
-    if root.as_deref() == Some("Response") && assertions != 1 {
+    if root.as_deref() == Some("Response") && encrypted > 1 {
+        return Err(format!(
+            "the response must carry at most one encrypted Assertion, found {encrypted}"
+        ));
+    }
+    if root.as_deref() == Some("Response") && encrypted == 1 && assertions != 0 {
+        return Err("the response mixes a plaintext and an encrypted Assertion".into());
+    }
+    if root.as_deref() == Some("Response") && encrypted == 0 && assertions != 1 {
         return Err(format!(
             "the response must carry exactly one Assertion, found {assertions}"
         ));
@@ -1724,7 +1747,10 @@ fn scan_xml(xml: &str) -> Result<XmlScan, String> {
     {
         return Err("the Assertion must be a direct child of the Response".into());
     }
-    Ok(XmlScan { in_response_to })
+    Ok(XmlScan {
+        in_response_to,
+        encrypted: encrypted > 0,
+    })
 }
 
 /// Map a library rejection to a problem without leaking whether a key or the clock was at fault —
