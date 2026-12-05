@@ -33,7 +33,7 @@ pub enum InstanceDecision {
     Allow,
     /// Denied. `layer` is what an operator needs: which knob to turn, not which expression matched.
     Deny {
-        /// `no_policy`, `malformed`, `no_match`, or `error`.
+        /// `malformed`, `no_match`, or `error`.
         layer: &'static str,
     },
 }
@@ -51,9 +51,6 @@ pub fn evaluate_instance(
     let Ok(policy_set) = policies.parse::<PolicySet>() else {
         return InstanceDecision::Deny { layer: "malformed" };
     };
-    if policy_set.is_empty() {
-        return InstanceDecision::Deny { layer: "no_policy" };
-    }
     let Ok(entities) = Entities::from_json_str(entities, None) else {
         return InstanceDecision::Deny { layer: "error" };
     };
@@ -67,7 +64,11 @@ pub fn evaluate_instance(
     let Ok(request) = Request::new(principal, action, resource, Context::empty(), None) else {
         return InstanceDecision::Deny { layer: "error" };
     };
-    match Authorizer::new().is_authorized(&request, &policy_set, &entities) {
+    // `is_authorized` returns a `Response`, not a `Decision` — the decision is one field of it.
+    // An empty policy set reaches here too: Cedar denies when no policy permits, which is the
+    // fail-closed answer, so it does not need its own branch.
+    let response = Authorizer::new().is_authorized(&request, &policy_set, &entities);
+    match response.decision() {
         CedarDecision::Allow => InstanceDecision::Allow,
         CedarDecision::Deny => InstanceDecision::Deny { layer: "no_match" },
     }
