@@ -118,6 +118,17 @@ async function lookupOwnOrgs(deps: BffDeps, accessToken: string, accountId: stri
     );
     if (!response.ok) {
       deps.logger.warn("bff: membership lookup failed", { status: response.status });
+      // 403 is the *expected* answer for an ordinary member: the member list is a management read,
+      // and a console user is not necessarily an org administrator. Returning [] here hid every
+      // page behind "No organizations", which looked like a broken backend.
+      //
+      // The pinned org is a fact, not a guess: /bff/login sends `organization=<bffDefaultOrg>` on
+      // the authorize request, and sign-in itself refuses an account that is not a member of it
+      // (or admitted into it by an invitation). The role stays "member" — the least privilege this
+      // path can claim — and the server still rejects anything the account may not do.
+      if (response.status === 401 || response.status === 403) {
+        return [{ slug: config.bffDefaultOrg, role: "member" }];
+      }
       return [];
     }
     const page = (await response.json()) as { items?: { account_id?: string; role?: string }[] };
