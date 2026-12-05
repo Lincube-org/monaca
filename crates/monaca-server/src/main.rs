@@ -21,6 +21,7 @@ mod ciba;
 mod china_messaging;
 mod china_social;
 mod cli;
+mod audit_checkpoint;
 mod client_ip;
 mod client_metadata;
 mod clients;
