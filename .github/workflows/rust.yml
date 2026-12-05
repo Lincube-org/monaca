@@ -90,6 +90,11 @@ jobs:
       - name: cargo clippy --workspace --all-targets
         run: cargo clippy --workspace --all-targets
 
+      # R5-02. The Cedar evaluator is behind an optional feature, so the default build above never
+      # compiles it — a step for it is the difference between "written" and "checked".
+      - name: cargo clippy (monaca-policy, Cedar enabled)
+        run: cargo clippy -p monaca-policy --all-targets --features cedar
+
   # ---------------------------------------------------------------------------------------
   # Every query is covered by #[sqlx::test] against a real PostgreSQL 18 (§12). No service
   # password: the runner connects to the trust-authenticated port over TCP.
