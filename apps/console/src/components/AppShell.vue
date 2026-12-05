@@ -74,6 +74,14 @@ const session = useSession();
 const email = computed(() => session.data.value?.email ?? t("common.unknown"));
 const orgs = computed(() => session.data.value?.orgs ?? []);
 
+/**
+ * Signed in, but with no role that grants management access.
+ *
+ * Without this the console looks broken: every list answers 403 and the reader has no way to tell
+ * "the system is down" from "you are not allowed". Saying which one it is costs one line.
+ */
+const lacksManagement = computed(() => session.data.value?.management === "none");
+
 const navItems: { name: string; label: string; icon: Component }[] = [
   { name: "overview", label: t("nav.overview"), icon: LayoutDashboard },
   { name: "organizations", label: t("nav.organizations"), icon: Building2 },
@@ -295,6 +303,14 @@ onMounted(apply);
             {{ ui.tenant }} / {{ ui.org }}
           </span>
         </header>
+
+        <p
+          v-if="lacksManagement"
+          class="border-b border-warn/40 bg-warn-soft px-4 py-2 text-[12.5px] leading-snug text-ink sm:px-5"
+          role="status"
+        >
+          {{ t("session.noManagement") }}
+        </p>
 
         <!-- The phone's bar needs room underneath, or the last card hides behind it. -->
         <main class="min-w-0 flex-1 px-4 py-5 pb-24 sm:px-5 sm:pb-5">

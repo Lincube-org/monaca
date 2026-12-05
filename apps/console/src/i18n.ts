@@ -41,6 +41,11 @@ export const messages = {
     expand: "Expand sidebar",
     more: "More",
   },
+  view: {
+    label: "List layout",
+    table: "Table",
+    cards: "Cards",
+  },
   org: {
     switcherLabel: "Tenant and organization",
     tenant: "Tenant",
@@ -58,6 +63,8 @@ export const messages = {
     signedInAs: "Signed in as",
     signOut: "Sign out",
     signOutFailed: "Could not sign out",
+    noManagement:
+      "Your account holds no management role in this tenant, so every list will look empty. Ask an administrator to assign one.",
     reauthNeeded: "Your session expired",
     reauthHint: "Sign in again to keep working.",
     signIn: "Sign in",

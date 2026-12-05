@@ -17,12 +17,6 @@ import {
   Label,
   NativeSelect,
   ScopeBadge,
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
   toast,
 } from "@monaca/ui";
 import { Plus, RefreshCw } from "lucide-vue-next";
@@ -36,6 +30,8 @@ import type {
   OrgRole,
   OrgRoleDetail,
 } from "@/api/types";
+import DataView from "@/components/DataView.vue";
+import type { DataColumn } from "@/components/data-view";
 import PageHeader from "@/components/PageHeader.vue";
 import QueryBoundary from "@/components/QueryBoundary.vue";
 import { t } from "@/i18n";
@@ -375,6 +371,13 @@ async function confirmRevokeInvitation(): Promise<void> {
     revokeInvitationError.value = describeError(error).title;
   }
 }
+const columns: DataColumn[] = [
+  { key: "name", label: t("members.account"), primary: true },
+  { key: "email", label: t("members.email") },
+  { key: "role", label: t("members.role") },
+  { key: "accountId", label: t("members.accountId") },
+  { key: "actions", label: "", cards: false },
+];
 </script>
 
 <template>
@@ -411,36 +414,35 @@ async function confirmRevokeInvitation(): Promise<void> {
         </Button>
       </template>
 
-      <Table>
-        <TableHeader>
-          <TableRow class="hover:bg-transparent">
-            <TableHead>{{ t('members.account') }}</TableHead>
-            <TableHead>{{ t('members.email') }}</TableHead>
-            <TableHead>{{ t('members.role') }}</TableHead>
-            <TableHead>{{ t('members.accountId') }}</TableHead>
-            <TableHead class="w-[1%]" />
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          <TableRow v-for="member in members.data.value?.items ?? []" :key="member.account_id">
-            <TableCell class="font-medium text-ink">{{ member.email.split('@')[0] }}</TableCell>
-            <TableCell class="text-ink-muted">{{ member.email }}</TableCell>
-            <TableCell>
-              <Badge :variant="member.role === 'owner' ? 'brand' : member.role === 'admin' ? 'info' : 'muted'">
-                {{ roleLabel[member.role] }}
-              </Badge>
-            </TableCell>
-            <TableCell class="mono-data text-[11.5px] text-ink-faint">{{ member.account_id }}</TableCell>
-            <TableCell>
-              <div class="flex justify-end">
-                <Button variant="secondary" size="xs" @click="openRoles(member)">
-                  {{ t('members.orgRoles') }}
-                </Button>
-              </div>
-            </TableCell>
-          </TableRow>
-        </TableBody>
-      </Table>
+      <DataView
+        :columns="columns"
+        :rows="members.data.value?.items ?? []"
+        row-key="account_id"
+        storage-key="members"
+      >
+        <template #cell-name="{ row: member }">
+          <span class="font-medium text-ink">{{ member.email.split('@')[0] }}</span>
+        </template>
+        <template #cell-email="{ row: member }">
+          <span class="text-ink-muted">{{ member.email }}</span>
+        </template>
+        <template #cell-role="{ row: member }">
+          <Badge :variant="member.role === 'owner' ? 'brand' : member.role === 'admin' ? 'info' : 'muted'">
+            {{ roleLabel[member.role] }}
+          </Badge>
+        </template>
+        <template #cell-accountId="{ row: member }">
+          <span class="mono-data text-[11.5px] text-ink-faint">{{ member.account_id }}</span>
+        </template>
+        <template #cell-actions="{ row: member }">
+          <div class="flex justify-end">
+            <Button variant="secondary" size="xs" @click="openRoles(member)">{{ t('members.orgRoles') }}</Button>
+          </div>
+        </template>
+        <template #card-actions="{ row: member }">
+          <Button variant="secondary" size="xs" @click="openRoles(member)">{{ t('members.orgRoles') }}</Button>
+        </template>
+      </DataView>
     </QueryBoundary>
 
     <Card>

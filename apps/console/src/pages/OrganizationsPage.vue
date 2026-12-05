@@ -10,12 +10,6 @@ import {
   DialogTitle,
   Input,
   Label,
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
   toast,
 } from "@monaca/ui";
 import { Plus, RefreshCw } from "lucide-vue-next";
@@ -23,6 +17,8 @@ import { computed, ref, watch } from "vue";
 
 import { describeError } from "@/api/contract";
 import type { Organization } from "@/api/types";
+import DataView from "@/components/DataView.vue";
+import type { DataColumn } from "@/components/data-view";
 import PageHeader from "@/components/PageHeader.vue";
 import QueryBoundary from "@/components/QueryBoundary.vue";
 import { t } from "@/i18n";
@@ -124,6 +120,11 @@ async function reactivate(org: Organization): Promise<void> {
     toast({ title: t("organizations.actionFailed"), description: describeError(error).title, variant: "error" });
   }
 }
+const columns: DataColumn[] = [
+  { key: "slug", label: t("organizations.slug"), primary: true },
+  { key: "state", label: t("organizations.state") },
+  { key: "actions", label: "", cards: false },
+];
 </script>
 
 <template>
@@ -160,29 +161,20 @@ async function reactivate(org: Organization): Promise<void> {
         </Button>
       </template>
 
-      <Table>
-        <TableHeader>
-          <TableRow class="hover:bg-transparent">
-            <TableHead>{{ t('organizations.slug') }}</TableHead>
-            <TableHead>{{ t('organizations.state') }}</TableHead>
-            <TableHead class="w-[1%]" />
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          <TableRow v-for="org in rows" :key="org.id">
-            <TableCell>
-              <span class="flex items-center gap-1.5">
-                <span class="font-medium text-ink">{{ org.slug }}</span>
-                <Badge v-if="org.is_default" variant="brand">{{ t('organizations.defaultBadge') }}</Badge>
-              </span>
-              <span class="mono-data mt-0.5 block text-[11px] text-ink-faint">{{ org.id }}</span>
-            </TableCell>
-            <TableCell>
-              <Badge :variant="org.state === 'active' ? 'allow' : 'muted'">
-                {{ org.state === "active" ? t("organizations.stateActive") : t("organizations.stateArchived") }}
-              </Badge>
-            </TableCell>
-            <TableCell>
+      <DataView :columns="columns" :rows="rows" row-key="id" storage-key="organizations">
+        <template #cell-slug="{ row: org }">
+          <span class="flex items-center gap-1.5">
+            <span class="font-medium text-ink">{{ org.slug }}</span>
+            <Badge v-if="org.is_default" variant="brand">{{ t('organizations.defaultBadge') }}</Badge>
+          </span>
+          <span class="mono-data mt-0.5 block text-[11px] text-ink-faint">{{ org.id }}</span>
+        </template>
+        <template #cell-state="{ row: org }">
+          <Badge :variant="org.state === 'active' ? 'allow' : 'muted'">
+            {{ org.state === "active" ? t("organizations.stateActive") : t("organizations.stateArchived") }}
+          </Badge>
+        </template>
+        <template #cell-actions="{ row: org }">
               <div class="flex justify-end gap-1.5">
                 <Button
                   v-if="org.state === 'active' && !org.is_default"
@@ -210,10 +202,37 @@ async function reactivate(org: Organization): Promise<void> {
                   {{ t('organizations.defaultHint') }}
                 </span>
               </div>
-            </TableCell>
-          </TableRow>
-        </TableBody>
-      </Table>
+        </template>
+        <template #card-actions="{ row: org }">
+              <div class="flex justify-end gap-1.5">
+                <Button
+                  v-if="org.state === 'active' && !org.is_default"
+                  variant="secondary"
+                  size="xs"
+                  :disabled="updateOrganization.isPending.value"
+                  @click="openArchive(org)"
+                >
+                  {{ t('organizations.archive') }}
+                </Button>
+                <Button
+                  v-else-if="org.state === 'archived'"
+                  variant="secondary"
+                  size="xs"
+                  :disabled="updateOrganization.isPending.value"
+                  @click="reactivate(org)"
+                >
+                  {{ t('organizations.reactivate') }}
+                </Button>
+                <span
+                  v-else-if="org.is_default"
+                  class="text-[11.5px] text-ink-faint"
+                  :title="t('organizations.defaultHint')"
+                >
+                  {{ t('organizations.defaultHint') }}
+                </span>
+              </div>
+        </template>
+      </DataView>
     </QueryBoundary>
 
     <Dialog v-model:open="createOpen">

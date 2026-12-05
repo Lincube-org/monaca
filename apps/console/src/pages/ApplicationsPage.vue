@@ -12,12 +12,6 @@ import {
   Input,
   Label,
   NativeSelect,
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
   Textarea,
   toast,
 } from "@monaca/ui";
@@ -26,6 +20,8 @@ import { computed, ref, watch } from "vue";
 
 import { describeError } from "@/api/contract";
 import type { Client, ClientKind } from "@/api/types";
+import DataView from "@/components/DataView.vue";
+import type { DataColumn } from "@/components/data-view";
 import PageHeader from "@/components/PageHeader.vue";
 import QueryBoundary from "@/components/QueryBoundary.vue";
 import { t } from "@/i18n";
@@ -295,6 +291,15 @@ function formatDate(at: string): string {
   const parsed = new Date(at);
   return Number.isNaN(parsed.getTime()) ? at : parsed.toISOString().slice(0, 10);
 }
+/** The five fields a row is read by; `actions` is the trailing control group, tables only. */
+const columns: DataColumn[] = [
+  { key: "name", label: t("applications.name"), primary: true, cellClass: "max-w-[240px]" },
+  { key: "kind", label: t("applications.kind") },
+  { key: "redirects", label: t("applications.redirects"), cellClass: "max-w-[220px]" },
+  { key: "scopes", label: t("applications.scopes"), cellClass: "max-w-[180px]" },
+  { key: "created", label: t("applications.created") },
+  { key: "actions", label: "", cards: false },
+];
 </script>
 
 <template>
@@ -331,81 +336,46 @@ function formatDate(at: string): string {
         </Button>
       </template>
 
-      <Table>
-        <TableHeader>
-          <TableRow class="hover:bg-transparent">
-            <TableHead>{{ t('applications.name') }}</TableHead>
-            <TableHead>{{ t('applications.kind') }}</TableHead>
-            <TableHead>{{ t('applications.redirects') }}</TableHead>
-            <TableHead>{{ t('applications.scopes') }}</TableHead>
-            <TableHead>{{ t('applications.created') }}</TableHead>
-            <TableHead class="w-[1%]" />
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          <TableRow v-for="client in rows" :key="client.id">
-            <TableCell class="max-w-[240px]">
-              <span class="flex items-center gap-1.5">
-                <span class="truncate font-medium text-ink">{{ client.name }}</span>
-                <Badge v-if="client.is_third_party" variant="warn">
-                  {{ t('applications.thirdPartyBadge') }}
-                </Badge>
-              </span>
-              <span class="mono-data mt-0.5 block truncate text-[11px] text-ink-faint">
-                {{ client.client_id }}
-              </span>
-            </TableCell>
-            <TableCell>
-              <Badge :variant="client.kind === 'confidential' ? 'info' : 'muted'">
-                {{ kindLabel[client.kind] }}
-              </Badge>
-            </TableCell>
-            <TableCell class="max-w-[220px]">
-              <template v-if="primaryUri(client)">
-                <span class="mono-data block truncate text-[11.5px] text-ink-muted">{{ primaryUri(client) }}</span>
-                <span v-if="client.redirect_uris.length > 1" class="mt-0.5 block text-[11px] text-ink-faint">
-                  {{ t('applications.redirectsCount', { count: client.redirect_uris.length }) }}
-                </span>
-              </template>
-              <span v-else class="text-[11.5px] text-ink-faint">{{ t('applications.noRedirects') }}</span>
-            </TableCell>
-            <TableCell class="max-w-[180px]">
-              <span v-if="client.scopes.length > 0" class="mono-data text-[11.5px] text-ink-muted">
-                {{ client.scopes.join(" ") }}
-              </span>
-              <span v-else class="text-[11.5px] text-ink-faint">{{ t('applications.noScopes') }}</span>
-            </TableCell>
-            <TableCell class="mono-data whitespace-nowrap text-[11.5px] text-ink-faint">
-              {{ formatDate(client.created_at) }}
-            </TableCell>
-            <TableCell>
-              <div class="flex justify-end gap-1.5">
-                <Button variant="secondary" size="xs" @click="openEdit(client)">
-                  {{ t('applications.edit') }}
-                </Button>
-                <Button
-                  v-if="client.kind === 'confidential'"
-                  variant="secondary"
-                  size="xs"
-                  :disabled="rotateClientSecret.isPending.value || deleteClient.isPending.value"
-                  @click="openRotate(client)"
-                >
-                  {{ t('applications.rotate') }}
-                </Button>
-                <Button
-                  variant="secondary"
-                  size="xs"
-                  class="text-ink-muted hover:text-deny"
-                  :disabled="deleteClient.isPending.value"
-                  @click="openDelete(client)"
-                >
-                  {{ t('applications.delete') }}
-                </Button>
-              </div>
-            </TableCell>
-          </TableRow>
-        </TableBody>
-      </Table>
+      <DataView :columns="columns" :rows="rows" row-key="id" storage-key="applications">
+        <template #cell-name="{ row: client }">
+          <span class="flex items-center gap-1.5">
+            <span class="truncate font-medium text-ink">{{ client.name }}</span>
+            <Badge v-if="client.is_third_party" variant="warn">{{ t('applications.thirdPartyBadge') }}</Badge>
+          </span>
+          <span class="mono-data mt-0.5 block truncate text-[11px] text-ink-faint">{{ client.client_id }}</span>
+        </template>
+        <template #cell-kind="{ row: client }">
+          <Badge :variant="client.kind === 'confidential' ? 'info' : 'muted'">{{ kindLabel[client.kind] }}</Badge>
+        </template>
+        <template #cell-redirects="{ row: client }">
+          <template v-if="primaryUri(client)">
+            <span class="mono-data block truncate text-[11.5px] text-ink-muted">{{ primaryUri(client) }}</span>
+            <span v-if="client.redirect_uris.length > 1" class="mt-0.5 block text-[11px] text-ink-faint">{{ t('applications.redirectsCount', { count: client.redirect_uris.length }) }}</span>
+          </template>
+          <span v-else class="text-[11.5px] text-ink-faint">{{ t('applications.noRedirects') }}</span>
+        </template>
+        <template #cell-scopes="{ row: client }">
+          <span v-if="client.scopes.length > 0" class="mono-data text-[11.5px] text-ink-muted">{{ client.scopes.join(" ") }}</span>
+          <span v-else class="text-[11.5px] text-ink-faint">{{ t('applications.noScopes') }}</span>
+        </template>
+        <template #cell-created="{ row: client }">
+          <span class="mono-data whitespace-nowrap text-[11.5px] text-ink-faint">{{ formatDate(client.created_at) }}</span>
+        </template>
+        <template #cell-actions="{ row: client }">
+          <div class="flex flex-wrap justify-end gap-1.5">
+            <Button variant="secondary" size="xs" @click="openEdit(client)">{{ t('applications.edit') }}</Button>
+            <Button v-if="client.kind === 'confidential'" variant="secondary" size="xs" :disabled="rotateClientSecret.isPending.value || deleteClient.isPending.value" @click="openRotate(client)">{{ t('applications.rotate') }}</Button>
+            <Button variant="secondary" size="xs" class="text-ink-muted hover:text-deny" :disabled="deleteClient.isPending.value" @click="openDelete(client)">{{ t('applications.delete') }}</Button>
+          </div>
+        </template>
+        <template #card-actions="{ row: client }">
+          <div class="flex flex-wrap justify-end gap-1.5">
+            <Button variant="secondary" size="xs" @click="openEdit(client)">{{ t('applications.edit') }}</Button>
+            <Button v-if="client.kind === 'confidential'" variant="secondary" size="xs" :disabled="rotateClientSecret.isPending.value || deleteClient.isPending.value" @click="openRotate(client)">{{ t('applications.rotate') }}</Button>
+            <Button variant="secondary" size="xs" class="text-ink-muted hover:text-deny" :disabled="deleteClient.isPending.value" @click="openDelete(client)">{{ t('applications.delete') }}</Button>
+          </div>
+        </template>
+      </DataView>
     </QueryBoundary>
 
     <Dialog v-model:open="formOpen">

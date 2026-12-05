@@ -12,12 +12,6 @@ import {
   Label,
   NativeSelect,
   ScopeBadge,
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
   toast,
 } from "@monaca/ui";
 import { Plus, RefreshCw, Search } from "lucide-vue-next";
@@ -32,6 +26,8 @@ import type {
   AccountSession,
   AccountWithRoles,
 } from "@/api/types";
+import DataView from "@/components/DataView.vue";
+import type { DataColumn } from "@/components/data-view";
 import PageHeader from "@/components/PageHeader.vue";
 import QueryBoundary from "@/components/QueryBoundary.vue";
 import { t } from "@/i18n";
@@ -518,6 +514,13 @@ function formatDateTime(at: string): string {
     ? at
     : `${parsed.toISOString().slice(0, 10)} ${parsed.toISOString().slice(11, 16)}`;
 }
+const columns: DataColumn[] = [
+  { key: "name", label: t("users.name"), primary: true, cellClass: "max-w-[280px]" },
+  { key: "state", label: t("users.state") },
+  { key: "roles", label: t("users.roles") },
+  { key: "created", label: t("users.created") },
+  { key: "actions", label: "", cards: false },
+];
 </script>
 
 <template>
@@ -571,39 +574,26 @@ function formatDateTime(at: string): string {
         </Button>
       </template>
 
-      <Table>
-        <TableHeader>
-          <TableRow class="hover:bg-transparent">
-            <TableHead>{{ t('users.name') }}</TableHead>
-            <TableHead>{{ t('users.state') }}</TableHead>
-            <TableHead>{{ t('users.roles') }}</TableHead>
-            <TableHead>{{ t('users.created') }}</TableHead>
-            <TableHead class="w-[1%]" />
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          <TableRow v-for="account in rows" :key="account.id">
-            <TableCell class="max-w-[280px]">
-              <span class="block truncate font-medium text-ink">
-                {{ account.display_name || account.email }}
-              </span>
-              <span class="mt-0.5 block truncate text-[11.5px] text-ink-faint">{{ account.email }}</span>
-            </TableCell>
-            <TableCell>
-              <Badge :variant="account.state === 'active' ? 'allow' : 'deny'">
-                {{ account.state === "active" ? t("users.stateActive") : t("users.stateDisabled") }}
-              </Badge>
-            </TableCell>
-            <TableCell>
-              <span v-if="account.roles.length > 0" class="flex flex-wrap gap-1">
-                <Badge v-for="role in account.roles" :key="role.id" variant="muted">{{ role.name }}</Badge>
-              </span>
-              <span v-else class="text-[11.5px] text-ink-faint">{{ t('users.noRoles') }}</span>
-            </TableCell>
-            <TableCell class="mono-data whitespace-nowrap text-[11.5px] text-ink-faint">
-              {{ formatDate(account.created_at) }}
-            </TableCell>
-            <TableCell>
+      <DataView :columns="columns" :rows="rows" row-key="id" storage-key="users">
+        <template #cell-name="{ row: account }">
+          <span class="block truncate font-medium text-ink">{{ account.display_name || account.email }}</span>
+          <span class="mt-0.5 block truncate text-[11.5px] text-ink-faint">{{ account.email }}</span>
+        </template>
+        <template #cell-state="{ row: account }">
+          <Badge :variant="account.state === 'active' ? 'allow' : 'deny'">
+            {{ account.state === "active" ? t("users.stateActive") : t("users.stateDisabled") }}
+          </Badge>
+        </template>
+        <template #cell-roles="{ row: account }">
+          <span v-if="account.roles.length > 0" class="flex flex-wrap gap-1">
+            <Badge v-for="role in account.roles" :key="role.id" variant="muted">{{ role.name }}</Badge>
+          </span>
+          <span v-else class="text-[11.5px] text-ink-faint">{{ t('users.noRoles') }}</span>
+        </template>
+        <template #cell-created="{ row: account }">
+          <span class="mono-data whitespace-nowrap text-[11.5px] text-ink-faint">{{ formatDate(account.created_at) }}</span>
+        </template>
+        <template #cell-actions="{ row: account }">
               <div class="flex justify-end gap-1.5">
                 <Button variant="secondary" size="xs" @click="openEdit(account)">
                   {{ t('users.edit') }}
@@ -644,10 +634,50 @@ function formatDateTime(at: string): string {
                   {{ t('users.delete') }}
                 </Button>
               </div>
-            </TableCell>
-          </TableRow>
-        </TableBody>
-      </Table>
+        </template>
+        <template #card-actions="{ row: account }">
+              <div class="flex justify-end gap-1.5">
+                <Button variant="secondary" size="xs" @click="openEdit(account)">
+                  {{ t('users.edit') }}
+                </Button>
+                <Button variant="secondary" size="xs" @click="openRoles(account)">
+                  {{ t('users.manageRoles') }}
+                </Button>
+                <Button variant="secondary" size="xs" @click="openSessions(account)">
+                  {{ t('users.sessions') }}
+                </Button>
+                <Button variant="secondary" size="xs" @click="openSecurity(account)">
+                  {{ t('users.security') }}
+                </Button>
+                <Button
+                  v-if="account.state === 'active'"
+                  variant="secondary"
+                  size="xs"
+                  :disabled="!canWrite || updateAccount.isPending.value"
+                  @click="openSuspend(account)"
+                >
+                  {{ t('users.suspend') }}
+                </Button>
+                <Button
+                  v-else
+                  variant="secondary"
+                  size="xs"
+                  :disabled="!canWrite || updateAccount.isPending.value"
+                  @click="reactivate(account)"
+                >
+                  {{ t('users.reactivate') }}
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="xs"
+                  :disabled="!canWrite || removeAccount.isPending.value"
+                  @click="openDelete(account)"
+                >
+                  {{ t('users.delete') }}
+                </Button>
+              </div>
+        </template>
+      </DataView>
     </QueryBoundary>
 
     <Dialog v-model:open="createOpen">
