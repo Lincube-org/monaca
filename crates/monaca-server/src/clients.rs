@@ -53,6 +53,10 @@ pub struct CreateClientBody {
     /// A third-party application must show the consent screen.
     #[serde(default)]
     pub is_third_party: bool,
+    /// The one method a caller may choose: `tls_client_auth` (R1-08, ADR 0018), which needs no
+    /// secret. Every other method follows from `kind` and is ignored here.
+    #[serde(default)]
+    pub token_auth_method: Option<String>,
     /// Application CSS for the hosted page.
     ///
     /// Settable at creation, not only by a follow-up PATCH: an application that ships with its own
