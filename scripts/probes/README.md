@@ -25,6 +25,7 @@ The `*.ts` files are Bun scripts that do the part curl cannot (JWS verification 
 | `client-id-metadata.sh` | R1-10 | a loopback `client_id` is refused **and no connection is made** (a listener proves it by recording the self-check connection and no other), `http://` is refused, an unknown opaque id is refused |
 | `multi-instance-edge.sh` + `.ts` | R12-04 | one sign-in completes across two server processes behind a non-sticky edge: authorize on one, password sign-in on the other, code redeemed on a third hop |
 | `revocation-propagation.sh` | R12-06 | an API key revoked on instance A is refused by instance B on the **first** attempt, with no waiting |
+| `invitation-join.sh` | R3-07 | an invited non-member signs in and is **auto-admitted** by the pending invitation naming their address; the membership exists afterwards and the invitation is marked accepted. A non-invited account cannot sign in at all (`account is not a member`) |
 | `mtls-client-auth.sh` | R1-08 | a pinned certificate authenticates the client and the token carries `cnf.x5t#S256` equal to the pin; a different certificate and **no certificate** are both refused with `invalid_client` |
 
 ## What this directory does not contain
@@ -36,7 +37,6 @@ history of the machine that ran them. Until they are ported here, treat those ro
 | requirement | what the lost probe did |
 |---|---|---|
 | R4-06 workload federation | six cases including "an unknown issuer causes zero outbound requests" |
-| R3-07 invitations | eight assertions: the token identifies the invitation, the email still decides |
 | R5-03 families | narrow key reaches its own family (200) and is refused on another (403, naming it) |
 | R2-04 adaptive step-up | fresh browser → `mfa_required`; known device + seen IP → 200; `acr_values=2` still forced |
 | R11-06 edge split | gateway stopped → `/bff` 502 while `/t/…/authorize` still 302 |
