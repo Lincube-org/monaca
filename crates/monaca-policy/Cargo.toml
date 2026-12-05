@@ -11,11 +11,14 @@ publish.workspace = true
 
 [dependencies]
 thiserror = { workspace = true }
+# Optional, so the M0 surface keeps building without Cedar's dependency tree. Enabling the
+# `cedar` feature is what pulls it in.
+cedar-policy = { workspace = true, optional = true }
 
 [features]
-# Cedar is M1 work. Declared now so the workspace has one answer and the feature name is
-# reserved, but the dependency is not pulled in until the policies table is actually used.
-cedar = []
+# R5-02: instance-level decisions. The M0 scope check stays as-is; Cedar only decides the cases
+# the scope layer already narrowed down.
+cedar = ["dep:cedar-policy"]
 
 [lints]
 workspace = true

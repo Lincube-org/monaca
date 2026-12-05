@@ -32,10 +32,6 @@ impl Decision {
 }
 
 #[cfg(feature = "cedar")]
-mod cedar {
-    //! M1: `cedar-policy` entry points.
-    //!
-    //! Intentionally empty in M0. The `cedar` feature exists so that enabling it in the
-    //! workspace is a one-line change when the `policies` table (§5.7) starts being read,
-    //! rather than a change that has to touch every downstream caller.
-}
+mod cedar;
+#[cfg(feature = "cedar")]
+pub use cedar::{InstanceRequest, evaluate_instance};
