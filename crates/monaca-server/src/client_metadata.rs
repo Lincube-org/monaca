@@ -5,8 +5,7 @@
 //! acceptable, and which addresses must never be contacted. The IO is kept apart from the rules so
 //! the rules can be tested without a network.
 
-// Wired into client resolution in the next slice; the rules are exercised by the tests below in the
-// meantime, and a `-D warnings` build must not fail over the gap.
+// The resolver does not call `fetch` yet; the tests below exercise the rules until it does.
 #![allow(dead_code)]
 
 use std::net::IpAddr;
@@ -120,6 +119,48 @@ pub fn accept(url: &str, body: &str) -> Result<ClientMetadata, Refusal> {
         }
     }
     Ok(document)
+}
+
+/// The largest document that will be read. A client-metadata document is a few hundred bytes; a
+/// megabyte of JSON is either a mistake or a memory attack.
+const MAX_BODY: usize = 64 * 1024;
+
+/// Fetch a document and apply the rules.
+///
+/// The address screen happens **before** the request, and the request itself refuses redirects, so
+/// a URL that resolves somewhere internal never produces a connection. The screen is not airtight:
+/// the name is resolved twice — once here, once by the client — and a hostile resolver could answer
+/// differently. Closing that would need a pinned connector; it is listed as a known limit rather
+/// than quietly assumed away.
+pub async fn fetch(url: &str) -> Result<ClientMetadata, Refusal> {
+    if !is_url_shaped(url) {
+        return Err(Refusal::NotHttps);
+    }
+    let host = host_of(url).ok_or(Refusal::NotHttps)?;
+    let addresses: Vec<std::net::SocketAddr> = tokio::net::lookup_host((host.as_str(), 443))
+        .await
+        .map_err(|_| Refusal::Malformed)?
+        .collect();
+    if addresses.is_empty() || !addresses.iter().all(|address| is_public_address(address.ip())) {
+        return Err(Refusal::NonPublicAddress);
+    }
+    let client = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(std::time::Duration::from_secs(5))
+        .build()
+        .map_err(|_| Refusal::Malformed)?;
+    let response = client.get(url).send().await.map_err(|_| Refusal::Malformed)?;
+    if !response.status().is_success() {
+        return Err(Refusal::Malformed);
+    }
+    if response.content_length().is_some_and(|len| len > MAX_BODY as u64) {
+        return Err(Refusal::Malformed);
+    }
+    let body = response.text().await.map_err(|_| Refusal::Malformed)?;
+    if body.len() > MAX_BODY {
+        return Err(Refusal::Malformed);
+    }
+    accept(url, &body)
 }
 
 #[cfg(test)]
