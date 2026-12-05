@@ -6807,30 +6807,10 @@ impl Store {
         // refusing on a difference would refuse every merge. The right move is to keep the
         // survivor's address and carry the absorbed one over as an **identifier**, which is what
         // lets the person still sign in with the address they used before.
-        if !survivor_email.eq_ignore_ascii_case(absorbed_email) {
-            let already: bool = sqlx::query_scalar(
-                "SELECT EXISTS (SELECT 1 FROM tenant.account_identifiers
-                                 WHERE account_id = $1 AND kind = 'email' AND lower(value) = lower($2))",
-            )
-            .bind(survivor)
-            .bind(absorbed_email)
-            .fetch_one(&mut *tx)
-            .await?;
-            if already {
-                return Ok(Err(MergeRefusal::IdentifierCollision(format!(
-                    "email:{absorbed_email}"
-                ))));
-            }
-            sqlx::query(
-                "INSERT INTO tenant.account_identifiers (id, account_id, kind, value)
-                 VALUES ($1, $2, 'email', $3)",
-            )
-            .bind(Uuid::now_v7())
-            .bind(survivor)
-            .bind(absorbed_email)
-            .execute(&mut *tx)
-            .await?;
-        }
+        // `account_identifiers` is unique on `(kind, value)` **globally**, not per account. So the
+        // absorbed account's address is not inserted here: its own identifier row is moved by the
+        // `UPDATE` below, and inserting it first would collide with that very row. If the absorbed
+        // account had no email identifier of its own, one is added after the move.
         // An identifier that already exists on the survivor cannot be moved; silently dropping it
         // would leave the person unable to sign in the way they used to.
         let collision: Option<(String, String)> = sqlx::query_as(
@@ -6860,6 +6840,20 @@ impl Store {
                 .execute(&mut *tx)
                 .await?;
         }
+        // Now that the absorbed row has moved, make sure the absorbed address survives as an
+        // identifier even if that account never had one of its own.
+        sqlx::query(
+            "INSERT INTO tenant.account_identifiers (id, account_id, kind, value)
+             SELECT $1, $2, 'email', $3
+              WHERE NOT EXISTS (SELECT 1 FROM tenant.account_identifiers
+                                 WHERE account_id = $2 AND kind = 'email'
+                                   AND lower(value) = lower($3))",
+        )
+        .bind(Uuid::now_v7())
+        .bind(survivor)
+        .bind(absorbed_email)
+        .execute(&mut *tx)
+        .await?;
         // Not moved: a merge must not extend the authority of whoever was signed in as the
         // duplicate.
         sqlx::query("DELETE FROM tenant.sessions WHERE account_id = $1")
