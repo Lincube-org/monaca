@@ -57,6 +57,9 @@ pub struct CreateClientBody {
     /// secret. Every other method follows from `kind` and is ignored here.
     #[serde(default)]
     pub token_auth_method: Option<String>,
+    /// The pinned SHA-256 of the client's certificate, required with `tls_client_auth`.
+    #[serde(default)]
+    pub tls_client_cert_sha256: Option<String>,
     /// Application CSS for the hosted page.
     ///
     /// Settable at creation, not only by a follow-up PATCH: an application that ships with its own
@@ -216,6 +219,18 @@ pub async fn create_client(
             custom_css.as_deref(),
         )
         .await?;
+
+    // R1-08. The pin and the method move together (`set_client_tls_cert` writes both), which is
+    // why this cannot be part of the INSERT: a row with a fingerprint but the default method would
+    // ignore its certificate.
+    if let Some(pin) = body
+        .tls_client_cert_sha256
+        .as_deref()
+        .map(str::trim)
+        .filter(|pin| !pin.is_empty())
+    {
+        state.store.set_client_tls_cert(&tenant, row.id, Some(pin)).await?;
+    }
 
     // R1-04. Written after the row exists because the endpoint is keyed by the client's row id:
     // a client created without one can still be given one later, and a URI without a client would
