@@ -997,7 +997,9 @@ pub struct SigningKeyRow {
 /// Why a merge was refused, before anything was written (R3-06, ADR 0016).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MergeRefusal {
-    /// The two accounts carry different primary addresses.
+    /// Kept for the shape of the type, but no longer produced: the two addresses are always
+    /// different (the column is unique), so refusing on that difference would refuse every merge.
+    /// The absorbed address now travels as an identifier instead.
     DifferentEmail,
     /// An identifier on the absorbed account already exists on the survivor.
     IdentifierCollision(String),
@@ -6793,8 +6795,33 @@ impl Store {
         let Some((_, absorbed_email)) = emails.iter().find(|(id, _)| *id == absorbed) else {
             return Ok(Err(MergeRefusal::UnknownAccount));
         };
+        // The two addresses are necessarily different — `accounts.primary_email` is unique — so
+        // refusing on a difference would refuse every merge. The right move is to keep the
+        // survivor's address and carry the absorbed one over as an **identifier**, which is what
+        // lets the person still sign in with the address they used before.
         if !survivor_email.eq_ignore_ascii_case(absorbed_email) {
-            return Ok(Err(MergeRefusal::DifferentEmail));
+            let already: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM tenant.account_identifiers
+                                 WHERE account_id = $1 AND kind = 'email' AND lower(value) = lower($2))",
+            )
+            .bind(survivor)
+            .bind(absorbed_email)
+            .fetch_one(&mut *tx)
+            .await?;
+            if already {
+                return Ok(Err(MergeRefusal::IdentifierCollision(format!(
+                    "email:{absorbed_email}"
+                ))));
+            }
+            sqlx::query(
+                "INSERT INTO tenant.account_identifiers (id, account_id, kind, value)
+                 VALUES ($1, $2, 'email', $3)",
+            )
+            .bind(Uuid::now_v7())
+            .bind(survivor)
+            .bind(absorbed_email)
+            .execute(&mut *tx)
+            .await?;
         }
         // An identifier that already exists on the survivor cannot be moved; silently dropping it
         // would leave the person unable to sign in the way they used to.
