@@ -68,8 +68,12 @@ requests came back >= 400. It also writes a screenshot per page.
 
 ```
 chrome --headless=new --remote-debugging-port=9334 --user-data-dir=/tmp/profile about:blank &
-CDP_PORT=9334 AUTH_UI_URL=https://auth.lincube.top node scripts/ui-tour.mjs
+CDP_PORT=9334 AUTH_UI_URL=https://auth.lincube.top VIEWPORT_WIDTHS=1440,768,390 node scripts/ui-tour.mjs
 ```
+
+`VIEWPORT_WIDTHS` walks every page at each width; interactions run on the first one only. A single
+width is not enough — at 390 and 1440 the console looked right while the tablet layout was scrolling
+its action buttons off screen.
 
 With `AUTH_UI_URL` set it also checks the sign-in page before signing in and the account centre
 after — the second bundle shares one component package with the console, and leaving it untoured is

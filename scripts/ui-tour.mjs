@@ -24,6 +24,14 @@ const EMAIL = process.env.EMAIL ?? "demo@demo.localhost";
 const PASSWORD = process.env.PASSWORD ?? "Testpass";
 const OUT = process.env.OUT_DIR ?? "shots";
 const WIDTH = Number(process.env.VIEWPORT_WIDTH ?? 1440);
+// More than one width catches what a single width cannot: the tablet layout was broken (a five-column
+// table scrolling its action buttons off screen) while 390 and 1440 both looked fine. Interactions run
+// on the first width only — they are not what breaks between breakpoints, and three passes of them
+// would triple the run for nothing.
+const WIDTHS = (process.env.VIEWPORT_WIDTHS ?? String(WIDTH))
+  .split(",")
+  .map((value) => Number(value.trim()))
+  .filter((value) => Number.isFinite(value) && value > 0);
 const HEIGHT = Number(process.env.VIEWPORT_HEIGHT ?? 900);
 
 const ROUTES = [
@@ -172,8 +180,17 @@ else {
   process.exit(1);
 }
 
-// --- every page ------------------------------------------------------------------------------
+// --- every page, at every width -------------------------------------------------------------
 let bad = 0;
+for (const width of WIDTHS) {
+const interactions = width === WIDTHS[0];
+await send("Emulation.setDeviceMetricsOverride", {
+  width,
+  height: HEIGHT,
+  deviceScaleFactor: 1,
+  mobile: width < 600,
+});
+if (WIDTHS.length > 1) console.log(`--- ${width}px ---`);
 for (const [name, path] of ROUTES) {
   exceptions = [];
   failures = [];
@@ -211,7 +228,7 @@ for (const [name, path] of ROUTES) {
   if (broken) bad += 1;
   // The list layout switch: a table becomes cards and comes back. Asserted by element shape rather
   // than by label, so the check works in any locale.
-  if (name === "applications") {
+  if (interactions && name === "applications") {
     const before = await evalJs("JSON.stringify({tables: document.querySelectorAll('main table').length, cards: document.querySelectorAll('main article').length})");
     const toggles = await evalJs("document.querySelectorAll('main button[aria-pressed]').length");
     if (toggles < 2) exceptions.push("the layout switch is missing (" + toggles + " toggle buttons)");
@@ -231,7 +248,7 @@ for (const [name, path] of ROUTES) {
 
   // The primary action opens a dialog, and Escape closes it. The button carries no stable hook, so
   // it is matched by either locale's word for "new" — documented here rather than guessed at.
-  if (name === "applications") {
+  if (interactions && name === "applications") {
     // The primary variant carries `bg-brand`, which is a stable, language-free hook. The text match
     // stays as a fallback so the check still works if the button style changes.
     const opened = await evalJs(`(() => {
@@ -258,7 +275,7 @@ for (const [name, path] of ROUTES) {
 
   // Verifying the tenant chain: switch to the tenant scope and press the primary action. Proven by
   // the request it made rather than by the toast, so no wording or markup can make it pass falsely.
-  if (name === "audit") {
+  if (interactions && name === "audit") {
     seen = [];
     const tabbed = await evalJs(`(() => {
       const tabs = [...document.querySelectorAll('main [role="group"] button')];
@@ -284,7 +301,7 @@ for (const [name, path] of ROUTES) {
 
   // The export hands the chain over as a file. Asserted by the request and its status, because the
   // download itself never appears in the page.
-  if (name === "audit") {
+  if (interactions && name === "audit") {
     seen = [];
     const pressed = await evalJs(`(() => {
       const b = [...document.querySelectorAll('main button')].find((x) => /导出|Export/.test(x.textContent || ''));
@@ -301,7 +318,7 @@ for (const [name, path] of ROUTES) {
 
   // One interaction, not just a render: the audit trail's payload disclosure. A page that paints
   // and whose buttons do nothing is a page the eye alone will pass.
-  if (name === "audit") {
+  if (interactions && name === "audit") {
     const opened = await evalJs(`(() => {
       const b = document.querySelector('main button[aria-expanded]');
       if (!b) return 'no rows';
@@ -319,14 +336,15 @@ for (const [name, path] of ROUTES) {
 
   console.log(
     [
-      name.padEnd(20),
+      (WIDTHS.length > 1 ? `${width} ${name}` : name).padEnd(20),
       String(heading ?? "").padEnd(24),
       "err=" + exceptions.length,
-      overflows ? `OVERFLOW ${sw}>${WIDTH}` : "width ok",
+      overflows ? `OVERFLOW ${sw}>${width}` : "width ok",
       stray.length ? "STRAY " + stray.join(",") : "",
       failures.length ? "http=" + failures.join(";").slice(0, 50) : "",
     ].join(" "),
   );
+}
 }
 
 // --- the sign-in app ------------------------------------------------------------------------
