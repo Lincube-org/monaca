@@ -141,10 +141,24 @@ for (const [name, path] of ROUTES) {
   const shot = await send("Page.captureScreenshot", { format: "png" });
   if (shot.result?.data) writeFileSync(`${OUT}/p-${name}.png`, Buffer.from(shot.result.data, "base64"));
   const heading = await evalJs("(document.querySelector('h1,h2')?.textContent || '').trim().slice(0, 28)");
-  const broken = exceptions.length > 0 || failures.length > 0;
+  // A page that scrolls sideways is broken on a phone even though nothing threw. This is the only
+  // responsive property that can be asserted without a human looking at it.
+  // Compare against the viewport we asked for, not against innerWidth: with mobile emulation a wide
+  // element stretches innerWidth too (a 1600px div reported innerWidth 1560), so `sw > vw` would be
+  // false on exactly the pages that overflow. That was a check which could never fail.
+  const width = await evalJs("JSON.stringify({sw: document.documentElement.scrollWidth})");
+  const { sw } = JSON.parse(width ?? "{}");
+  const overflows = typeof sw === "number" && sw > WIDTH + 1;
+  const broken = exceptions.length > 0 || failures.length > 0 || overflows;
   if (broken) bad += 1;
   console.log(
-    [name.padEnd(20), String(heading ?? "").padEnd(24), "err=" + exceptions.length, "http=" + failures.join(";").slice(0, 70)].join(" "),
+    [
+      name.padEnd(20),
+      String(heading ?? "").padEnd(24),
+      "err=" + exceptions.length,
+      overflows ? `OVERFLOW ${sw}>${vw}` : "width ok",
+      failures.length ? "http=" + failures.join(";").slice(0, 50) : "",
+    ].join(" "),
   );
 }
 
