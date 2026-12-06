@@ -49,7 +49,8 @@ for P in \
   /bff/api/email-connector /bff/api/sms-connector /bff/api/tenant /bff/api/tenant-domains \
   /bff/api/orgs/acme /bff/api/orgs/acme/members /bff/api/orgs/acme/invitations \
   /bff/api/orgs/acme/email-domains /bff/api/orgs/acme/roles /bff/api/orgs/acme/agents \
-  /bff/api/orgs/acme/grants /bff/api/orgs/acme/audit /bff/api/audit; do
+  /bff/api/orgs/acme/grants /bff/api/orgs/acme/audit /bff/api/audit \
+  /bff/api/orgs/acme/audit/verify /bff/api/audit/verify; do
   C=$(curl -s -b "$J" -o /dev/null -w '%{http_code}' "$B$P")
   [ "$C" = "200" ] && ok "$P" || no "$P -> $C"
 done
@@ -57,6 +58,10 @@ done
 # --- the audit chain is verifiable from the console's own call ----------------------------------
 VERIFY=$(curl -s -b "$J" "$B/bff/api/orgs/acme/audit/verify")
 echo "$VERIFY" | grep -q '"first_broken":null' && ok "the org audit chain verifies" || no "chain broken: $VERIFY"
+
+# The tenant chain is a different chain with its own head; it is verified by its own endpoint.
+TENANT_VERIFY=$(curl -s -b "$J" "$B/bff/api/audit/verify")
+echo "$TENANT_VERIFY" | grep -q '"first_broken":null' && ok "the tenant audit chain verifies" || no "tenant chain broken: $TENANT_VERIFY"
 
 rm -f "$J"
 echo "PASS=$pass FAIL=$fail"
