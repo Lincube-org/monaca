@@ -69,6 +69,8 @@ run "message template" message-template.sh
 run "api key round trip" api-key-roundtrip.sh
 # 14. Two accounts become one: destructive, so the refusal and the audit trail are part of the test.
 run "account merge" account-merge.sh
+# 15. A bulk import: a dry run that changes nothing, an idempotent apply, and a re-importable export.
+run "bulk import" bulk-import.sh
 
 echo
 if [ "$failed" -eq 0 ]; then
