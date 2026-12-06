@@ -175,7 +175,7 @@ const columns: DataColumn[] = [
           </Badge>
         </template>
         <template #cell-actions="{ row: org }">
-              <div class="flex justify-end gap-1.5">
+              <div class="flex flex-wrap justify-end gap-1.5">
                 <Button
                   v-if="org.state === 'active' && !org.is_default"
                   variant="secondary"
@@ -204,7 +204,7 @@ const columns: DataColumn[] = [
               </div>
         </template>
         <template #card-actions="{ row: org }">
-              <div class="flex justify-end gap-1.5">
+              <div class="flex flex-wrap justify-end gap-1.5">
                 <Button
                   v-if="org.state === 'active' && !org.is_default"
                   variant="secondary"

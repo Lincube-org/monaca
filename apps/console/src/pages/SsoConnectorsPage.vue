@@ -279,7 +279,7 @@ const columns: DataColumn[] = [
               {{ formatDate(connector.created_at) }}
         </template>
         <template #cell-actions="{ row: connector }">
-<div class="flex justify-end">
+<div class="flex flex-wrap justify-end gap-1.5">
                 <Button
                   variant="secondary"
                   size="xs"
@@ -292,7 +292,7 @@ const columns: DataColumn[] = [
               </div>
         </template>
         <template #card-actions="{ row: connector }">
-<div class="flex justify-end"><Button variant="secondary" size="xs" class="text-ink-muted hover:text-deny" :disabled="deleteConnector.isPending.value" @click="openDelete(connector)" > {{ t('sso.delete') }} </Button></div>
+<div class="flex flex-wrap justify-end gap-1.5"><Button variant="secondary" size="xs" class="text-ink-muted hover:text-deny" :disabled="deleteConnector.isPending.value" @click="openDelete(connector)" > {{ t('sso.delete') }} </Button></div>
         </template>
       </DataView>
     </QueryBoundary>

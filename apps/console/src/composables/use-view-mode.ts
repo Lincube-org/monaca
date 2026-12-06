@@ -19,14 +19,17 @@ const KEY_PREFIX = "monaca.console.view.";
 /**
  * The layout a list starts in when the reader has not chosen one.
  *
- * A phone starts in cards: the table is still one tap away and scrolls sideways, but a first view
- * that is cut off at the right edge reads as broken rather than as "there is more to the right".
- * A desktop starts in the table, which is what it is good at.
+ * Anything narrower than a laptop starts in cards: the table is still one tap away and scrolls
+ * sideways, but a first view that is cut off at the right edge reads as broken rather than as
+ * "there is more to the right". A desktop starts in the table, which is what it is good at.
  */
 function defaultMode(): ViewMode {
   const browser = globalThis as { matchMedia?: (query: string) => { matches: boolean } };
   if (typeof browser.matchMedia !== "function") return "table";
-  return browser.matchMedia("(max-width: 639px)").matches ? "cards" : "table";
+  // 1024, not 640: a five-column table with a right-aligned action column needs the width. At 768 it
+  // still renders, but only by scrolling sideways — the action buttons are off screen, which is the
+  // same "looks cut off" problem the phone had, just later.
+  return browser.matchMedia("(max-width: 1023px)").matches ? "cards" : "table";
 }
 
 export function useViewMode(storageKey: string, fallback?: ViewMode) {

@@ -594,7 +594,7 @@ const columns: DataColumn[] = [
           <span class="mono-data whitespace-nowrap text-[11.5px] text-ink-faint">{{ formatDate(account.created_at) }}</span>
         </template>
         <template #cell-actions="{ row: account }">
-              <div class="flex justify-end gap-1.5">
+              <div class="flex flex-wrap justify-end gap-1.5">
                 <Button variant="secondary" size="xs" @click="openEdit(account)">
                   {{ t('users.edit') }}
                 </Button>
@@ -636,7 +636,7 @@ const columns: DataColumn[] = [
               </div>
         </template>
         <template #card-actions="{ row: account }">
-              <div class="flex justify-end gap-1.5">
+              <div class="flex flex-wrap justify-end gap-1.5">
                 <Button variant="secondary" size="xs" @click="openEdit(account)">
                   {{ t('users.edit') }}
                 </Button>

@@ -293,7 +293,7 @@ const columns: DataColumn[] = [
               {{ formatStamp(row.updated_at) }}
         </template>
         <template #cell-actions="{ row: row }">
-<div class="flex justify-end gap-1.5">
+<div class="flex flex-wrap justify-end gap-1.5">
                 <Button variant="ghost" size="xs" @click="openDeliveries(row)">
                   {{ t('webhooks.deliveries') }}
                 </Button>
@@ -319,7 +319,7 @@ const columns: DataColumn[] = [
               </div>
         </template>
         <template #card-actions="{ row: row }">
-<div class="flex justify-end gap-1.5"><Button variant="ghost" size="xs" @click="openDeliveries(row)"> {{ t('webhooks.deliveries') }} </Button><Button variant="ghost" size="xs" :disabled="updateWebhook.isPending.value" @click="toggleEnabled(row)" > {{ row.enabled ? t('webhooks.pause') : t('webhooks.resume') }} </Button><Button variant="ghost" size="xs" @click="openRotate(row)"> {{ t('webhooks.rotate') }} </Button><Button variant="ghost" size="xs" class="text-ink-muted hover:text-deny" @click="openDelete(row)" > {{ t('webhooks.delete') }} </Button></div>
+<div class="flex flex-wrap justify-end gap-1.5"><Button variant="ghost" size="xs" @click="openDeliveries(row)"> {{ t('webhooks.deliveries') }} </Button><Button variant="ghost" size="xs" :disabled="updateWebhook.isPending.value" @click="toggleEnabled(row)" > {{ row.enabled ? t('webhooks.pause') : t('webhooks.resume') }} </Button><Button variant="ghost" size="xs" @click="openRotate(row)"> {{ t('webhooks.rotate') }} </Button><Button variant="ghost" size="xs" class="text-ink-muted hover:text-deny" @click="openDelete(row)" > {{ t('webhooks.delete') }} </Button></div>
         </template>
       </DataView>
     </QueryBoundary>

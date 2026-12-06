@@ -435,7 +435,7 @@ const columns: DataColumn[] = [
           <span class="mono-data text-[11.5px] text-ink-faint">{{ member.account_id }}</span>
         </template>
         <template #cell-actions="{ row: member }">
-          <div class="flex justify-end">
+          <div class="flex flex-wrap justify-end gap-1.5">
             <Button variant="secondary" size="xs" @click="openRoles(member)">{{ t('members.orgRoles') }}</Button>
           </div>
         </template>
