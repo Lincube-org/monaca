@@ -79,18 +79,24 @@ records.length === manifest.records
   ? ok(`the file holds the manifest's ${manifest.records} records`)
   : no(`manifest says ${manifest.records}, file has ${records.length}`);
 
-// Recompute from genesis, exactly as the contract specifies.
-let prev = Buffer.alloc(32);
+// Recompute the chain. A full export starts at genesis (32 zero bytes); a range export does not
+// contain the predecessor of its first record, so that record's own `prev_hash` is the anchor — its
+// hash can still be recomputed from it, but the link into the range cannot be checked from the file.
+const startSeq = manifest.from_seq ?? records[0]?.seq ?? 1;
+const anchored = startSeq !== 1;
+let prev = anchored ? Buffer.from(records[0].prev_hash, "hex") : Buffer.alloc(32);
 let hashesMatch = true;
 let linksMatch = true;
 let firstBroken = null;
-for (const record of records) {
+for (const [index, record] of records.entries()) {
   const stored = Buffer.from(record.prev_hash, "hex");
-  if (!stored.equals(prev)) { linksMatch = false; firstBroken ??= record.seq; }
+  // The first record of a range carries the anchor, so only later links are checkable.
+  if ((index > 0 || !anchored) && !stored.equals(prev)) { linksMatch = false; firstBroken ??= record.seq; }
   const digest = createHash("sha256").update(prev).update(Buffer.from(canonical(record.event), "utf8")).digest();
   if (digest.toString("hex") !== record.hash) { hashesMatch = false; firstBroken ??= record.seq; }
   prev = digest;
 }
+if (anchored) console.log(`note: records begin at seq ${startSeq}, so the link into the range is not checkable from this file`);
 
 hashesMatch ? ok("every record's hash recomputes from its event") : no("hash mismatch at seq " + firstBroken);
 linksMatch ? ok("every record links to the one before it") : no("link mismatch at seq " + firstBroken);

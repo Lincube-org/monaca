@@ -65,7 +65,21 @@ node scripts/probes/verify-export.mjs audit-demo-2026-12-06.ndjson
 
 ## 复核一个区间
 
-导出支持 `from`/`to`。区间导出的 manifest 会写明 `from_seq` 与 `to_seq`，
-但**区间链的 `prev_hash` 仍然指向前一条真实记录的摘要**，所以重算时必须以那一条为起点——
-第一行的 `prev_hash` 就是你需要的锚。区间导出同样可以直接用上面的脚本校验：
-它从文件里每条记录自带的 `prev_hash` 出发，而不是假设从零开始。
+导出支持 `from`/`to`。区间文件的 manifest 会写明 `from_seq` 与 `to_seq`。
+
+**区间里第一条记录的 `prev_hash` 仍然指向前一条真实记录的摘要**，那条记录本身不在文件里。
+所以：
+
+- 它的**哈希可以重算**（用它自带的 `prev_hash` 作起点）；
+- 它**进入区间的链接无法从文件本身校验**——这是区间导出固有的一条缺口，不是实现缺陷。
+
+校验器因此会按 `from_seq` 决定起点，并在区间导出时打印一行提示。实测：
+
+```text
+=== 全量 ===              PASS=10 FAIL=0
+=== 区间（from=200）===    PASS=10 FAIL=0
+note: records begin at seq 200, so the link into the range is not checkable from this file
+```
+
+如果你需要「进入区间的那条链接」也可验证，请导出**从 1 开始**的全量文件，或者额外索取
+`from_seq - 1` 那条记录的 `hash`，与文件首行的 `prev_hash` 比对。
