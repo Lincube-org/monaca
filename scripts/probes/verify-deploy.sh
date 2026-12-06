@@ -75,7 +75,9 @@ run "bulk import" bulk-import.sh
 run "sso oidc" sso-oidc.sh
 # 17. An LDAP bind signs in, refuses a wrong password, and fails closed when the directory is down.
 run "ldap sign-in" ldap-signin.sh
-# 18. Rate limiting, last because it throttles the token endpoint every other suite needs.
+# 18. SCIM: discovery, a user's life, and the two refusals that keep provisioning honest.
+run "scim" scim.sh
+# 19. Rate limiting, last because it throttles the token endpoint every other suite needs.
 run "rate limit" rate-limit.sh
 
 echo
