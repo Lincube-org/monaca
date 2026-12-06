@@ -61,6 +61,26 @@ history of the machine that ran them. Until they are ported here, treat those ro
 Porting them is the highest-value next step for anyone continuing this work: an evidence claim that
 cannot be re-run is a claim with a shelf life.
 
+## Testing WebAuthn
+
+A virtual authenticator is created through CDP and **lives only as long as that CDP session**. Two
+consequences, both learned the hard way:
+
+- `WebAuthn.addVirtualAuthenticator` + the click must happen in **one** connection. Adding it, closing
+  the socket, and clicking in a later script leaves the ceremony waiting for a device that no longer
+  exists ("正在等待你的设备").
+- A passkey registered through a virtual authenticator is **dead** once the session ends: the private
+  key was in that authenticator. Delete the credential row after the test, or the account keeps a
+  passkey nobody can use.
+
+```js
+await send("WebAuthn.enable", { enableUI: false });
+const { result } = await send("WebAuthn.addVirtualAuthenticator", { options: {
+  protocol: "ctap2", transport: "usb", hasResidentKey: true,
+  hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true } });
+// ...click, then assert, all before closing the socket
+```
+
 ## Counting the ledger
 
 `bash scripts/ledger-count.sh` counts the requirement rows by the document's own rule and fails when
