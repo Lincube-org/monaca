@@ -59,6 +59,8 @@ run "discovery + CORS" discovery-cors.sh
 run "backups" backups.sh
 # 9. A client id that is an https URL: fetched, materialized, and used to continue the flow.
 run "client id metadata" client-id-metadata-live.sh
+# 10. A webhook arrives, signs with its own secret, and is recorded as delivered.
+run "webhook delivery" webhook-delivery.sh
 
 echo
 if [ "$failed" -eq 0 ]; then
