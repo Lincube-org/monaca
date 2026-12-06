@@ -137,13 +137,21 @@ function setTheme(choice: "system" | "light" | "dark"): void {
 }
 
 async function signOut(): Promise<void> {
+  let next = "/bff/login";
   try {
-    await fetch("/bff/logout", { method: "POST", credentials: "same-origin" });
+    // The BFF answers with the identity provider's end-session URL. Destroying the gateway's session
+    // alone would leave the SSO cookie intact, and the next sign-in would complete without asking
+    // for a password — which is not what "sign out" means to the person clicking it.
+    const response = await fetch("/bff/logout", { method: "POST", credentials: "same-origin" });
+    if (response.ok) {
+      const body = (await response.json()) as { logout_url?: string };
+      if (body.logout_url) next = body.logout_url;
+    }
   } catch {
     // A failed sign-out must not trap the user in a shell they explicitly asked to leave.
   }
   client.clear();
-  window.location.href = "/bff/login";
+  window.location.href = next;
 }
 
 onMounted(apply);

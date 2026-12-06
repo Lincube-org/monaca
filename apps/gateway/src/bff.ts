@@ -327,10 +327,16 @@ export function registerBffRoutes(app: Hono, deps: BffDeps): void {
     const id = readCookie(c.req.header("cookie"), config.sessionCookieName);
     sessions.destroy(id);
     logger.debug("bff: logout", { had_session: id !== undefined });
-    return new Response(null, {
-      status: 204,
-      headers: { "set-cookie": clearSessionCookie(config.sessionCookieName, config.sessionSecureCookie) },
-    });
+    // Destroying the BFF session is not signing out: the IdP still holds its own session cookie, so
+    // the very next /bff/login would complete silently and put the person back in. The browser has
+    // to visit the OP's end-session endpoint, and only this process knows its address.
+    const endSession = new URL(`/t/${encodeURIComponent(config.tenant)}/oauth2/end-session`, config.publicBaseUrl);
+    endSession.searchParams.set("client_id", config.consoleClientId);
+    return c.json(
+      { logout_url: endSession.toString() },
+      200,
+      { "set-cookie": clearSessionCookie(config.sessionCookieName, config.sessionSecureCookie) },
+    );
   });
 
   // --- session --------------------------------------------------------------------------------
