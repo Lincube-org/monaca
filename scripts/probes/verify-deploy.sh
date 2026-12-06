@@ -71,6 +71,8 @@ run "api key round trip" api-key-roundtrip.sh
 run "account merge" account-merge.sh
 # 15. A bulk import: a dry run that changes nothing, an idempotent apply, and a re-importable export.
 run "bulk import" bulk-import.sh
+# 16. Rate limiting, last because it throttles the token endpoint every other suite needs.
+run "rate limit" rate-limit.sh
 
 echo
 if [ "$failed" -eq 0 ]; then
