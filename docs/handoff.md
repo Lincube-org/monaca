@@ -89,6 +89,12 @@ container (it shares that namespace). A real deployment needs an actual provider
 `/v1/email-connector` — that is the only change required, because everything above the transport
 already worked.
 
+## The audit chain can be verified without us
+
+`docs/audit-verification.md` is written for the recipient of an export, not for us: the rule, a
+runnable checker (`scripts/probes/verify-export.mjs`), and — the part that keeps it honest — what the
+check does **not** prove (omission and a second chain need an external anchor, not cryptography).
+
 ## A `packages/ui` change is not deployed until both apps are
 
 The console and the sign-in app are separate bundles that share one component package. Fixing a
