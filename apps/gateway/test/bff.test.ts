@@ -329,13 +329,17 @@ describe("BFF session and API rewrite", () => {
     expect(gateway.sessions.get(sessionId)).toBeUndefined();
   });
 
-  test("/bff/logout clears the session and the cookie", async () => {
+  test("/bff/logout clears the session, the cookie, and points at the provider", async () => {
     const gateway = makeGateway();
     const { cookie, sessionId } = await signIn(gateway);
     const res = await gateway.app.request(new Request(`${PUBLIC}/bff/logout`, { method: "POST", headers: { cookie } }));
-    expect(res.status).toBe(204);
+    expect(res.status).toBe(200);
     expect(res.headers.get("set-cookie")).toContain("Max-Age=0");
     expect(gateway.sessions.get(sessionId)).toBeUndefined();
+    // Clearing the gateway session leaves the provider's own cookie in place; the browser has to
+    // visit end-session or the next /bff/login completes without asking for a password.
+    const body = await res.json() as { logout_url: string };
+    expect(body.logout_url).toBe("http://localhost:8080/t/demo/oauth2/end-session?client_id=monaca-console");
 
     const after = await gateway.app.request(new Request(`${PUBLIC}/bff/session`, { headers: { cookie } }));
     expect((await after.json() as { authenticated: boolean }).authenticated).toBe(false);
