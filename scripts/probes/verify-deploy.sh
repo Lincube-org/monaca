@@ -55,6 +55,8 @@ run "invitation mail" invitation-mail.sh
 run "exposure" exposure.sh
 # 7. Discovery and CORS: the two things a relying party hits before it can start a flow.
 run "discovery + CORS" discovery-cors.sh
+# 8. The backups are armed and recent — the check nobody runs until they need one.
+run "backups" backups.sh
 
 echo
 if [ "$failed" -eq 0 ]; then

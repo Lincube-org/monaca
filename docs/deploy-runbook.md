@@ -89,6 +89,21 @@ controls, horizontal overflow, stray markup, and nine interactions.
 - **Database**: `docker exec -i monaca-dev-postgres-1 psql -U monaca -d monaca_control < backups/<file>.sql`
 - **Static**: `backups/web-*.tgz` holds previous `web/` trees.
 
+## Backups run on a systemd timer
+
+`/etc/systemd/system/monaca-backup.{service,timer}` run `backup-all.sh` hourly with a 14-day retention.
+`Persistent=true` means a machine that was off runs once on the next boot rather than skipping the
+window, and `systemctl --failed` shows a broken backup instead of it disappearing into a log.
+
+```bash
+systemctl list-timers monaca-backup.timer --no-pager   # armed, next run
+systemctl start monaca-backup.service                  # run one now
+bash scripts/probes/backups.sh                          # is it armed and recent?
+```
+
+**The dumps are on the same host.** That is one disk away from useless in the failure this is meant
+to survive; copying the directory off-host is still outstanding.
+
 ## A shared component can hide behind Vite's cache
 
 `apps/*/node_modules/.vite` caches pre-bundled dependencies, and a workspace package that is consumed
