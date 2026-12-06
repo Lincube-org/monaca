@@ -74,6 +74,11 @@ jobs:
       - name: i18n coverage
         run: bun scripts/i18n-coverage.ts
 
+      # The ledger's header number is written by hand; its rows are the fact. They drifted by one and
+      # nothing noticed, so the recount is now a gate.
+      - name: requirements ledger count
+        run: bash scripts/ledger-count.sh
+
       # A copy-paste or codemod can leave the tail of a closing tag behind, and Vue renders it as
       # visible text ("le>"). Nothing else notices: it compiles, typechecks, and throws nothing.
       - name: no stray tag fragments

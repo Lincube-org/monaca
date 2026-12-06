@@ -53,6 +53,11 @@ history of the machine that ran them. Until they are ported here, treat those ro
 Porting them is the highest-value next step for anyone continuing this work: an evidence claim that
 cannot be re-run is a claim with a shelf life.
 
+## Counting the ledger
+
+`bash scripts/ledger-count.sh` counts the requirement rows by the document's own rule and fails when
+the header's number disagrees with them. The header is a claim written by hand; the rows are the fact.
+
 ## Seeing the UI, not just its bytes
 
 `scripts/ui-tour.mjs` drives a real Chrome, signs in the way a person does, visits all twenty
