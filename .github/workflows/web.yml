@@ -97,3 +97,27 @@ jobs:
           # bundle nobody consumes would only be a second thing to keep working.
           if-no-files-found: warn
           retention-days: 14
+
+      # The build proves the pages compile. This proves they render: the console is rebuilt against
+      # its fixture layer, served, and walked in a real browser. A component that throws on mount,
+      # a route guard that bounces somewhere, or a list that scrolls sideways on a phone fails here
+      # and nowhere else — typecheck cannot see any of it.
+      - name: Console UI tour (mocked)
+        run: |
+          VITE_USE_MOCKS=true bun run --filter @monaca/console build
+          ( cd apps/console && bun x vite preview --port 4173 --strictPort >/tmp/preview.log 2>&1 & )
+          for i in $(seq 1 40); do curl -sf http://localhost:4173/ >/dev/null && break; sleep 1; done
+          ( google-chrome --headless=new --no-sandbox --disable-gpu \
+              --remote-debugging-port=9222 --user-data-dir=/tmp/cdp about:blank >/tmp/chrome.log 2>&1 & )
+          for i in $(seq 1 40); do curl -sf http://127.0.0.1:9222/json/version >/dev/null && break; sleep 1; done
+          CDP_PORT=9222 CONSOLE_URL=http://localhost:4173 SKIP_LOGIN=1 OUT_DIR=/tmp/shots \
+            node scripts/ui-tour.mjs
+
+      - name: Upload UI tour screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ui-tour-shots
+          path: /tmp/shots/
+          if-no-files-found: warn
+          retention-days: 7

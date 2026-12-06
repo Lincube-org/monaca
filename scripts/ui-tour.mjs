@@ -105,8 +105,14 @@ await send("Emulation.setDeviceMetricsOverride", { width: WIDTH, height: HEIGHT,
 mkdirSync(OUT, { recursive: true });
 
 // --- sign in, the way the browser does -------------------------------------------------------
+// `SKIP_LOGIN=1` is for the mocked build in CI: there is no sign-in form and no backend, and the
+// console's own gate is compiled out, so the pages render straight away.
 await send("Page.navigate", { url: BASE + "/" });
 await sleep(4000);
+if (process.env.SKIP_LOGIN === "1") {
+  console.log("skip login (mocked build)");
+}
+if (process.env.SKIP_LOGIN !== "1") {
 for (let i = 0; i < 40; i++) {
   if (await evalJs("!!document.querySelector('input[type=\"password\"]')")) break;
   await sleep(500);
@@ -129,6 +135,7 @@ for (let i = 0; i < 60; i++) {
 if (!landed.startsWith(BASE)) {
   console.error("sign-in failed, still at " + landed);
   process.exit(1);
+}
 }
 
 // --- every page ------------------------------------------------------------------------------
