@@ -89,6 +89,24 @@ controls, horizontal overflow, stray markup, and nine interactions.
 - **Database**: `docker exec -i monaca-dev-postgres-1 psql -U monaca -d monaca_control < backups/<file>.sql`
 - **Static**: `backups/web-*.tgz` holds previous `web/` trees.
 
+## A shared component can hide behind Vite's cache
+
+`apps/*/node_modules/.vite` caches pre-bundled dependencies, and a workspace package that is consumed
+as source (`@monaca/ui` → `./src/index.ts`) can still be served from that cache after you edit it. The
+symptom is maddening: the source is fixed, the build succeeds, the deployed bundle is old — the
+sign-in page kept rendering labels without `for` even though `packages/ui/src/.../Label.vue` had been
+fixed and redeployed twice.
+
+Whenever a `packages/ui` change does not seem to take effect:
+
+```bash
+rm -rf apps/console/node_modules/.vite apps/auth-ui/node_modules/.vite
+( cd apps/console && bun run build ) && ( cd apps/auth-ui && bun run build )
+```
+
+Verify in the DOM, not in the source: `document.querySelectorAll('label[for]').length` must be
+non-zero on a form page.
+
 ## Things that bit us
 
 | symptom | cause |

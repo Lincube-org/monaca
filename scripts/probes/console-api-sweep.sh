@@ -41,6 +41,19 @@ SESSION=$(curl -s -b "$J" "$B/bff/session")
 echo "$SESSION" | grep -q '"authenticated":true' && ok "the BFF holds a session" || no "no session: $SESSION"
 echo "$SESSION" | grep -q '"slug":"acme"' && ok "the session carries the org" || no "session has no org: $SESSION"
 
+# Cookie attributes. A session cookie a script can read is a session cookie an XSS can steal; a
+# cookie without Secure is one a downgrade can leak. curl's jar records HttpOnly with a #HttpOnly_
+# prefix and Secure in the fourth column, so both are checkable without a browser.
+grep -q '#HttpOnly_' "$J" && ok "the session cookie is HttpOnly" || no "the session cookie is readable by scripts"
+# curl's jar is tab-separated: domain, tailmatch, path, secure, expires, name, value. The fourth
+# field is the Secure flag; `grep -E '\\s'` is not portable, so read the column instead.
+awk '$4=="TRUE" && $6 ~ /monaca_session/ {found=1} END{exit !found}' "$J" &&
+  ok "the session cookie is Secure" || no "the session cookie is not Secure"
+# SameSite is not in curl's jar at all, so there is nothing to assert here — the browser check
+# (Network.getAllCookies) reports Lax on both session cookies. Saying "PASS" for a check that
+# inspects nothing is the kind of assertion this project keeps having to delete.
+echo "note: SameSite is not recorded by curl; verified in the browser as Lax on both hosts"
+
 # --- every list the console renders -------------------------------------------------------------
 for P in \
   /bff/api/clients /bff/api/orgs /bff/api/accounts /bff/api/resources /bff/api/roles \
