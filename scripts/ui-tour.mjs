@@ -185,6 +185,29 @@ for (const [name, path] of ROUTES) {
     }
   }
 
+  // The primary action opens a dialog, and Escape closes it. The button carries no stable hook, so
+  // it is matched by either locale's word for "new" — documented here rather than guessed at.
+  if (name === "applications") {
+    const opened = await evalJs(`(() => {
+      const b = [...document.querySelectorAll('main button')].find((x) => /新建|New /.test(x.textContent || ''));
+      if (!b) return 'not found';
+      b.click();
+      return 'clicked';
+    })()`);
+    if (opened !== "clicked") exceptions.push("no primary action button on the applications page");
+    else {
+      await sleep(800);
+      const dialog = await evalJs("!!document.querySelector('[role=\"dialog\"]')");
+      if (!dialog) exceptions.push("the primary action did not open a dialog");
+      await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+      await send("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+      await sleep(700);
+      const closed = await evalJs("!document.querySelector('[role=\"dialog\"]')");
+      if (!closed) exceptions.push("Escape did not close the dialog");
+      console.log("  dialog:", opened, "opened=" + dialog, "escape-closed=" + closed);
+    }
+  }
+
   // One interaction, not just a render: the audit trail's payload disclosure. A page that paints
   // and whose buttons do nothing is a page the eye alone will pass.
   if (name === "audit") {
