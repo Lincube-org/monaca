@@ -978,6 +978,14 @@ export function useVerifyAudit(org: OrgRef) {
   });
 }
 
+/** The delivery outbox: pending, retrying, and the messages it has stopped retrying. */
+export function useDeliveryQueue() {
+  return useQuery({
+    queryKey: ["delivery-queue"],
+    queryFn: () => api.deliveryQueue(),
+  });
+}
+
 /** The tenant-level chain, which has no organization and its own verifier. */
 export function useVerifyTenantAudit() {
   return useMutation<AuditIntegrity, Error, void>({

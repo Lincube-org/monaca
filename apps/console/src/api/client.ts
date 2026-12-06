@@ -8,6 +8,7 @@ import type {
   AddMemberRequest,
   AddOrgEmailDomainRequest,
   Agent,
+  DeliveryQueue,
   ApiResource,
   AssignOrgRoleRequest,
   AuditIntegrity,
@@ -707,6 +708,10 @@ export const httpApi: MonacaApi = {
   verifyTenantAudit(from?: number, to?: number): Promise<AuditIntegrity> {
     return request<AuditIntegrity>(`/audit/verify${query({ from, to })}`);
   },
+  deliveryQueue(): Promise<DeliveryQueue> {
+    return request<DeliveryQueue>("/delivery/queue");
+  },
+
   verifyAudit(org: string, from?: number, to?: number): Promise<AuditIntegrity> {
     return request<AuditIntegrity>(
       `/orgs/${encodeURIComponent(org)}/audit/verify${query({ from, to })}`,

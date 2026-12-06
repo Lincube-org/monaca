@@ -25,6 +25,7 @@ import {
   useDeliveryConnector,
   useUpdateDeliveryConnector,
 } from "@/queries";
+import { useDeliveryQueue } from "@/queries";
 import { useUiStore } from "@/stores/ui";
 
 /**
@@ -45,6 +46,21 @@ interface Form {
 }
 
 const ui = useUiStore();
+const queue = useDeliveryQueue();
+const queueTone = computed(() =>
+  queue.data.value && queue.data.value.failed > 0
+    ? "border-l-deny"
+    : queue.data.value && queue.data.value.retrying > 0
+      ? "border-l-warn"
+      : "border-l-rule",
+);
+const queueBadge = computed(() => {
+  const q = queue.data.value;
+  if (!q) return "";
+  if (q.failed > 0) return t("delivery.queueFailing");
+  if (q.retrying > 0) return t("delivery.queueRetrying");
+  return t("delivery.queueClear");
+});
 const canWrite = useCanWrite();
 
 const email = useDeliveryConnector("email");
@@ -151,6 +167,34 @@ async function removeRoute(channel: Channel): Promise<void> {
       <CardContent class="pt-4 text-[13px] text-ink-muted">
         <Badge variant="muted">{{ t("tenant.readOnly") }}</Badge>
         <span class="ml-2">{{ t("tenant.readOnlyHint") }}</span>
+      </CardContent>
+    </Card>
+
+    <Card v-if="queue.data.value" class="border-l-2" :class="queueTone">
+      <CardHeader class="flex-row items-center justify-between">
+        <div>
+          <CardTitle>{{ t("delivery.queueTitle") }}</CardTitle>
+          <CardDescription>{{ t("delivery.queueHint") }}</CardDescription>
+        </div>
+        <Badge :variant="queue.data.value.failed > 0 ? 'deny' : queue.data.value.retrying > 0 ? 'warn' : 'muted'">
+          {{ queueBadge }}
+        </Badge>
+      </CardHeader>
+      <CardContent class="flex flex-col gap-3 text-[13px] text-ink-muted">
+        <p>
+          {{
+            t("delivery.queueCounts", {
+              pending: queue.data.value.pending,
+              retrying: queue.data.value.retrying,
+              failed: queue.data.value.failed,
+            })
+          }}
+        </p>
+        <ul v-if="queue.data.value.stuck.length > 0" class="flex flex-col gap-1">
+          <li v-for="row in queue.data.value.stuck" :key="row.topic + row.created_at" class="mono-data text-[11.5px]">
+            {{ row.topic }} · {{ row.recipient }} · {{ row.attempts }}/{{ queue.data.value.max_attempts }} · {{ row.created_at }}
+          </li>
+        </ul>
       </CardContent>
     </Card>
 

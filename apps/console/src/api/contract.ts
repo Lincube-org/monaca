@@ -10,6 +10,7 @@ import type {
   AddMemberRequest,
   AddOrgEmailDomainRequest,
   Agent,
+  DeliveryQueue,
   ApiResource,
   AssignOrgRoleRequest,
   AuditIntegrity,
@@ -288,6 +289,8 @@ export interface MonacaApi {
 
   listAudit(org: string, query?: ListAuditQuery): Promise<AuditPage>;
   listTenantAudit(query?: ListTenantAuditQuery): Promise<AuditPage>;
+  /** What the delivery outbox is doing: counts, plus the messages it has given up on. */
+  deliveryQueue(): Promise<DeliveryQueue>;
   verifyAudit(org: string, from?: number, to?: number): Promise<AuditIntegrity>;
   /** The chain as NDJSON, so the reader can re-verify it without trusting this console. */
   exportAudit(org: string, from?: number, to?: number): Promise<string>;

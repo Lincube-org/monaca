@@ -538,6 +538,15 @@ export interface SessionRole {
   permissions: string[];
 }
 
+/** `GET /v1/delivery/queue` — the outbox as an operator needs to see it. */
+export interface DeliveryQueue {
+  pending: number;
+  retrying: number;
+  failed: number;
+  max_attempts: number;
+  stuck: { topic: string; attempts: number; recipient: string; created_at: string }[];
+}
+
 export interface SessionInfo {
   authenticated: boolean;
   account_id: string;
