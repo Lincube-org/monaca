@@ -61,6 +61,8 @@ run "backups" backups.sh
 run "client id metadata" client-id-metadata-live.sh
 # 10. A webhook arrives, signs with its own secret, and is recorded as delivered.
 run "webhook delivery" webhook-delivery.sh
+# 11. A token's audience is the resource the client asked for, and only registered scopes.
+run "resource scopes" resource-scopes.sh
 
 echo
 if [ "$failed" -eq 0 ]; then
