@@ -347,6 +347,27 @@ for (const [name, path] of ROUTES) {
 }
 }
 
+// A route that does not exist still has to land somewhere a person can act on. An empty shell with
+// the sidebar and nothing else is what this looked like before; the check keeps it from coming back.
+{
+  exceptions = [];
+  failures = [];
+  await send("Page.navigate", { url: BASE + "/no-such-page" });
+  await sleep(2500);
+  const text = (await evalJs("document.body.innerText")) || "";
+  const hasTitle = /404/.test(text);
+  const hasWayBack = await evalJs(
+    "!![...document.querySelectorAll('main a, main button')].find((el) => /概览|Overview|返回/.test(el.textContent || ''))",
+  );
+  if (!hasTitle || !hasWayBack) {
+    bad += 1;
+    exceptions.push(!hasTitle ? "unknown route has no 404" : "the 404 has no way back");
+  }
+  console.log(
+    ["404 route".padEnd(20), String(hasTitle ? "has a title" : "no title").padEnd(24), "err=" + exceptions.length, hasWayBack ? "way-back ok" : "no way back"].join(" "),
+  );
+}
+
 // --- the sign-in app ------------------------------------------------------------------------
 // A second bundle on the same deployment, sharing one component package. It has its own pages and
 // its own failure modes, and it is the first screen a customer sees — leaving it untoured is how it
