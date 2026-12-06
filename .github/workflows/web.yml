@@ -85,6 +85,12 @@ jobs:
       - name: doc numbers agree with what they count
         run: bash scripts/check-doc-numbers.sh
 
+      # The console once called GET /v1/orgs/{org}/agents/{agent}, which the server did not serve:
+      # key registration looked like a failure while the key had been stored. This compares every
+      # path the client uses against the route surface.
+      - name: every console call has a route
+        run: node scripts/check-route-coverage.mjs
+
       # A copy-paste or codemod can leave the tail of a closing tag behind, and Vue renders it as
       # visible text ("le>"). Nothing else notices: it compiles, typechecks, and throws nothing.
       - name: no stray tag fragments
