@@ -25,6 +25,7 @@ The `*.ts` files are Bun scripts that do the part curl cannot (JWS verification 
 | `client-id-metadata.sh` | R1-10 | a loopback `client_id` is refused **and no connection is made** (a listener proves it by recording the self-check connection and no other), `http://` is refused, an unknown opaque id is refused |
 | `multi-instance-edge.sh` + `.ts` | R12-04 | one sign-in completes across two server processes behind a non-sticky edge: authorize on one, password sign-in on the other, code redeemed on a third hop |
 | `revocation-propagation.sh` | R12-06 | an API key revoked on instance A is refused by instance B on the **first** attempt, with no waiting |
+| `console-api-sweep.sh` | — (product) | signs in through the real BFF and calls every endpoint the console renders, including the org audit chain's own verify call. This is the check that catches "the console looks fine and loads nothing" |
 | `edge-split.sh` | R11-06 | with the BFF upstream stopped, `/bff/*` returns 502 while `/t/…/authorize` still answers 302 — and the BFF path recovers on its own once an upstream exists |
 | `workload-federation.sh` | R4-06 | an assertion from an issuer no trust row names is refused, and the server makes **zero outbound requests** for it — proven by a listener that records a self-check connection and nothing else |
 | `resource-families.sh` | R5-03 | a key scoped to one resource family reaches that family (200) and is refused on another (403 whose detail **names** it), while a broad admin credential still reaches both |
