@@ -1084,6 +1084,7 @@ export const messages = {
     registerNameHint: "Lowercase letters, digits and dashes. Used as the client id in logs.",
     registerDescriptionField: "Description",
     registerOwner: "Owner account",
+    registerOwnerRequired: "Choose the account this agent acts for.",
     registerOwnerHint: "The account this agent acts for. Must be a member of this organization.",
     generate: "Generate key pair and register",
     generating: "Generating key",

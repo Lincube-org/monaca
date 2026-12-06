@@ -808,6 +808,7 @@ export const zhCN = {
     registerNameHint: "小写字母、数字与短横线。会作为日志里的客户端 ID。",
     registerDescriptionField: "说明",
     registerOwner: "所有者账号",
+    registerOwnerRequired: "请选择这个智能体代表的账号。",
     registerOwnerHint: "该智能体代表的账号，必须是本组织的成员。",
     generate: "生成密钥对并注册",
     generating: "正在生成密钥",

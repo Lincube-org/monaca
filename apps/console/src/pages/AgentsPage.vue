@@ -114,6 +114,17 @@ function openDialog(): void {
 
 watch(name, () => (formError.value = null));
 
+// The members query resolves after the dialog can be opened, so seeding the owner only inside
+// openDialog() left the select empty whenever someone was quick — and the form then refused to
+// submit with a message identical to the hint printed under it.
+watch(
+  ownerOptions,
+  (options) => {
+    if (!ownerId.value && options.length > 0) ownerId.value = options[0]!.account_id;
+  },
+  { immediate: true },
+);
+
 /** Step 1: create the agent record, then generate the key locally. No key material is sent yet. */
 async function submitDetails(): Promise<void> {
   if (!nameLooksValid.value) {
@@ -121,7 +132,8 @@ async function submitDetails(): Promise<void> {
     return;
   }
   if (!ownerId.value) {
-    formError.value = t("agents.registerOwnerHint");
+    // Its own sentence: reusing the hint made the failure look like part of the form.
+    formError.value = t("agents.registerOwnerRequired");
     return;
   }
   formError.value = null;
