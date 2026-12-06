@@ -357,7 +357,9 @@ for (const [name, path] of ROUTES) {
   const text = (await evalJs("document.body.innerText")) || "";
   const hasTitle = /404/.test(text);
   const hasWayBack = await evalJs(
-    "!![...document.querySelectorAll('main a, main button')].find((el) => /概览|Overview|返回/.test(el.textContent || ''))",
+    // Case-insensitive: the English label is "Back to overview", lowercase mid-sentence, and a
+    // case-sensitive match failed CI while the page was perfectly fine.
+    "!![...document.querySelectorAll('main a, main button')].find((el) => /概览|overview|返回/i.test(el.textContent || ''))",
   );
   if (!hasTitle || !hasWayBack) {
     bad += 1;
