@@ -57,6 +57,8 @@ run "exposure" exposure.sh
 run "discovery + CORS" discovery-cors.sh
 # 8. The backups are armed and recent — the check nobody runs until they need one.
 run "backups" backups.sh
+# 9. A client id that is an https URL: fetched, materialized, and used to continue the flow.
+run "client id metadata" client-id-metadata-live.sh
 
 echo
 if [ "$failed" -eq 0 ]; then
