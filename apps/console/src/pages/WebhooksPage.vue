@@ -321,7 +321,7 @@ const columns: DataColumn[] = [
         <template #card-actions="{ row: row }">
 <div class="flex justify-end gap-1.5"><Button variant="ghost" size="xs" @click="openDeliveries(row)"> {{ t('webhooks.deliveries') }} </Button><Button variant="ghost" size="xs" :disabled="updateWebhook.isPending.value" @click="toggleEnabled(row)" > {{ row.enabled ? t('webhooks.pause') : t('webhooks.resume') }} </Button><Button variant="ghost" size="xs" @click="openRotate(row)"> {{ t('webhooks.rotate') }} </Button><Button variant="ghost" size="xs" class="text-ink-muted hover:text-deny" @click="openDelete(row)" > {{ t('webhooks.delete') }} </Button></div>
         </template>
-      </DataView>le>
+      </DataView>
     </QueryBoundary>
 
     <Dialog v-model:open="createOpen">

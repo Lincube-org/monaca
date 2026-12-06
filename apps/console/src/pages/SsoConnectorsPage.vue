@@ -294,7 +294,7 @@ const columns: DataColumn[] = [
         <template #card-actions="{ row: connector }">
 <div class="flex justify-end"><Button variant="secondary" size="xs" class="text-ink-muted hover:text-deny" :disabled="deleteConnector.isPending.value" @click="openDelete(connector)" > {{ t('sso.delete') }} </Button></div>
         </template>
-      </DataView>le>
+      </DataView>
     </QueryBoundary>
 
     <Dialog v-model:open="createOpen">

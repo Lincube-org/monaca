@@ -327,7 +327,7 @@ const columns: DataColumn[] = [
         <template #card-actions="{ row: grant }">
 <Button v-if="statusOf(grant) === 'active'" variant="ghost" size="icon-sm" :disabled="!canWrite" :aria-label="t('grants.revoke')" @click="revokeTarget = grant" ><Trash2 /></Button>
         </template>
-      </DataView>le>
+      </DataView>
     </QueryBoundary>
 
     <!-- Create. -->

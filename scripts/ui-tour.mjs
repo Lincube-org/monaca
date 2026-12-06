@@ -153,17 +153,25 @@ for (const [name, path] of ROUTES) {
   // Compare against the viewport we asked for, not against innerWidth: with mobile emulation a wide
   // element stretches innerWidth too (a 1600px div reported innerWidth 1560), so `sw > vw` would be
   // false on exactly the pages that overflow. That was a check which could never fail.
+  // A stray fragment of markup that survived an edit renders as literal text ("le>"), which no
+  // typecheck can see and no exception reports. If the page's text contains something that looks
+  // like a tag, something was left behind.
+  const strayTags = await evalJs(
+    "JSON.stringify(((document.body.innerText||'').match(/<\\/?[a-z][a-z0-9-]*>/gi)||[]).slice(0,3))",
+  );
+  const stray = JSON.parse(strayTags ?? "[]");
   const width = await evalJs("JSON.stringify({sw: document.documentElement.scrollWidth})");
   const { sw } = JSON.parse(width ?? "{}");
   const overflows = typeof sw === "number" && sw > WIDTH + 1;
-  const broken = exceptions.length > 0 || failures.length > 0 || overflows;
+  const broken = exceptions.length > 0 || failures.length > 0 || overflows || stray.length > 0;
   if (broken) bad += 1;
   console.log(
     [
       name.padEnd(20),
       String(heading ?? "").padEnd(24),
       "err=" + exceptions.length,
-      overflows ? `OVERFLOW ${sw}>${vw}` : "width ok",
+      overflows ? `OVERFLOW ${sw}>${WIDTH}` : "width ok",
+      stray.length ? "STRAY " + stray.join(",") : "",
       failures.length ? "http=" + failures.join(";").slice(0, 50) : "",
     ].join(" "),
   );

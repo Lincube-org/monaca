@@ -292,7 +292,7 @@ const columns: DataColumn[] = [
         <template #card-actions="{ row: agent }">
 {{ t('agents.keyCount', { count: activeKeys(agent).length }) }}
         </template>
-      </DataView>le>
+      </DataView>
     </QueryBoundary>
 
     <!-- Register wizard. -->
