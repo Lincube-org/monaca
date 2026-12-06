@@ -63,6 +63,8 @@ run "client id metadata" client-id-metadata-live.sh
 run "webhook delivery" webhook-delivery.sh
 # 11. A token's audience is the resource the client asked for, and only registered scopes.
 run "resource scopes" resource-scopes.sh
+# 12. A template override changes the mail, and removing it changes it back.
+run "message template" message-template.sh
 
 echo
 if [ "$failed" -eq 0 ]; then
