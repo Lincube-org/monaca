@@ -39,6 +39,8 @@ run "console sweep" console-api-sweep.sh
 run "newcomer onboarding" newcomer-onboarding.sh
 # 3. Forgot password delivers a code, and the code changes the password.
 run "password reset" password-reset.sh
+# 4. The core OAuth flow: a public client, PKCE, a code, a token, userinfo, and no replays.
+run "oauth code flow" oauth-code-flow.sh
 
 echo
 if [ "$failed" -eq 0 ]; then
