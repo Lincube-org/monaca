@@ -156,6 +156,24 @@ learned about its API:
 **Next attempt should start there** — with a correct `X509Data` inside `EncryptedKey/KeyInfo`, or by
 letting `xmlsec.template` build the key info instead of assembling it by hand.
 
+### The fixture is now provably correct, and that moves the blocker
+
+The earlier failures were confounded: the SP certificate had been regenerated between runs, so the
+fixture was encrypted to a key the deployment no longer held. With one key pair used consistently:
+
+1. **The construction round-trips.** Encrypt the signed assertion with `cryptography`, decrypt it with
+   the matching private key: **byte-for-byte identical**, 3523 bytes. AES-256-CBC with a prefixed IV,
+   PKCS#7 padding, RSA-OAEP-MGF1-SHA1 over the session key — all as XML Encryption names them.
+2. **The SP still refuses it.** With the connector opted in and the Response unsigned:
+   `signature missing where required`. With the Response signed as well:
+   `consumed assertion is not directly covered by a trusted XML signature`.
+
+So the remaining question is not "can a correct `EncryptedData` be produced" — it can — but **what
+`risaml` requires of the signature once the assertion has been decrypted**: whether the assertion's own
+signature must cover the decrypted element as re-parsed, whether the Response signature must reference
+the `EncryptedAssertion`, or neither. That is a question for the library's documentation or source, and
+it is where the next attempt should start.
+
 The plaintext half is now a probe: `scripts/probes/saml-signin.sh` (3 checks — the IdP registers, the
 assertion is accepted and a code issued, the account is provisioned just in time). It needs
 `openssl` and `xmlsec1` and skips when either is missing, which is why it is not part of the deploy

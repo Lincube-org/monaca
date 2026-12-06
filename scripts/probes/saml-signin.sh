@@ -32,6 +32,8 @@ done
 cleanup() {
   [ -n "${ACCOUNT:-}" ] && curl -s -o /dev/null -X DELETE "$B/v1/accounts/$ACCOUNT?confirm=$EMAIL" -H "authorization: Bearer $AT" 2>/dev/null || true
   [ -n "${CONNECTOR:-}" ] && curl -s -o /dev/null -X DELETE "$B/v1/saml-connectors/$CONNECTOR" -H "authorization: Bearer $AT" 2>/dev/null || true
+  [ -n "${AT:-}" ] && curl -s -o /dev/null -X PATCH "$B/v1/sign-in-experience" -H "authorization: Bearer $AT" \
+    -H 'content-type: application/json' -d '{"single_sign_on_enabled":false}' 2>/dev/null || true
   rm -rf "$WORK"
 }
 trap cleanup EXIT
@@ -46,6 +48,12 @@ AT=$(curl -s -X POST "$B/t/demo/oauth2/token" -H "authorization: Basic $BASIC" \
   -H 'content-type: application/x-www-form-urlencoded' \
   --data-urlencode 'grant_type=client_credentials' --data-urlencode 'scope=monaca:admin' \
   --data-urlencode "resource=$MONACA_PUBLIC_BASE_URL/v1" | grep -o 'eyJ[A-Za-z0-9._-]*' | head -1)
+
+# Single sign-on must be switched on for the tenant. This probe passed for a while only because another
+# probe happened to leave it on; when that one cleaned up after itself, this one started answering 403.
+C=$(curl -s -o /dev/null -w '%{http_code}' -X PATCH "$B/v1/sign-in-experience" -H "authorization: Bearer $AT" \
+  -H 'content-type: application/json' -d '{"single_sign_on_enabled":true}')
+[ "$C" = "200" ] && ok "single sign-on is enabled for the tenant" || no "enable sso -> $C"
 
 # 1. A synthetic IdP.
 openssl req -x509 -newkey rsa:2048 -keyout "$WORK/idp.key" -out "$WORK/idp.crt" -days 1 -nodes \
