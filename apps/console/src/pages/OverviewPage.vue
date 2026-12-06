@@ -5,6 +5,7 @@ import { computed } from "vue";
 import { RouterLink } from "vue-router";
 
 import PageHeader from "@/components/PageHeader.vue";
+import { useActionLabels } from "@/lib/action-labels";
 import { t } from "@/i18n";
 import { useCanWrite } from "@/composables/use-can-write";
 import { useAgents, useAudit, useGrants, useMembers, useVerifyAudit } from "@/queries";
@@ -30,6 +31,9 @@ const agents = useAgents(org);
 const grants = useGrants(org);
 const audit = useAudit(org, { limit: 12 });
 const verify = useVerifyAudit(org);
+
+// Shared with the audit page: the same decision must read the same way in both places.
+const actionLabels = useActionLabels();
 
 const stats = computed(() => {
   const agentList = agents.data.value?.items ?? [];
@@ -212,7 +216,7 @@ function percent(value: number | null): string {
             "
             :aria-label="event.decision"
           />
-          <span class="mono-data shrink-0 font-medium text-ink">{{ event.action }}</span>
+          <span class="shrink-0 font-medium text-ink" :title="event.action">{{ actionLabels[event.action] ?? event.action }}</span>
           <span class="min-w-0 flex-1 truncate text-ink-muted">
             {{ event.subject.type === "tool" ? event.subject.id : event.subject.id }}
           </span>
