@@ -55,6 +55,21 @@ Both workflows are green on `feat/m2-o2-dcr` as of `240571e`; the snapshot with 
 
 **A green run is not evidence that a gate executed.** Every one of these prints a line; read it.
 
+## Known limitations, found by using the product
+
+Three things the console cannot do today. None is a bug in the sense of "the code is wrong"; all
+three are gaps a next owner should know about before promising them to a customer.
+
+1. **The organization switcher can only ever show the default organization.** The console renders a
+   switcher, but `lookupOwnOrgs` in `apps/gateway/src/bff.ts` looks the account up in *one* org's
+   member list (`bffDefaultOrg`) — there is no "my organizations" endpoint in §6.2, so a person who
+   belongs to three orgs sees one. Adding `GET /v1/my/orgs` and pointing the BFF at it is the fix;
+   it is a new API surface, so it was not improvised.
+2. **Agents cannot be deleted**, only their keys revoked (`DELETE /v1/agents/{agent}` does not exist).
+   That may be deliberate — an agent is an audit subject — but it means a typo in a name is permanent.
+3. **Organizations cannot be deleted**, only archived (`DELETE` answers 405, `PATCH {state:"archived"}`
+   works). Archiving keeps the org in the admin list with `state: archived`.
+
 ## Five things this stage learned the hard way
 
 1. **Confirm the entry point exists before testing its behaviour.** One row cost seven rounds for an
