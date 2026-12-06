@@ -1143,7 +1143,7 @@ function formatStamp(at: string): string {
                   </span>
                 </label>
 
-                <div class="grid grid-cols-2 gap-3">
+                <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <div class="flex flex-col gap-1.5">
                     <Label for="username-min-length">{{ t('signInExperience.usernameMin') }}</Label>
                     <Input
@@ -1310,7 +1310,7 @@ function formatStamp(at: string): string {
               <CardDescription>{{ t('signInExperience.brandingHint') }}</CardDescription>
             </CardHeader>
             <CardContent class="flex flex-col gap-3">
-              <div class="grid grid-cols-2 gap-3">
+              <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div class="flex flex-col gap-1.5">
                   <Label for="brand-display-name">{{ t('signInExperience.brandName') }}</Label>
                   <Input
@@ -1345,7 +1345,7 @@ function formatStamp(at: string): string {
                 </div>
               </div>
 
-              <div class="grid grid-cols-2 gap-3">
+              <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div class="flex flex-col gap-1.5">
                   <Label for="brand-logo">{{ t('signInExperience.brandLogo') }}</Label>
                   <Input
@@ -1388,7 +1388,7 @@ function formatStamp(at: string): string {
                 />
               </div>
 
-              <div class="grid grid-cols-2 gap-3">
+              <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div class="flex flex-col gap-1.5">
                   <Label for="brand-support-email">{{ t('signInExperience.brandSupportEmail') }}</Label>
                   <Input
@@ -1420,7 +1420,7 @@ function formatStamp(at: string): string {
                 {{ t('signInExperience.invalidBrandingEmail') }}
               </p>
 
-              <div class="grid grid-cols-2 gap-3">
+              <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div class="flex flex-col gap-1.5">
                   <Label for="brand-terms">{{ t('signInExperience.brandTerms') }}</Label>
                   <Input
@@ -1663,7 +1663,7 @@ function formatStamp(at: string): string {
               <CardTitle>{{ t('signInExperience.sessions') }}</CardTitle>
               <CardDescription>{{ t('signInExperience.sessionsHint') }}</CardDescription>
             </CardHeader>
-            <CardContent class="grid grid-cols-2 gap-3">
+            <CardContent class="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div class="flex flex-col gap-1.5">
                 <Label for="session-ttl">{{ t('signInExperience.sessionTtl') }}</Label>
                 <Input
@@ -1754,7 +1754,7 @@ function formatStamp(at: string): string {
                     {{ t('signInExperience.captchaBaseUrlHint') }}
                   </p>
                 </div>
-                <div class="grid grid-cols-2 gap-3">
+                <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <div class="flex flex-col gap-1.5">
                     <Label for="captcha-provider">{{ t('signInExperience.captchaProvider') }}</Label>
                     <NativeSelect
@@ -1859,7 +1859,7 @@ function formatStamp(at: string): string {
 
               <Separator />
 
-              <div class="grid grid-cols-2 gap-3">
+              <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div class="flex flex-col gap-1.5">
                   <Label for="lockout-threshold">{{ t('signInExperience.lockoutThreshold') }}</Label>
                   <Input

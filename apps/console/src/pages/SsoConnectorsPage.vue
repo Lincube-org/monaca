@@ -305,7 +305,7 @@ const columns: DataColumn[] = [
         </DialogHeader>
 
         <form class="flex max-h-[65vh] flex-col gap-3.5 overflow-y-auto pr-0.5" @submit.prevent="submit">
-          <div class="grid grid-cols-[160px_1fr] gap-3">
+          <div class="grid grid-cols-1 gap-3 sm:grid-cols-[160px_1fr]">
             <div class="flex flex-col gap-1.5">
               <Label for="sso-connector-id">{{ t('sso.connectorIdField') }}</Label>
               <Input
@@ -385,7 +385,7 @@ const columns: DataColumn[] = [
             />
           </div>
 
-          <div class="grid grid-cols-2 gap-3">
+          <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div class="flex flex-col gap-1.5">
               <Label for="sso-client-id">{{ t('sso.clientIdField') }}</Label>
               <Input
