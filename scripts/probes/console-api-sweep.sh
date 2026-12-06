@@ -34,7 +34,7 @@ IID=$(curl -s -b "$J" -c "$J" -o /dev/null -D - "$AUTHURL" | tr -d '\r' | sed -n
 RED=$(curl -s -b "$J" -c "$J" -X POST "$B/t/demo/interaction/$IID/sign-in" \
   -H 'content-type: application/json' \
   -d "{\"email\":\"$EMAIL\",\"password\":\"$PASSWORD\"}" |
-  sed -n 's/.*redirect_to":\(.*\)/\1/p' | tr -d '"')
+  sed -n 's/.*"redirect_to":"\([^"]*\)".*/\1/p')
 curl -s -b "$J" -c "$J" -o /dev/null "$RED"
 
 SESSION=$(curl -s -b "$J" "$B/bff/session")
