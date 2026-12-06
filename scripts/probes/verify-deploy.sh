@@ -41,6 +41,8 @@ run "newcomer onboarding" newcomer-onboarding.sh
 run "password reset" password-reset.sh
 # 4. The core OAuth flow: a public client, PKCE, a code, a token, userinfo, and no replays.
 run "oauth code flow" oauth-code-flow.sh
+# 5. An invitation reaches the invited address, in the invitee's language.
+run "invitation mail" invitation-mail.sh
 
 echo
 if [ "$failed" -eq 0 ]; then
