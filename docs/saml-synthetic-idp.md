@@ -4,7 +4,7 @@ R4-04 (encrypted assertions) cannot be verified without an IdP that actually sig
 sign-in path has never been driven end to end at all, only unit-tested on XML fragments. This records
 how far a synthetic IdP got, so the next attempt starts at the blocker rather than at the beginning.
 
-**Status: the first half works. The second half is blocked on signing tooling.**
+**Status: a full SAML sign-in now works end to end against the deployment. Encryption is the next step.**
 
 ## What works (verified 2026-12-07 against the deployment)
 
@@ -29,6 +29,29 @@ how far a synthetic IdP got, so the next attempt starts at the blocker rather th
 
    That is the whole first half of SSO, and it had never been exercised.
 
+3. **A signed assertion is accepted and a session is created.** Build the Response with the
+   assertion the AuthnRequest asked for (audience = the SP entity id, `InResponseTo` = the request id,
+   `Recipient` = the ACS, a five-minute window), **sign the Assertion itself**, and POST it:
+
+   ```
+   xmlsec1 --sign --privkey-pem idp.key,idp.crt --id-attr:ID Assertion \
+           --output signed.xml response.xml
+   ```
+
+   The ACS answers **302 to `/bff/callback?code=…&state=…`** — a code, meaning the assertion validated
+   and a session exists. The account `probe@probe.local` was **created on the spot** (JIT
+   provisioning) at the moment of the POST, which is the behaviour the connector's
+   `email_domains` is supposed to produce.
+
+   Two details cost the most time:
+
+   - **The Assertion must be signed, not the Response.** Signing the envelope answers
+     `consumed assertion is not directly covered by a trusted XML signature` — a clear message, but
+     only after a correct signature already existed.
+   - **`--id-attr:ID Assertion`** is what lets xmlsec resolve `Reference URI="#{assertion-id}"`.
+     Every other spelling tried (`samlp:Response`, the namespace URI form, `URI=""`) either failed to
+     resolve the reference or produced a signature the SP refused.
+
 ## What is blocked
 
 Producing a **signed** `Response` to POST to the ACS. Attempts and their failures:
@@ -44,14 +67,20 @@ The likely fix is an explicit signature template — `SignatureMethod` plus a `R
 with the enveloped transform — rather than letting xmlsec infer it from an empty node. A second option
 is a small Rust helper in the repository, which also gives CI the fixture for free.
 
-## What to do with it once signing works
+## What is blocked now
 
-1. Post the signed plaintext Response to the ACS and expect a session — that alone proves the SAML SP
-   path, which no test covers today.
-2. Wrap the same assertion in `<saml:EncryptedAssertion>` with the SP certificate and post again:
+**Encrypting the assertion**, because the SP advertises no certificate to encrypt to: its metadata
+(`GET /t/{tenant}/sso/{connector}/metadata`) contains no `X509Certificate` for a connector with no
+registered key pair, and `WantAssertionsSigned` is already `true`. So the next step is to register an
+SP key pair for the connector and confirm the certificate appears in the metadata; then:
+
+1. Wrap the assertion in `<saml:EncryptedAssertion>` encrypted to that certificate and post it —
    today it must be refused with *"encrypted assertions are recognised but not yet accepted"*.
-3. Only then is R4-04's acceptance change meaningful: flip the refusal, keep both cases in a probe, and
+2. Only then is R4-04's acceptance change meaningful: flip the refusal, keep both cases in a probe, and
    the ledger row closes with a positive and a negative that both run.
+
+The plaintext half above is worth keeping regardless: it is the only end-to-end evidence the SAML SP
+path has ever had, and it should become a probe before the encryption work starts.
 
 The SP already holds the decryption key (`saml.rs` builds `Credentials { decryption_key: Some(..) }`),
 so step 2 needs no server change — only the fixture.
