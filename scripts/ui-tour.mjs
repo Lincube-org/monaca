@@ -226,6 +226,35 @@ for (const [name, path] of ROUTES) {
   const overflows = typeof sw === "number" && sw > WIDTH + 1;
   const broken = exceptions.length > 0 || failures.length > 0 || overflows || stray.length > 0;
   if (broken) bad += 1;
+  // The agent dialog: it must open *and* offer an owner. Both were broken once — the dialog opened
+  // with an empty select (members loaded after it) and refused to submit with a message identical to
+  // the hint beneath it, so the form looked like it did nothing.
+  if (name === "agents") {
+    const opened = await evalJs(`(() => {
+      const b = document.querySelector('main button.bg-brand');
+      if (!b) return 'no button';
+      b.click();
+      return 'clicked';
+    })()`);
+    await sleep(1200);
+    const dialog = await evalJs("!!document.querySelector('[role=\"dialog\"]')");
+    if (!dialog) exceptions.push("the agent dialog did not open");
+    else {
+      // The select fills from the member query; give it a moment before judging.
+      let options = 0;
+      for (let i = 0; i < 10; i++) {
+        options = Number(await evalJs("document.querySelectorAll('[role=\"dialog\"] select option').length"));
+        if (options > 0) break;
+        await sleep(400);
+      }
+      if (options === 0) exceptions.push("the agent dialog has no owner to choose");
+      console.log("  agent dialog: opened options=" + options);
+      await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+      await send("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+      await sleep(500);
+    }
+  }
+
   // The list layout switch: a table becomes cards and comes back. Asserted by element shape rather
   // than by label, so the check works in any locale.
   if (interactions && name === "applications") {
