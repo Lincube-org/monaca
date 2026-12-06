@@ -73,7 +73,9 @@ run "account merge" account-merge.sh
 run "bulk import" bulk-import.sh
 # 16. An OIDC single-sign-on round trip against a stub provider.
 run "sso oidc" sso-oidc.sh
-# 17. Rate limiting, last because it throttles the token endpoint every other suite needs.
+# 17. An LDAP bind signs in, refuses a wrong password, and fails closed when the directory is down.
+run "ldap sign-in" ldap-signin.sh
+# 18. Rate limiting, last because it throttles the token endpoint every other suite needs.
 run "rate limit" rate-limit.sh
 
 echo

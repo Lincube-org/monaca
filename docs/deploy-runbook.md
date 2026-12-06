@@ -115,7 +115,7 @@ fails the sweep instead of taking the database down.
 cd /opt/monaca && bash /opt/monaca-verify/verify-deploy.sh
 ```
 
-Seventeen suites, one verdict — `DEPLOY VERIFIED: N checks across 17 suites`, where N and the suite
+Eighteen suites, one verdict — `DEPLOY VERIFIED: N checks across 18 suites`, where N and the suite
 count are summed from the suites at run time, never written here. They cover the console's data path,
 a newcomer from created to allowed, a password reset whose code is read out of the delivered mail, the
 authorization-code flow and its refusals, an invitation reaching the invited address, what the public
@@ -124,8 +124,13 @@ https URL, a webhook that actually delivers and signs, a token whose audience is
 requested for, a message-template override that reaches the delivered mail and can be removed again,
 an API key that cannot exceed its access and stops working on rotation, an account merge that
 refuses to absorb itself and leaves an audit event, and a bulk import whose dry run changes nothing,
-whose replay does not duplicate, and whose export can be re-imported as a no-op — an OIDC single-sign-on round trip against a stub provider, and, last, a rate limit that closes, says
-when to come back, and leaves once the override is removed.
+whose replay does not duplicate, and whose export can be re-imported as a no-op — an OIDC single-sign-on round trip against a stub provider, an LDAP bind that fails closed when its
+directory is down, and, last, a rate limit that closes, says when to come back, and leaves once the
+override is removed.
+
+The sweep needs `slapd` and `ldapadd` on the host for the LDAP suite (it starts its own instance on
+port 1389 and removes it again); without them that one suite reports SKIP and the run fails, by
+design — a suite that silently vanishes is the failure mode this repository keeps running into.
 
 For the UI, from a machine with Chrome:
 
