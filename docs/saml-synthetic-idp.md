@@ -67,17 +67,40 @@ The likely fix is an explicit signature template — `SignatureMethod` plus a `R
 with the enveloped transform — rather than letting xmlsec infer it from an empty node. A second option
 is a small Rust helper in the repository, which also gives CI the fixture for free.
 
-## What is blocked now
+4. **An encrypted assertion reaches the exact refusal R4-04 is about.** Two steps to get there:
 
-**Encrypting the assertion**, because the SP advertises no certificate to encrypt to: its metadata
-(`GET /t/{tenant}/sso/{connector}/metadata`) contains no `X509Certificate` for a connector with no
-registered key pair, and `WantAssertionsSigned` is already `true`. So the next step is to register an
-SP key pair for the connector and confirm the certificate appears in the metadata; then:
+   `PUT /v1/saml/sp-key` with a PKCS#8 key and its certificate registers the SP key pair (200). The
+   SP metadata then advertises the certificate — before that it contains no `X509Certificate` at all,
+   which is why encryption could not even be attempted.
 
-1. Wrap the assertion in `<saml:EncryptedAssertion>` encrypted to that certificate and post it —
-   today it must be refused with *"encrypted assertions are recognised but not yet accepted"*.
-2. Only then is R4-04's acceptance change meaningful: flip the refusal, keep both cases in a probe, and
-   the ledger row closes with a positive and a negative that both run.
+   With the certificate in hand, the signed assertion is encrypted to it. `xmlsec1 --encrypt` needs an
+   `EncryptedData` template inside the document and was not worth the fight; the structure is small
+   enough to build directly with Python's `cryptography`:
+
+   - AES-256-CBC over the serialized assertion, random key and IV (the IV is prefixed to the
+     ciphertext, PKCS#7 padded);
+   - the AES key RSA-OAEP wrapped with `rsa-oaep-mgf1p` (MGF1 with SHA-1), as XML Encryption names it;
+   - both wrapped in `<xenc:EncryptedData Type="…:Element">` with an `EncryptedKey` in `KeyInfo`;
+   - the result placed inside `<saml:EncryptedAssertion>` in a Response that has no plaintext sibling.
+
+   Posted to the ACS, that answers **exactly** what R4-04 says it should:
+
+   ```
+   HTTP/2 400
+   {"detail":"encrypted assertions are recognised but not yet accepted by this SP"}
+   ```
+
+   Note what this does and does not prove: the **shape** is recognised (the pre-scan accepted one
+   encrypted assertion with no plaintext sibling), and the refusal fires **before** decryption. The
+   decryption path itself has still never run.
+
+## What is left
+
+1. Move the refusal after the connector loads, gate it on a per-connector opt-in, and decrypt there.
+2. Re-scan the decrypted assertion (the ADR's phase-two defence) and verify its signature — the fixture
+   above is the input that will exercise it.
+3. Keep both cases in a probe: plaintext must sign in (it does, see `saml-signin.sh`), encrypted must
+   either sign in (opt-in) or be refused (default). Only then does R4-04 close.
 
 The plaintext half is now a probe: `scripts/probes/saml-signin.sh` (3 checks — the IdP registers, the
 assertion is accepted and a code issued, the account is provisioned just in time). It needs
