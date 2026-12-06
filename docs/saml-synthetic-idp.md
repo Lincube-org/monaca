@@ -79,8 +79,14 @@ SP key pair for the connector and confirm the certificate appears in the metadat
 2. Only then is R4-04's acceptance change meaningful: flip the refusal, keep both cases in a probe, and
    the ledger row closes with a positive and a negative that both run.
 
-The plaintext half above is worth keeping regardless: it is the only end-to-end evidence the SAML SP
-path has ever had, and it should become a probe before the encryption work starts.
+The plaintext half is now a probe: `scripts/probes/saml-signin.sh` (3 checks — the IdP registers, the
+assertion is accepted and a code issued, the account is provisioned just in time). It needs
+`openssl` and `xmlsec1` and skips when either is missing, which is why it is not part of the deploy
+sweep.
+
+Its first run failed with *"the ACS answered without a redirect"* because the assertion's `Issuer`
+said `https://{connector}.idp/metadata` while the registered entity id was `https://{domain}/metadata`.
+The SP was right to refuse it; the probe was wrong about its own identity.
 
 The SP already holds the decryption key (`saml.rs` builds `Credentials { decryption_key: Some(..) }`),
 so step 2 needs no server change — only the fixture.
