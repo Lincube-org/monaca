@@ -31,7 +31,15 @@ CODE=$(curl -s -o /dev/null -w '%{http_code}' -m 10 "$B/v1/audit/export")
 HEALTH=$(curl -s -m 10 "$B/healthz")
 echo "$HEALTH" | grep -q '"status":"ok"' && ok "/healthz answers" || no "healthz: $HEALTH"
 
-# 4. A random path must not 500 — the SPA fallback is fine, a stack trace is not.
+# 4. The pages must carry the headers that make clickjacking and MIME sniffing impossible. A
+# missing header is silent: the page works, it is just framable by anyone.
+HEADERS=$(curl -sI -m 10 "$B/")
+for header in content-security-policy strict-transport-security x-content-type-options referrer-policy; do
+  echo "$HEADERS" | grep -qi "^$header:" && ok "$header is present" || no "$header is missing"
+done
+echo "$HEADERS" | grep -qi "frame-ancestors 'none'" && ok "the CSP forbids framing" || no "no frame-ancestors directive"
+
+# 5. A random path must not 500 — the SPA fallback is fine, a stack trace is not.
 CODE=$(curl -s -o /tmp/exposure -w '%{http_code}' -m 10 "$B/no-such-path-$RANDOM")
 [ "$CODE" -lt 500 ] && ok "an unknown path does not produce a server error ($CODE)" || no "unknown path -> $CODE"
 grep -qi 'panic|stack backtrace' /tmp/exposure && no "the response looks like a crash dump" || ok "no stack trace in the response"
