@@ -6,7 +6,7 @@ Written for whoever picks this up next. Every number below is produced by a comm
 
 ```bash
 bash scripts/ledger-count.sh      # rows: 65/77   header: 65/77
-ls scripts/probes/*.{sh,mjs} | wc -l   # 39 probes
+ls scripts/probes/*.{sh,mjs} | wc -l   # 40 probes
 ```
 
 **No row is marked partially implemented.** A row says 「已实现」 only when there is a machine-verifiable
@@ -20,7 +20,7 @@ lists them as questions with a recommendation.
 the running deployment and print PASS/FAIL lines. Two are browser probes (`ui-tour.mjs`,
 `consent-flow.mjs`, `signout.mjs`) because the thing being checked only exists in a browser.
 
-`bash scripts/probes/verify-deploy.sh` runs the nineteen suites and prints one verdict with a total it
+`bash scripts/probes/verify-deploy.sh` runs the twenty suites and prints one verdict with a total it
 counts itself — never quote a number that the script can print for you.
 
 The probes are written to fail a *fake* implementation, not a broken one:
