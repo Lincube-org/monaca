@@ -15,12 +15,6 @@ import {
   DialogTitle,
   NativeSelect,
   ScopeBadge,
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
   toast,
 } from "@monaca/ui";
 import { Plus, RefreshCw, Trash2 } from "lucide-vue-next";
@@ -29,6 +23,8 @@ import { RouterLink } from "vue-router";
 
 import { describeError } from "@/api/contract";
 import type { Grant, OrgRole } from "@/api/types";
+import DataView from "@/components/DataView.vue";
+import type { DataColumn } from "@/components/data-view";
 import PageHeader from "@/components/PageHeader.vue";
 import QueryBoundary from "@/components/QueryBoundary.vue";
 import { t } from "@/i18n";
@@ -212,6 +208,14 @@ function memberEmail(id: string): string {
 
 const roleOf = (id: string): OrgRole | undefined =>
   memberOptions.value.find((member) => member.account_id === id)?.role;
+const columns: DataColumn[] = [
+  { key: "agent", label: t("grants.agent"), primary: true },
+  { key: "delegator", label: t("grants.delegator"), primary: false, cellClass: "text-ink-muted" },
+  { key: "scopes", label: t("grants.scopes"), primary: false },
+  { key: "resource", label: t("grants.resource"), primary: false, cellClass: "mono-data max-w-[24ch] truncate text-[11.5px] text-ink-muted" },
+  { key: "status", label: t("grants.status"), primary: false },
+  { key: "actions", label: "", cards: false },
+];
 </script>
 
 <template>
@@ -280,38 +284,26 @@ const roleOf = (id: string): OrgRole | undefined =>
       :empty-hint="counts.all === 0 ? t('grants.emptyHint') : undefined"
       :on-retry="() => grants.refetch()"
     >
-      <Table>
-        <TableHeader>
-          <TableRow class="hover:bg-transparent">
-            <TableHead>{{ t('grants.agent') }}</TableHead>
-            <TableHead>{{ t('grants.delegator') }}</TableHead>
-            <TableHead>{{ t('grants.scopes') }}</TableHead>
-            <TableHead>{{ t('grants.resource') }}</TableHead>
-            <TableHead>{{ t('grants.status') }}</TableHead>
-            <TableHead class="w-[1%]" />
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          <TableRow v-for="grant in rows" :key="grant.id">
-            <TableCell>
+      <DataView :columns="columns" :rows="rows" row-key="id" storage-key="grants">
+        <template #cell-agent="{ row: grant }">
               <span class="font-medium text-ink">{{ agentName(grant.agent_id) }}</span>
               <span class="mono-data mt-0.5 block text-[11px] text-ink-faint">{{ grant.id }}</span>
-            </TableCell>
-            <TableCell class="text-ink-muted">
+        </template>
+        <template #cell-delegator="{ row: grant }">
               {{ memberEmail(grant.account_id) }}
               <Badge v-if="roleOf(grant.account_id)" variant="muted" class="ml-1.5">
                 {{ roleOf(grant.account_id) }}
               </Badge>
-            </TableCell>
-            <TableCell>
+        </template>
+        <template #cell-scopes="{ row: grant }">
               <div class="flex flex-wrap gap-1">
                 <ScopeBadge v-for="scope in grant.scopes" :key="scope" :scope="scope" />
               </div>
-            </TableCell>
-            <TableCell class="mono-data max-w-[24ch] truncate text-[11.5px] text-ink-muted" :title="grant.resource">
+        </template>
+        <template #cell-resource="{ row: grant }">
               {{ grant.resource }}
-            </TableCell>
-            <TableCell>
+        </template>
+        <template #cell-status="{ row: grant }">
               <Badge
                 :variant="
                   statusOf(grant) === 'active' ? 'allow' : statusOf(grant) === 'revoked' ? 'deny' : 'warn'
@@ -319,9 +311,9 @@ const roleOf = (id: string): OrgRole | undefined =>
               >
                 {{ statusLabel[statusOf(grant)] }}
               </Badge>
-            </TableCell>
-            <TableCell>
-              <Button
+        </template>
+        <template #cell-actions="{ row: grant }">
+<Button
                 v-if="statusOf(grant) === 'active'"
                 variant="ghost"
                 size="icon-sm"
@@ -331,10 +323,11 @@ const roleOf = (id: string): OrgRole | undefined =>
               >
                 <Trash2 />
               </Button>
-            </TableCell>
-          </TableRow>
-        </TableBody>
-      </Table>
+        </template>
+        <template #card-actions="{ row: grant }">
+<Button v-if="statusOf(grant) === 'active'" variant="ghost" size="icon-sm" :disabled="!canWrite" :aria-label="t('grants.revoke')" @click="revokeTarget = grant" ><Trash2 /></Button>
+        </template>
+      </DataView>le>
     </QueryBoundary>
 
     <!-- Create. -->

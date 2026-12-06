@@ -11,12 +11,6 @@ import {
   Input,
   Label,
   ScopeBadge,
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
   toast,
 } from "@monaca/ui";
 import { Plus, RefreshCw } from "lucide-vue-next";
@@ -24,6 +18,8 @@ import { computed, ref, watch } from "vue";
 
 import { describeError } from "@/api/contract";
 import type { SsoConnector } from "@/api/types";
+import DataView from "@/components/DataView.vue";
+import type { DataColumn } from "@/components/data-view";
 import PageHeader from "@/components/PageHeader.vue";
 import QueryBoundary from "@/components/QueryBoundary.vue";
 import { t } from "@/i18n";
@@ -208,6 +204,14 @@ function formatDate(at: string): string {
   const parsed = new Date(at);
   return Number.isNaN(parsed.getTime()) ? at : parsed.toISOString().slice(0, 10);
 }
+const columns: DataColumn[] = [
+  { key: "name", label: t("sso.name"), primary: true, cellClass: "max-w-[200px]" },
+  { key: "domains", label: t("sso.domains"), primary: false, cellClass: "max-w-[220px]" },
+  { key: "issuer", label: t("sso.issuer"), primary: false, cellClass: "max-w-[240px]" },
+  { key: "scopes", label: t("sso.scopes"), primary: false, cellClass: "max-w-[180px]" },
+  { key: "created", label: t("sso.created"), primary: false, cellClass: "mono-data whitespace-nowrap text-[11.5px] text-ink-faint" },
+  { key: "actions", label: "", cards: false },
+];
 </script>
 
 <template>
@@ -246,48 +250,36 @@ function formatDate(at: string): string {
         </Button>
       </template>
 
-      <Table>
-        <TableHeader>
-          <TableRow class="hover:bg-transparent">
-            <TableHead>{{ t('sso.name') }}</TableHead>
-            <TableHead>{{ t('sso.domains') }}</TableHead>
-            <TableHead>{{ t('sso.issuer') }}</TableHead>
-            <TableHead>{{ t('sso.scopes') }}</TableHead>
-            <TableHead>{{ t('sso.created') }}</TableHead>
-            <TableHead class="w-[1%]" />
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          <TableRow v-for="connector in rows" :key="connector.connector_id">
-            <TableCell class="max-w-[200px]">
+      <DataView :columns="columns" :rows="rows" row-key="connector_id" storage-key="sso-connectors">
+        <template #cell-name="{ row: connector }">
               <span class="block truncate font-medium text-ink">{{ connector.display_name }}</span>
               <span class="mono-data mt-0.5 block truncate text-[11px] text-ink-faint">
                 {{ connector.connector_id }}
               </span>
-            </TableCell>
-            <TableCell class="max-w-[220px]">
+        </template>
+        <template #cell-domains="{ row: connector }">
               <span class="flex flex-wrap gap-1">
                 <Badge v-for="domain in connector.email_domains" :key="domain" variant="muted">
                   {{ domain }}
                 </Badge>
               </span>
-            </TableCell>
-            <TableCell class="max-w-[240px]">
+        </template>
+        <template #cell-issuer="{ row: connector }">
               <span class="mono-data block truncate text-[11.5px] text-ink-muted">
                 {{ connector.issuer }}
               </span>
-            </TableCell>
-            <TableCell class="max-w-[180px]">
+        </template>
+        <template #cell-scopes="{ row: connector }">
               <span v-if="connector.scopes.length > 0" class="flex flex-wrap gap-1">
                 <ScopeBadge v-for="scope in connector.scopes" :key="scope" :scope="scope" />
               </span>
               <span v-else class="text-[11.5px] text-ink-faint">—</span>
-            </TableCell>
-            <TableCell class="mono-data whitespace-nowrap text-[11.5px] text-ink-faint">
+        </template>
+        <template #cell-created="{ row: connector }">
               {{ formatDate(connector.created_at) }}
-            </TableCell>
-            <TableCell>
-              <div class="flex justify-end">
+        </template>
+        <template #cell-actions="{ row: connector }">
+<div class="flex justify-end">
                 <Button
                   variant="secondary"
                   size="xs"
@@ -298,10 +290,11 @@ function formatDate(at: string): string {
                   {{ t('sso.delete') }}
                 </Button>
               </div>
-            </TableCell>
-          </TableRow>
-        </TableBody>
-      </Table>
+        </template>
+        <template #card-actions="{ row: connector }">
+<div class="flex justify-end"><Button variant="secondary" size="xs" class="text-ink-muted hover:text-deny" :disabled="deleteConnector.isPending.value" @click="openDelete(connector)" > {{ t('sso.delete') }} </Button></div>
+        </template>
+      </DataView>le>
     </QueryBoundary>
 
     <Dialog v-model:open="createOpen">

@@ -11,12 +11,6 @@ import {
   Input,
   Label,
   NativeSelect,
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
   toast,
 } from "@monaca/ui";
 import { Plus, RefreshCw } from "lucide-vue-next";
@@ -24,6 +18,8 @@ import { computed, ref, watch } from "vue";
 
 import { describeError } from "@/api/contract";
 import type { Connector } from "@/api/types";
+import DataView from "@/components/DataView.vue";
+import type { DataColumn } from "@/components/data-view";
 import PageHeader from "@/components/PageHeader.vue";
 import QueryBoundary from "@/components/QueryBoundary.vue";
 import { t } from "@/i18n";
@@ -264,6 +260,14 @@ function formatDate(at: string): string {
   const parsed = new Date(at);
   return Number.isNaN(parsed.getTime()) ? at : parsed.toISOString().slice(0, 10);
 }
+const columns: DataColumn[] = [
+  { key: "name", label: t("connectors.name"), primary: true, cellClass: "max-w-[220px]" },
+  { key: "providerField", label: t("connectors.providerField"), primary: false, cellClass: "text-[11.5px] text-ink-muted" },
+  { key: "linkPolicyField", label: t("connectors.linkPolicyField"), primary: false },
+  { key: "enabledField", label: t("connectors.enabledField"), primary: false },
+  { key: "created", label: t("connectors.created"), primary: false, cellClass: "mono-data whitespace-nowrap text-[11.5px] text-ink-faint" },
+  { key: "actions", label: "", cards: false },
+];
 </script>
 
 <template>
@@ -300,29 +304,17 @@ function formatDate(at: string): string {
         </Button>
       </template>
 
-      <Table>
-        <TableHeader>
-          <TableRow class="hover:bg-transparent">
-            <TableHead>{{ t('connectors.name') }}</TableHead>
-            <TableHead>{{ t('connectors.providerField') }}</TableHead>
-            <TableHead>{{ t('connectors.linkPolicyField') }}</TableHead>
-            <TableHead>{{ t('connectors.enabledField') }}</TableHead>
-            <TableHead>{{ t('connectors.created') }}</TableHead>
-            <TableHead class="w-[1%]" />
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          <TableRow v-for="connector in rows" :key="connector.connector_id">
-            <TableCell class="max-w-[220px]">
+      <DataView :columns="columns" :rows="rows" row-key="connector_id" storage-key="connectors">
+        <template #cell-name="{ row: connector }">
               <span class="block truncate font-medium text-ink">{{ connector.display_name }}</span>
               <span class="mono-data mt-0.5 block truncate text-[11px] text-ink-faint">
                 {{ connector.connector_id }}
               </span>
-            </TableCell>
-            <TableCell class="text-[11.5px] text-ink-muted">
+        </template>
+        <template #cell-providerField="{ row: connector }">
               {{ t(`connectors.provider_${connector.provider}`) }}
-            </TableCell>
-            <TableCell>
+        </template>
+        <template #cell-linkPolicyField="{ row: connector }">
               <NativeSelect
                 :model-value="connector.link_policy"
                 :disabled="updateConnector.isPending.value"
@@ -332,20 +324,20 @@ function formatDate(at: string): string {
                 <option value="confirm_link">{{ t('connectors.linkPolicyConfirm') }}</option>
                 <option value="create_new_only">{{ t('connectors.linkPolicyCreate') }}</option>
               </NativeSelect>
-            </TableCell>
-            <TableCell>
+        </template>
+        <template #cell-enabledField="{ row: connector }">
               <Checkbox
                 :model-value="connector.enabled"
                 :disabled="updateConnector.isPending.value"
                 :aria-label="t('connectors.enabledField')"
                 @update:model-value="(value: boolean | 'indeterminate') => setEnabled(connector, value)"
               />
-            </TableCell>
-            <TableCell class="mono-data whitespace-nowrap text-[11.5px] text-ink-faint">
+        </template>
+        <template #cell-created="{ row: connector }">
               {{ formatDate(connector.created_at) }}
-            </TableCell>
-            <TableCell>
-              <div class="flex justify-end">
+        </template>
+        <template #cell-actions="{ row: connector }">
+<div class="flex justify-end">
                 <Button
                   variant="secondary"
                   size="xs"
@@ -356,10 +348,11 @@ function formatDate(at: string): string {
                   {{ t('connectors.delete') }}
                 </Button>
               </div>
-            </TableCell>
-          </TableRow>
-        </TableBody>
-      </Table>
+        </template>
+        <template #card-actions="{ row: connector }">
+<div class="flex justify-end"><Button variant="secondary" size="xs" class="text-ink-muted hover:text-deny" :disabled="deleteConnector.isPending.value" @click="openDelete(connector)" > {{ t('connectors.delete') }} </Button></div>
+        </template>
+      </DataView>le>
     </QueryBoundary>
 
     <Dialog v-model:open="createOpen">

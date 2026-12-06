@@ -11,12 +11,6 @@ import {
   DialogTitle,
   Input,
   Label,
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
   toast,
   WEBHOOK_EVENTS,
 } from "@monaca/ui";
@@ -25,6 +19,8 @@ import { computed, ref, watch } from "vue";
 
 import { describeError } from "@/api/contract";
 import type { Webhook } from "@/api/types";
+import DataView from "@/components/DataView.vue";
+import type { DataColumn } from "@/components/data-view";
 import PageHeader from "@/components/PageHeader.vue";
 import QueryBoundary from "@/components/QueryBoundary.vue";
 import { t } from "@/i18n";
@@ -228,6 +224,13 @@ function formatStamp(at: string): string {
   const time = parsed.toISOString().slice(11, 19);
   return `${date} ${time}`;
 }
+const columns: DataColumn[] = [
+  { key: "endpoint", label: t("webhooks.endpoint"), primary: true, cellClass: "max-w-[280px]" },
+  { key: "events", label: t("webhooks.events"), primary: false, cellClass: "max-w-[260px]" },
+  { key: "status", label: t("webhooks.status"), primary: false },
+  { key: "updated", label: t("webhooks.updated"), primary: false, cellClass: "mono-data whitespace-nowrap text-[11.5px] text-ink-faint" },
+  { key: "actions", label: "", cards: false },
+];
 </script>
 
 <template>
@@ -264,25 +267,14 @@ function formatStamp(at: string): string {
         </Button>
       </template>
 
-      <Table>
-        <TableHeader>
-          <TableRow class="hover:bg-transparent">
-            <TableHead>{{ t('webhooks.endpoint') }}</TableHead>
-            <TableHead>{{ t('webhooks.events') }}</TableHead>
-            <TableHead>{{ t('webhooks.status') }}</TableHead>
-            <TableHead>{{ t('webhooks.updated') }}</TableHead>
-            <TableHead class="w-[1%]" />
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          <TableRow v-for="row in rows" :key="row.id">
-            <TableCell class="max-w-[280px]">
+      <DataView :columns="columns" :rows="rows" row-key="id" storage-key="webhooks">
+        <template #cell-endpoint="{ row: row }">
               <span class="mono-data block truncate text-[12px] text-ink">{{ row.url }}</span>
               <span class="mono-data mt-0.5 block truncate text-[10.5px] text-ink-faint">
                 {{ row.id }}
               </span>
-            </TableCell>
-            <TableCell class="max-w-[260px]">
+        </template>
+        <template #cell-events="{ row: row }">
               <span class="flex flex-wrap gap-1">
                 <Badge v-for="event in row.events.slice(0, 3)" :key="event" variant="muted">
                   {{ event }}
@@ -291,17 +283,17 @@ function formatStamp(at: string): string {
                   +{{ row.events.length - 3 }}
                 </Badge>
               </span>
-            </TableCell>
-            <TableCell>
+        </template>
+        <template #cell-status="{ row: row }">
               <Badge :variant="row.enabled ? 'allow' : 'muted'">
                 {{ row.enabled ? t('webhooks.active') : t('webhooks.paused') }}
               </Badge>
-            </TableCell>
-            <TableCell class="mono-data whitespace-nowrap text-[11.5px] text-ink-faint">
+        </template>
+        <template #cell-updated="{ row: row }">
               {{ formatStamp(row.updated_at) }}
-            </TableCell>
-            <TableCell>
-              <div class="flex justify-end gap-1.5">
+        </template>
+        <template #cell-actions="{ row: row }">
+<div class="flex justify-end gap-1.5">
                 <Button variant="ghost" size="xs" @click="openDeliveries(row)">
                   {{ t('webhooks.deliveries') }}
                 </Button>
@@ -325,10 +317,11 @@ function formatStamp(at: string): string {
                   {{ t('webhooks.delete') }}
                 </Button>
               </div>
-            </TableCell>
-          </TableRow>
-        </TableBody>
-      </Table>
+        </template>
+        <template #card-actions="{ row: row }">
+<div class="flex justify-end gap-1.5"><Button variant="ghost" size="xs" @click="openDeliveries(row)"> {{ t('webhooks.deliveries') }} </Button><Button variant="ghost" size="xs" :disabled="updateWebhook.isPending.value" @click="toggleEnabled(row)" > {{ row.enabled ? t('webhooks.pause') : t('webhooks.resume') }} </Button><Button variant="ghost" size="xs" @click="openRotate(row)"> {{ t('webhooks.rotate') }} </Button><Button variant="ghost" size="xs" class="text-ink-muted hover:text-deny" @click="openDelete(row)" > {{ t('webhooks.delete') }} </Button></div>
+        </template>
+      </DataView>le>
     </QueryBoundary>
 
     <Dialog v-model:open="createOpen">

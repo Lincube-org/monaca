@@ -15,12 +15,6 @@ import {
   KeyFingerprint,
   Label,
   NativeSelect,
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
   Textarea,
   toast,
 } from "@monaca/ui";
@@ -39,6 +33,8 @@ import { computed, nextTick, ref, watch } from "vue";
 
 import { describeError } from "@/api/contract";
 import type { Agent } from "@/api/types";
+import DataView from "@/components/DataView.vue";
+import type { DataColumn } from "@/components/data-view";
 import PageHeader from "@/components/PageHeader.vue";
 import QueryBoundary from "@/components/QueryBoundary.vue";
 import {
@@ -213,6 +209,13 @@ async function confirmRevoke(): Promise<void> {
 function activeKeys(agent: Agent) {
   return agent.keys.filter((key) => key.revoked_at === null);
 }
+const columns: DataColumn[] = [
+  { key: "name", label: t("agents.name"), primary: true },
+  { key: "owner", label: t("agents.owner"), primary: false, cellClass: "text-ink-muted" },
+  { key: "state", label: t("agents.state"), primary: false },
+  { key: "keys", label: t("agents.keys"), primary: false },
+  { key: "actions", label: "", cards: false },
+];
 </script>
 
 <template>
@@ -249,34 +252,23 @@ function activeKeys(agent: Agent) {
         </Button>
       </template>
 
-      <Table>
-        <TableHeader>
-          <TableRow class="hover:bg-transparent">
-            <TableHead>{{ t('agents.name') }}</TableHead>
-            <TableHead>{{ t('agents.owner') }}</TableHead>
-            <TableHead>{{ t('agents.state') }}</TableHead>
-            <TableHead>{{ t('agents.keys') }}</TableHead>
-            <TableHead class="w-[1%]" />
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          <TableRow v-for="agent in agents.data.value?.items ?? []" :key="agent.id">
-            <TableCell>
+      <DataView :columns="columns" :rows="agents.data.value?.items ?? []" row-key="id" storage-key="agents">
+        <template #cell-name="{ row: agent }">
               <span class="font-medium text-ink">{{ agent.name }}</span>
               <span v-if="agent.description" class="mt-0.5 block max-w-[46ch] truncate text-[12px] text-ink-muted">
                 {{ agent.description }}
               </span>
               <span class="mono-data mt-0.5 block text-[11px] text-ink-faint">{{ agent.id }}</span>
-            </TableCell>
-            <TableCell class="text-ink-muted">
+        </template>
+        <template #cell-owner="{ row: agent }">
               {{ ownerOptions.find((m) => m.account_id === agent.owner_account_id)?.email ?? agent.owner_account_id }}
-            </TableCell>
-            <TableCell>
+        </template>
+        <template #cell-state="{ row: agent }">
               <Badge :variant="agent.state === 'active' ? 'allow' : 'muted'">
                 {{ agent.state === 'active' ? t('agents.stateActive') : t('agents.stateDisabled') }}
               </Badge>
-            </TableCell>
-            <TableCell>
+        </template>
+        <template #cell-keys="{ row: agent }">
               <ul v-if="agent.keys.length > 0" class="m-0 flex list-none flex-col gap-1.5 p-0">
                 <li v-for="key in agent.keys" :key="key.id" class="flex items-center gap-2">
                   <Badge :variant="key.revoked_at ? 'muted' : 'outline'">{{ key.kid }}</Badge>
@@ -293,13 +285,14 @@ function activeKeys(agent: Agent) {
                 </li>
               </ul>
               <span v-else class="text-[12px] text-ink-faint">{{ t('agents.noKeys') }}</span>
-            </TableCell>
-            <TableCell class="mono-data text-[11px] text-ink-faint">
-              {{ t('agents.keyCount', { count: activeKeys(agent).length }) }}
-            </TableCell>
-          </TableRow>
-        </TableBody>
-      </Table>
+        </template>
+        <template #cell-actions="{ row: agent }">
+{{ t('agents.keyCount', { count: activeKeys(agent).length }) }}
+        </template>
+        <template #card-actions="{ row: agent }">
+{{ t('agents.keyCount', { count: activeKeys(agent).length }) }}
+        </template>
+      </DataView>le>
     </QueryBoundary>
 
     <!-- Register wizard. -->
