@@ -50,6 +50,18 @@ AUTH="$B/t/demo/oauth2/authorize?response_type=code&client_id=$CLIENT&redirect_u
 LOC=$(curl -s -c "$JAR" -o /dev/null -D - "$AUTH" | tr -d '\r' | sed -n 's/^[Ll]ocation: //p')
 echo "$LOC" | grep -q 'interaction=' && ok "authorize hands off to the sign-in page" || no "authorize: $LOC"
 
+# PKCE is not optional for a public client: without a challenge the code is redeemable by whoever
+# intercepts it, because there is no secret to present. The refusal must arrive as an error redirect
+# (the redirect_uri is already validated at that point), keeping the state echoed.
+NO_PKCE=$(curl -s -o /dev/null -D - "$B/t/demo/oauth2/authorize?response_type=code&client_id=$CLIENT&redirect_uri=$(printf '%s' "$REDIRECT" | sed 's|:|%3A|g; s|/|%2F|g')&scope=openid&state=probe" |
+  tr -d '\r' | sed -n 's/^[Ll]ocation: //p')
+echo "$NO_PKCE" | grep -q 'error=invalid_request' && ok "a public client without PKCE is refused" || no "no-PKCE authorize: $NO_PKCE"
+
+# An unregistered redirect_uri must never be redirected to — a 400 keeps the address out of an
+# attacker's hands.
+BAD_REDIRECT=$(curl -s -o /dev/null -w '%{http_code}' "$B/t/demo/oauth2/authorize?response_type=code&client_id=$CLIENT&redirect_uri=https%3A%2F%2Fevil.example%2Fcb&scope=openid&state=x&code_challenge=$CHALLENGE&code_challenge_method=S256")
+[ "$BAD_REDIRECT" = "400" ] && ok "an unregistered redirect_uri is refused, not redirected to" || no "unregistered redirect -> $BAD_REDIRECT"
+
 # 2. sign in at that interaction.
 IID=$(echo "$LOC" | sed -n 's/.*interaction=\([^&]*\).*/\1/p')
 RED=$(curl -s -b "$JAR" -c "$JAR" -X POST "$B/t/demo/interaction/$IID/sign-in" \
