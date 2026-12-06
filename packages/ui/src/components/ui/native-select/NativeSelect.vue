@@ -9,6 +9,11 @@ import { cn } from "../../../lib/cn";
  * A styled native select. Native keeps the OS picker, type-ahead and mobile behaviour for free,
  * which is the right trade for short closed lists inside forms.
  */
+// Every attribute a caller writes (`id`, `aria-label`, `name`, `for`) belongs on the `<select>`
+// itself. Inherited onto the wrapper `<div>` they associate nothing: a `<label for="x">` then points
+// at a div, and the control reads as unlabelled.
+defineOptions({ inheritAttrs: false });
+
 const props = withDefaults(
   defineProps<{
     modelValue?: string;
@@ -36,7 +41,13 @@ const classes = computed(() =>
 
 <template>
   <div class="relative">
-    <select v-model="model" :class="classes" :disabled="disabled" :aria-invalid="invalid || undefined">
+    <select
+      v-bind="$attrs"
+      v-model="model"
+      :class="classes"
+      :disabled="disabled"
+      :aria-invalid="invalid || undefined"
+    >
       <slot />
     </select>
     <ChevronDown

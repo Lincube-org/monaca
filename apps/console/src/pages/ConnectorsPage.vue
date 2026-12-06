@@ -318,6 +318,7 @@ const columns: DataColumn[] = [
               <NativeSelect
                 :model-value="connector.link_policy"
                 :disabled="updateConnector.isPending.value"
+                :aria-label="t('connectors.linkPolicyField')"
                 @update:model-value="(value: string) => setPolicy(connector, value)"
               >
                 <option value="auto_link_verified_email">{{ t('connectors.linkPolicyAuto') }}</option>

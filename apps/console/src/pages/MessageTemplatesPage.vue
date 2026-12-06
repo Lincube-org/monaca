@@ -189,10 +189,14 @@ async function restoreBuiltin(): Promise<void> {
       :stats="[t('messageTemplates.count', { count: rows.length })]"
     >
       <template #actions>
-        <NativeSelect v-model="channel" class="w-[9rem]">
-          <option value="all">{{ t('messageTemplates.channel') }}: all</option>
-          <option value="email">email</option>
-          <option value="sms">sms</option>
+        <NativeSelect
+          v-model="channel"
+          class="w-[9rem]"
+          :aria-label="t('messageTemplates.channel')"
+        >
+          <option value="all">{{ t("common.allChannels") }}</option>
+          <option value="email">{{ t("common.channelEmail") }}</option>
+          <option value="sms">{{ t("common.channelSms") }}</option>
         </NativeSelect>
         <Button variant="ghost" size="sm" @click="templates.refetch()">
           <RefreshCw :class="templates.isFetching.value ? 'animate-spin' : ''" />
