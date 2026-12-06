@@ -95,6 +95,14 @@ C=$(sign_in_status "$EMAIL" "$OLD")
 C=$(sign_in_status "$EMAIL" "$NEW")
 [ "$C" = "200" ] && ok "the new password signs in" || no "new password -> $C"
 
+
+# The probe creates a real account; it must remove it too. Without this every run of the suite adds
+# another fixture to the tenant, and a console full of probe accounts looks exactly like one full of
+# real people — which is how cleanup stops happening.
+C=$(curl -s -o /dev/null -w '%{http_code}' -X DELETE "$B/v1/accounts/$ACC?confirm=$EMAIL" \
+  -H "authorization: Bearer $AT")
+[ "$C" = "200" ] && ok "the probe's own account is removed" || no "cleanup -> $C"
+
 rm -f "$JAR" /tmp/pr
 echo "PASS=$pass FAIL=$fail"
 [ "$fail" -eq 0 ]

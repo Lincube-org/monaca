@@ -86,6 +86,14 @@ sign_in "$J" "$EMAIL" "$PW"
 C=$(curl -s -b "$J" -o /dev/null -w '%{http_code}' "$B/bff/api/clients")
 [ "$C" = "200" ] && ok "the same list now answers 200" || no "after role, still $C"
 
+
+# The probe creates a real account; it must remove it too. Without this every run of the suite adds
+# another fixture to the tenant, and a console full of probe accounts looks exactly like one full of
+# real people — which is how cleanup stops happening.
+C=$(curl -s -o /dev/null -w '%{http_code}' -X DELETE "$B/v1/accounts/$ACC?confirm=$EMAIL" \
+  -H "authorization: Bearer $AT")
+[ "$C" = "200" ] && ok "the probe's own account is removed" || no "cleanup -> $C"
+
 rm -f "$J" /tmp/nc
 echo "PASS=$pass FAIL=$fail"
 [ "$fail" -eq 0 ]
