@@ -65,6 +65,8 @@ run "webhook delivery" webhook-delivery.sh
 run "resource scopes" resource-scopes.sh
 # 12. A template override changes the mail, and removing it changes it back.
 run "message template" message-template.sh
+# 13. An API key works, refuses what it was not granted, and dies on rotation and revocation.
+run "api key round trip" api-key-roundtrip.sh
 
 echo
 if [ "$failed" -eq 0 ]; then
