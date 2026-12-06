@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { Badge, Button, Card, CardContent, CardHeader, CardTitle, Skeleton } from "@monaca/ui";
-import { RefreshCw, ShieldCheck, ShieldQuestion } from "lucide-vue-next";
+import { Fingerprint, RefreshCw, ShieldCheck, ShieldQuestion } from "lucide-vue-next";
 import { computed } from "vue";
 import { RouterLink } from "vue-router";
 
 import PageHeader from "@/components/PageHeader.vue";
 import { useActionLabels } from "@/lib/action-labels";
+import { useCopyHead } from "@/lib/use-copy-head";
 import { t } from "@/i18n";
 import { useCanWrite } from "@/composables/use-can-write";
 import { useAgents, useAudit, useGrants, useMembers, useVerifyAudit } from "@/queries";
@@ -34,6 +35,15 @@ const verify = useVerifyAudit(org);
 
 // Shared with the audit page: the same decision must read the same way in both places.
 const actionLabels = useActionLabels();
+
+// This card reads the organization's chain (useAudit takes an org), so the anchor names the org —
+// anchoring it as the tenant chain would point at a different chain with a different head.
+const copyHeadFingerprint = useCopyHead();
+async function copyChainHead(): Promise<void> {
+  const head = lastEvent.value;
+  if (!head) return;
+  await copyHeadFingerprint(org.value, head.seq, head.hash);
+}
 
 const stats = computed(() => {
   const agentList = agents.data.value?.items ?? [];
@@ -168,6 +178,15 @@ function percent(value: number | null): string {
           </div>
 
           <div class="flex shrink-0 items-center gap-2">
+            <Button
+              variant="ghost"
+              size="sm"
+              :disabled="!lastEvent"
+              :title="t('audit.copyHead')"
+              @click="copyChainHead"
+            >
+              <Fingerprint />
+            </Button>
             <RouterLink :to="{ name: 'audit' }">
               <Button :disabled="!canWrite" variant="secondary" size="sm">{{ t('overview.viewAll') }}</Button>
             </RouterLink>

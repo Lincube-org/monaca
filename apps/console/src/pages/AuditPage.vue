@@ -19,8 +19,8 @@ import { api } from "@/api";
 import { describeError } from "@/api/contract";
 import type { AuditEvent, ListTenantAuditQuery } from "@/api/types";
 import PageHeader from "@/components/PageHeader.vue";
-import { chainHeadFingerprint } from "@/lib/chain-head";
 import { useActionLabels } from "@/lib/action-labels";
+import { useCopyHead } from "@/lib/use-copy-head";
 import QueryBoundary from "@/components/QueryBoundary.vue";
 import { t } from "@/i18n";
 import {
@@ -148,24 +148,12 @@ const isFiltered = computed(() =>
 /** The head of the chain currently on screen — what a reader can anchor elsewhere. */
 const currentHead = computed(() => activeFirstPage.value.data.value?.head);
 
+const copyHeadFingerprint = useCopyHead();
+
 async function copyHead(): Promise<void> {
   const head = currentHead.value;
   if (!head) return;
-  const fingerprint = chainHeadFingerprint(
-    scope.value === "org" ? org.value : tenant.value,
-    head.seq,
-    head.hash,
-  );
-  try {
-    await navigator.clipboard.writeText(fingerprint);
-    toast({
-      title: t("audit.headCopied"),
-      description: t("audit.headCopiedDescription", { fingerprint }),
-    });
-  } catch {
-    // Clipboard access can be denied; show the value so it can still be copied by hand.
-    toast({ title: t("audit.headCopyFailed"), description: fingerprint, variant: "error" });
-  }
+  await copyHeadFingerprint(scope.value === "org" ? org.value : tenant.value, head.seq, head.hash);
 }
 
 const headerStats = computed(() => {
