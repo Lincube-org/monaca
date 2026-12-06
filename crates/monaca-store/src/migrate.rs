@@ -496,6 +496,11 @@ const TENANT: &[(i64, &str, &str)] = &[
         "mTLS clients hold no secret (R1-08)",
         include_str!("../migrations/tenant_87.sql"),
     ),
+    (
+        88,
+        "per-connector acceptance of encrypted assertions (R4-04)",
+        include_str!("../migrations/tenant_88.sql"),
+    ),
 ];
 
 /// The org template (§5.7). Applied to a fresh `org_<oshort>` schema and replayed on every

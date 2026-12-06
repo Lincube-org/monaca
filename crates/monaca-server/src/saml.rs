@@ -112,6 +112,12 @@ pub struct CreateSamlConnectorBody {
     /// The assertion attribute whose values name tenant roles; absent means no mapping.
     #[serde(default)]
     pub role_attribute: Option<String>,
+    /// Whether to accept an encrypted assertion from this provider (R4-04, ADR 0013).
+    ///
+    /// Off unless asked for: decryption happens inside the SAML library, so the second scan the ADR
+    /// wanted is not available, and the trade-off belongs to the operator who makes it.
+    #[serde(default)]
+    pub accept_encrypted_assertions: Option<bool>,
 }
 
 /// `POST /v1/saml-connectors` — register a SAML identity provider.
@@ -205,6 +211,7 @@ pub async fn create_saml_connector(
             &email_domains,
             &email_attribute,
             role_attribute.as_deref(),
+            body.accept_encrypted_assertions.unwrap_or(false),
         )
         .await?;
 
@@ -1034,15 +1041,6 @@ pub async fn saml_acs(
     let xml = decode_saml_response(&form.saml_response)?;
     let scan =
         scan_xml(&xml).map_err(|detail| ApiError::problem(kinds::INVALID_REQUEST, detail))?;
-    // ADR 0013 phase two is not wired yet: the shape is now recognised and safe, but the decrypted
-    // assertion has not been through the same scan the plaintext one gets, so it is still refused.
-    // Refusing here keeps today's behaviour byte for byte until that half exists.
-    if scan.encrypted {
-        return Err(ApiError::problem(
-            kinds::INVALID_REQUEST,
-            "encrypted assertions are recognised but not yet accepted by this SP",
-        ));
-    }
     if scan.in_response_to.is_none() {
         return Err(ApiError::problem(
             kinds::INVALID_REQUEST,
@@ -1057,6 +1055,15 @@ pub async fn saml_acs(
         return Err(ApiError::problem(
             kinds::INVALID_REQUEST,
             "this SAML connector is disabled",
+        ));
+    }
+    // ADR 0013: an encrypted assertion is accepted only where the operator asked for it. Decryption
+    // happens inside the SAML library, so the decrypted bytes cannot be re-scanned here — that is the
+    // reduction the ADR records, and the reason this is a per-connector opt-in rather than a default.
+    if scan.encrypted && !connector.accept_encrypted_assertions {
+        return Err(ApiError::problem(
+            kinds::INVALID_REQUEST,
+            "encrypted assertions are recognised but not yet accepted by this SP",
         ));
     }
     let Some(pending) = state

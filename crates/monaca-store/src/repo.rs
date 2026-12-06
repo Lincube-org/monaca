@@ -544,6 +544,11 @@ pub struct SamlConnectorRow {
     pub role_attribute: Option<String>,
     /// Whether the connector may start a sign-in at all.
     pub enabled: bool,
+    /// Whether an encrypted assertion is accepted from this provider (R4-04, ADR 0013).
+    ///
+    /// Off by default: decryption happens inside the SAML library, so the "re-scan the decrypted
+    /// bytes" defence is unavailable, and that trade-off is made per provider rather than globally.
+    pub accept_encrypted_assertions: bool,
     /// Creation time.
     pub created_at: OffsetDateTime,
 }
@@ -3618,6 +3623,7 @@ impl Store {
         Ok(sqlx::query_as::<_, SamlConnectorRow>(
             "SELECT id, connector_id, display_name, metadata_xml, entity_id, email_domains,
                     email_attribute, role_attribute, enabled, created_at
+                    accept_encrypted_assertions
              FROM tenant.saml_connectors ORDER BY connector_id",
         )
         .fetch_all(&pool)
@@ -3634,6 +3640,7 @@ impl Store {
         Ok(sqlx::query_as::<_, SamlConnectorRow>(
             "SELECT id, connector_id, display_name, metadata_xml, entity_id, email_domains,
                     email_attribute, role_attribute, enabled, created_at
+                    accept_encrypted_assertions
              FROM tenant.saml_connectors WHERE connector_id = $1",
         )
         .bind(connector_id)
@@ -3651,6 +3658,7 @@ impl Store {
         Ok(sqlx::query_as::<_, SamlConnectorRow>(
             "SELECT id, connector_id, display_name, metadata_xml, entity_id, email_domains,
                     email_attribute, role_attribute, enabled, created_at
+                    accept_encrypted_assertions
              FROM tenant.saml_connectors WHERE $1 = ANY(email_domains) LIMIT 1",
         )
         .bind(domain)
@@ -3671,6 +3679,7 @@ impl Store {
         email_domains: &[String],
         email_attribute: &str,
         role_attribute: Option<&str>,
+        accept_encrypted: bool,
     ) -> Result<SamlConnectorRow, StoreError> {
         let pool = self.tenant_pool(&tenant.db_name).await?;
         let mut tx = pool.begin().await?;
@@ -3713,10 +3722,11 @@ impl Store {
         let row = sqlx::query_as::<_, SamlConnectorRow>(
             "INSERT INTO tenant.saml_connectors
                 (id, connector_id, display_name, metadata_xml, entity_id, email_domains,
-                 email_attribute, role_attribute)
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+                 email_attribute, role_attribute, accept_encrypted_assertions)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
              RETURNING id, connector_id, display_name, metadata_xml, entity_id, email_domains,
-                       email_attribute, role_attribute, enabled, created_at",
+                       email_attribute, role_attribute, enabled, accept_encrypted_assertions,
+                       created_at",
         )
         .bind(Uuid::now_v7())
         .bind(connector_id)
@@ -3726,6 +3736,7 @@ impl Store {
         .bind(email_domains)
         .bind(email_attribute)
         .bind(role_attribute)
+        .bind(accept_encrypted)
         .fetch_one(&mut *tx)
         .await
         .map_err(|err| unique_conflict(err, "sso connector"))?;
