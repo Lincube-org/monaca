@@ -114,12 +114,28 @@ which is where the fixture, not the server, becomes the limitation: this hand-bu
 
 ## What is left
 
-1. Produce an encryption that survives canonicalisation — `xmlsec1 --encrypt` with a proper
-   `EncryptedData` template (the tool is on the host) or a Rust helper that reuses the library the
-   SP already trusts. Until then the positive case cannot be demonstrated.
+1. Produce an encryption that survives canonicalisation. `xmlsec1` 1.2.41 from Debian could not be
+   made to do it — the attempts are recorded below so nobody repeats them — so the realistic options
+   are a Rust helper (the SP's own library has a C14N implementation) or a container image that
+   ships working python-xmlsec bindings. Until then the positive case cannot be demonstrated.
 2. When it is: the encrypted assertion must sign in on the opt-in connector and be refused on the
    default one, and both must live in `saml-signin.sh` alongside the plaintext case. That is the
    evidence R4-04 needs; the gate itself is already in place and verified.
+
+### xmlsec1 attempts, and what each said
+
+| invocation | result |
+|---|---|
+| `--encrypt --session-key aes-256-cbc --xml-data as.xml tpl.xml` | usage error: `--session-key` takes `<klass>-<bits>`, so `aes-256` |
+| `--encrypt --session-key aes-256 --xml-data as.xml --output enc.xml tpl.xml` (template wrapped in `<Root>`) | wrote the template back with an **empty** `CipherData` (no encryption happened) |
+| same, with `EncryptedData` as the document root | same, 257 bytes, no `CipherValue` |
+| `--encrypt --node-name saml:Assertion ... combined.xml` | `encryption data not specified (use "--xml" or "--binary" options)` |
+| `--encrypt ... --xml combined.xml` (the flag the error asks for) | usage error — the option is not accepted |
+| `--encrypt --type elem` / `--type enc-elem` | usage error — this build has no `--type` |
+
+The help text lists `--xml-data`/`--binary-data`; the error message asks for `--xml`/`--binary`;
+neither combination encrypts. That is a mismatch in the packaged binary, not something a better
+command line fixes.
 
 The plaintext half is now a probe: `scripts/probes/saml-signin.sh` (3 checks — the IdP registers, the
 assertion is accepted and a code issued, the account is provisioned just in time). It needs
