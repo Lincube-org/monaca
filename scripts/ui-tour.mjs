@@ -171,6 +171,15 @@ for (const [name, path] of ROUTES) {
   const shot = await send("Page.captureScreenshot", { format: "png" });
   if (shot.result?.data) writeFileSync(`${OUT}/p-${name}.png`, Buffer.from(shot.result.data, "base64"));
   const heading = await evalJs("(document.querySelector('h1,h2')?.textContent || '').trim().slice(0, 28)");
+  // Every control needs a name a screen reader can announce. This caught 33 controls across the
+  // console being unlabelled at once — not because pages forgot, but because two shared components
+  // dropped `for` and `$attrs`. One regression there would silently undo all 20 pages again.
+  const unlabelled = await evalJs(
+    "JSON.stringify([...(document.querySelectorAll('main input:not([type=hidden]), main select, main textarea'))].filter((el) => !(el.labels && el.labels.length) && !el.getAttribute('aria-label') && !el.getAttribute('aria-labelledby') && !el.getAttribute('placeholder')).map((el) => el.id || el.tagName.toLowerCase()).slice(0, 3))",
+  );
+  const nameless = JSON.parse(unlabelled ?? "[]");
+  if (nameless.length > 0) exceptions.push("unlabelled controls: " + nameless.join(","));
+
   // A page that scrolls sideways is broken on a phone even though nothing threw. This is the only
   // responsive property that can be asserted without a human looking at it.
   // Compare against the viewport we asked for, not against innerWidth: with mobile emulation a wide
