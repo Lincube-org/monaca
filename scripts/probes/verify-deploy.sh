@@ -53,6 +53,8 @@ run "oauth code flow" oauth-code-flow.sh
 run "invitation mail" invitation-mail.sh
 # 6. What the public edge must not answer: the outbox reader, anonymous API reads, crash dumps.
 run "exposure" exposure.sh
+# 7. Discovery and CORS: the two things a relying party hits before it can start a flow.
+run "discovery + CORS" discovery-cors.sh
 
 echo
 if [ "$failed" -eq 0 ]; then
