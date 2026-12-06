@@ -1,8 +1,10 @@
 import { VueQueryPlugin, QueryClient } from "@tanstack/vue-query";
-import { createApp } from "vue";
+import { createApp, watch } from "vue";
 
 import App from "./App.vue";
 import "./app.css";
+import { setMailLocale } from "./api/interaction";
+import { locale } from "./i18n";
 import { router } from "./router";
 
 /**
@@ -22,5 +24,10 @@ const queryClient = new QueryClient({
     },
   },
 });
+
+// Mail copy follows the page's language: the server falls back to the tenant default, so a request
+// that names no locale is answered in the wrong language. One watcher beats threading it through
+// every call site.
+watch(locale, (value) => setMailLocale(value), { immediate: true });
 
 createApp(App).use(router).use(VueQueryPlugin, { queryClient }).mount("#app");

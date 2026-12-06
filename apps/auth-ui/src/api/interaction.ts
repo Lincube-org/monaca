@@ -391,6 +391,23 @@ export function verifySignInCode(
   });
 }
 
+/**
+ * The language the next mail should be written in.
+ *
+ * The server resolves copy as `user locale → tenant default → en`, so a request that names no
+ * locale is answered in the tenant's default — which is how a Chinese visitor ended up reading an
+ * English reset code. The page sets this once and every mail-triggering call carries it.
+ */
+let mailLocale: string | undefined;
+
+export function setMailLocale(value: string | undefined): void {
+  mailLocale = value;
+}
+
+function withLocale<T extends object>(body: T): T & { locale?: string } {
+  return mailLocale ? { ...body, locale: mailLocale } : body;
+}
+
 /** Request a password-reset code. */
 export function requestPasswordReset(
   tenant: string,
@@ -400,7 +417,7 @@ export function requestPasswordReset(
 ): Promise<CodeRequestResult> {
   return call<CodeRequestResult>(`${base(tenant, iid)}/password/forgot`, {
     method: "POST",
-    body: JSON.stringify({ email, captcha_token: captchaToken }),
+    body: JSON.stringify(withLocale({ email, captcha_token: captchaToken })),
   });
 }
 
@@ -425,7 +442,7 @@ export function requestSignInLink(
 ): Promise<{ verification_required: true; expires_in: number }> {
   return call<{ verification_required: true; expires_in: number }>(
     `${base(tenant, iid)}/sign-in/link`,
-    { method: "POST", body: JSON.stringify({ email, captcha_token: captchaToken }) },
+    { method: "POST", body: JSON.stringify(withLocale({ email, captcha_token: captchaToken })) },
   );
 }
 

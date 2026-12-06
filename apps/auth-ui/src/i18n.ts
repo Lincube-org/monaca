@@ -407,7 +407,8 @@ export function applyPhraseOverrides(language: string, phrases: Record<string, s
     if (typeof value === "string" && lookupDefault(key) !== undefined) applied[key] = value;
   }
   overrides.value = applied;
-  if (language && typeof document !== "undefined") document.documentElement.lang = language;
+  // The tenant's language wins for this visit; the visitor can still switch back to their own.
+  if (language && browser.document) browser.document.documentElement.lang = language;
 }
 
 /** Forget the tenant's copy, for a page that navigates away or a test that starts over. */
