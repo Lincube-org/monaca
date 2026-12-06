@@ -100,10 +100,14 @@ The disk was full. Postgres aborted, then spent recovery cycles failing on the s
 
 **What was under the disk**
 
-On the host that failed, `/root` held 23 GB of worker checkouts from earlier stages
-(`/root/monaca-inspect`, `/root/worker-r304`, `/root/worker-r305`, 6.3 GB each) — not this
-application's data, but enough to fill a 50 GB disk. The probe now checks that the filesystem holding
-the backups has more than 1 GB free, so a repeat fails the sweep instead of taking the database down.
+On the host that failed, `/root` held 23 GB in three checkouts from earlier stages
+(`/root/monaca-inspect`, `/root/worker-r304`, `/root/worker-r305`): 4 MB of source and 6.3 GB of
+`target/` each. Removing only those `target/` directories took the disk from 94% to 54% and changed
+nothing else — the checkouts, their `Cargo.lock` and their git history are all still there, and the
+next build in those directories simply recompiles.
+
+The probe now checks that the filesystem holding the backups has more than 1 GB free, so a repeat
+fails the sweep instead of taking the database down.
 
 ## After any deploy
 
