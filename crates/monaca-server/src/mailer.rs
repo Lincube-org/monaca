@@ -29,7 +29,7 @@ const TICK_BUDGET: Duration = Duration::from_secs(5);
 const BATCH: i64 = 20;
 
 /// Attempts before a row is abandoned. The payload stays in the outbox for inspection.
-const MAX_ATTEMPTS: i32 = 5;
+pub(crate) const MAX_ATTEMPTS: i32 = 5;
 
 /// Start the single delivery loop for this process.
 ///

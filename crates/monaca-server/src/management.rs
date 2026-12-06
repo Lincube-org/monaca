@@ -3706,6 +3706,23 @@ pub async fn verify_audit(
     Ok(Json(report.to_json()))
 }
 
+/// `GET /v1/delivery/queue` — what the outbox is doing right now.
+///
+/// The queue stops retrying a message after `crate::mailer::MAX_ATTEMPTS`, which is correct and
+/// also invisible: a broken connector fails every message silently. This is the reading an operator
+/// needs to notice that before a customer does.
+pub async fn delivery_queue(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+) -> Result<Json<Value>, ApiError> {
+    let (tenant, _) = authorize_admin_read(&state, &headers).await?;
+    let summary = state
+        .store
+        .outbox_summary(&tenant, crate::mailer::MAX_ATTEMPTS, 10)
+        .await?;
+    Ok(Json(summary))
+}
+
 /// `GET /v1/audit/verify` — the tenant-level chain, the org handler's sibling.
 pub async fn verify_tenant_audit(
     State(state): State<Arc<AppState>>,

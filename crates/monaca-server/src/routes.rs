@@ -845,6 +845,11 @@ const SURFACE: &[(&str, &[&str], &str)] = &[
         &["delete"],
         "Revoke a grant",
     ),
+    (
+        "/v1/delivery/queue",
+        &["get"],
+        "Delivery queue counts and stuck messages",
+    ),
     ("/v1/audit", &["get"], "Tenant audit events"),
     ("/v1/audit/verify", &["get"], "Verify the tenant audit chain"),
     (
@@ -1673,6 +1678,10 @@ pub fn management_routes() -> Router<Arc<AppState>> {
         .route(
             "/v1/orgs/{org}/grants/{grant}",
             delete(crate::management::revoke_grant),
+        )
+        .route(
+            "/v1/delivery/queue",
+            get(crate::management::delivery_queue),
         )
         .route("/v1/audit", get(crate::management::list_tenant_audit))
         .route(

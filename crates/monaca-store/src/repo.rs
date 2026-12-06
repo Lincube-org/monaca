@@ -8474,6 +8474,60 @@ impl Store {
         Ok(row.map(|(payload,)| payload))
     }
 
+    /// What the delivery queue looks like right now.
+    ///
+    /// The queue already refuses to retry a row forever, but "gave up" was only visible in the
+    /// server log — so a broken mail connector could fail every message for three deployments and
+    /// nobody in the console would notice. This returns the counts an operator can act on, plus the
+    /// oldest stuck row, because "5 failed" without an age does not say whether it is new or has
+    /// been broken since last week.
+    pub async fn outbox_summary(
+        &self,
+        tenant: &TenantRow,
+        max_attempts: i32,
+        sample: i64,
+    ) -> Result<Value, StoreError> {
+        let pool = self.tenant_pool(&tenant.db_name).await?;
+        let counts: (i64, i64, i64) = sqlx::query_as(
+            "SELECT count(*) FILTER (WHERE published_at IS NULL AND attempts = 0),
+                    count(*) FILTER (WHERE published_at IS NULL AND attempts > 0 AND attempts < $1),
+                    count(*) FILTER (WHERE published_at IS NULL AND attempts >= $1)
+             FROM tenant.outbox",
+        )
+        .bind(max_attempts)
+        .fetch_one(&pool)
+        .await?;
+        let rows: Vec<(String, i32, String, String)> = sqlx::query_as(
+            "SELECT topic, attempts, coalesce(payload->>'to', payload->>'subject', ''), created_at::text
+             FROM tenant.outbox
+             WHERE published_at IS NULL AND attempts >= $1
+             ORDER BY created_at ASC
+             LIMIT $2",
+        )
+        .bind(max_attempts)
+        .bind(sample)
+        .fetch_all(&pool)
+        .await?;
+        let items: Vec<Value> = rows
+            .into_iter()
+            .map(|(topic, attempts, recipient, created_at)| {
+                serde_json::json!({
+                    "topic": topic,
+                    "attempts": attempts,
+                    "recipient": recipient,
+                    "created_at": created_at,
+                })
+            })
+            .collect();
+        Ok(serde_json::json!({
+            "pending": counts.0,
+            "retrying": counts.1,
+            "failed": counts.2,
+            "max_attempts": max_attempts,
+            "stuck": items,
+        }))
+    }
+
     /// Insert an outbox row.
     pub async fn outbox_append(
         &self,
