@@ -51,6 +51,8 @@ run "password reset" password-reset.sh
 run "oauth code flow" oauth-code-flow.sh
 # 5. An invitation reaches the invited address, in the invitee's language.
 run "invitation mail" invitation-mail.sh
+# 6. What the public edge must not answer: the outbox reader, anonymous API reads, crash dumps.
+run "exposure" exposure.sh
 
 echo
 if [ "$failed" -eq 0 ]; then
