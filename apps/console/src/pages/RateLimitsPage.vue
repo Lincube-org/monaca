@@ -46,6 +46,18 @@ const endpoint = ref("token");
 const clientId = ref("");
 const limitValue = ref("600");
 const windowValue = ref("60");
+
+/**
+ * A counter's window start, in the reader's clock.
+ *
+ * The API sends RFC 3339 (`2026-12-06T03:41:43.912415Z`), which is exact and unreadable; a console
+ * that prints it verbatim makes the reader do timezone conversion in their head.
+ */
+function formatWhen(at: string): string {
+  const parsed = new Date(at);
+  if (Number.isNaN(parsed.getTime())) return at;
+  return parsed.toLocaleString(undefined, { dateStyle: "short", timeStyle: "medium" });
+}
 const saving = ref(false);
 
 watch(
@@ -271,7 +283,7 @@ async function save(): Promise<void> {
               <div class="text-xs text-muted-foreground">
                 {{ labelFor(item.client_id) }} · {{ item.count }} / {{ item.limit }} ·
                 <span v-if="item.limited">{{ t("rateLimits.retry", { seconds: item.retry_after }) }}</span>
-                <span v-else>{{ t("rateLimits.windowStarted", { at: item.window_started_at }) }}</span>
+                <span v-else>{{ t("rateLimits.windowStarted", { at: formatWhen(item.window_started_at) }) }}</span>
               </div>
             </div>
           </CardContent>
