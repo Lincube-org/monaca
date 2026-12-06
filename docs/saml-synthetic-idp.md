@@ -94,13 +94,32 @@ is a small Rust helper in the repository, which also gives CI the fixture for fr
    encrypted assertion with no plaintext sibling), and the refusal fires **before** decryption. The
    decryption path itself has still never run.
 
+## The opt-in exists now (R4-04, round 106)
+
+`tenant_88.sql` adds `accept_encrypted_assertions` (default **false**), `POST /v1/saml-connectors`
+takes it, and the ACS refuses only when the connector does not. Proven against the deployment with
+the same encrypted fixture:
+
+| connector | answer |
+|---|---|
+| created without the flag | `400 encrypted assertions are recognised but not yet accepted by this SP` |
+| created with `accept_encrypted_assertions: true` | `400 the SAML message was rejected: signature missing where required` |
+
+Two different answers from the same document mean **the gate is what changes behaviour** — the
+opt-in connector gets past the refusal and on to validation. Signing the Response envelope as well
+moves the second answer to `consumed assertion is not directly covered by a trusted XML signature`,
+which is where the fixture, not the server, becomes the limitation: this hand-built
+`EncryptedData` encrypts the *serialized* assertion, while the SP verifies the signature over the
+**canonicalised** decrypted element.
+
 ## What is left
 
-1. Move the refusal after the connector loads, gate it on a per-connector opt-in, and decrypt there.
-2. Re-scan the decrypted assertion (the ADR's phase-two defence) and verify its signature — the fixture
-   above is the input that will exercise it.
-3. Keep both cases in a probe: plaintext must sign in (it does, see `saml-signin.sh`), encrypted must
-   either sign in (opt-in) or be refused (default). Only then does R4-04 close.
+1. Produce an encryption that survives canonicalisation — `xmlsec1 --encrypt` with a proper
+   `EncryptedData` template (the tool is on the host) or a Rust helper that reuses the library the
+   SP already trusts. Until then the positive case cannot be demonstrated.
+2. When it is: the encrypted assertion must sign in on the opt-in connector and be refused on the
+   default one, and both must live in `saml-signin.sh` alongside the plaintext case. That is the
+   evidence R4-04 needs; the gate itself is already in place and verified.
 
 The plaintext half is now a probe: `scripts/probes/saml-signin.sh` (3 checks — the IdP registers, the
 assertion is accepted and a code issued, the account is provisioned just in time). It needs
