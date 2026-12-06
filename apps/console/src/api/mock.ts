@@ -4034,6 +4034,14 @@ export const mockApi: MonacaApi = {
     await delay(420);
     return store.verifyAudit();
   },
+  async exportAudit() {
+    await delay(200);
+    return '{"seq":1,"action":"account.created"}\n{"seq":2,"action":"session.created"}\n';
+  },
+  async exportTenantAudit() {
+    await delay(200);
+    return '{"seq":1,"action":"tenant.created"}\n';
+  },
 };
 
 /**

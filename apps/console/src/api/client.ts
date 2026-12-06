@@ -87,6 +87,27 @@ import type {
  */
 const BFF_PREFIX = "/bff/api";
 
+/** A GET whose body is not JSON — the NDJSON export. Errors still surface as problem+json. */
+async function exportRaw(path: string): Promise<string> {
+  const response = await fetch(`${BFF_PREFIX}${path}`, {
+    credentials: "same-origin",
+    headers: { Accept: "application/x-ndjson" },
+  });
+  if (!response.ok) {
+    const problem = (await response.json().catch(() => undefined)) as ProblemDetails | undefined;
+    throw new ApiError(problem?.title ?? "The export failed", {
+      status: response.status,
+      problem: problem ?? {
+        type: "about:blank",
+        title: "The export failed",
+        status: response.status,
+        detail: "",
+      },
+    });
+  }
+  return response.text();
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   let response: Response;
   try {
@@ -666,6 +687,20 @@ export const httpApi: MonacaApi = {
         to: params.to,
       })}`,
     );
+  },
+
+  /**
+   * The chain as NDJSON, for independent verification.
+   *
+   * The console can show a verdict; only the reader can check it. That takes the data out of the
+   * product, so an export is not a convenience — it is what makes "anyone can re-verify" true.
+   */
+  async exportAudit(org: string, from?: number, to?: number): Promise<string> {
+    return exportRaw(`/orgs/${encodeURIComponent(org)}/audit/export${query({ from, to })}`);
+  },
+
+  async exportTenantAudit(from?: number, to?: number): Promise<string> {
+    return exportRaw(`/audit/export${query({ from, to })}`);
   },
 
   /** The tenant-level chain: events that belong to no organization. */

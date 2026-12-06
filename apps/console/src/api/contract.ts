@@ -289,6 +289,9 @@ export interface MonacaApi {
   listAudit(org: string, query?: ListAuditQuery): Promise<AuditPage>;
   listTenantAudit(query?: ListTenantAuditQuery): Promise<AuditPage>;
   verifyAudit(org: string, from?: number, to?: number): Promise<AuditIntegrity>;
+  /** The chain as NDJSON, so the reader can re-verify it without trusting this console. */
+  exportAudit(org: string, from?: number, to?: number): Promise<string>;
+  exportTenantAudit(from?: number, to?: number): Promise<string>;
   /** The tenant-level chain, which belongs to no organization. */
   verifyTenantAudit(from?: number, to?: number): Promise<AuditIntegrity>;
 }

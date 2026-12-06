@@ -1183,6 +1183,10 @@ export const messages = {
     broken: "Chain verification failed",
     brokenDescription: "First mismatch at entry {seq}: {reason}.",
     verifyFailed: "Could not verify the chain",
+    export: "Export",
+    exported: "Chain exported",
+    exportedDescription: "{count} events written to the file", 
+    exportFailed: "The export failed",
     tenantVerifyNote:
       "Tenant chain verification runs via CLI (monaca-server audit verify); reading here appends no event.",
     empty: "No audit entries",

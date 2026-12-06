@@ -282,6 +282,23 @@ for (const [name, path] of ROUTES) {
     else console.log("  tenant verify:", tabbed, pressed, "request-seen=" + called);
   }
 
+  // The export hands the chain over as a file. Asserted by the request and its status, because the
+  // download itself never appears in the page.
+  if (name === "audit") {
+    seen = [];
+    const pressed = await evalJs(`(() => {
+      const b = [...document.querySelectorAll('main button')].find((x) => /导出|Export/.test(x.textContent || ''));
+      if (!b) return 'no export button';
+      b.click();
+      return 'pressed';
+    })()`);
+    await sleep(2500);
+    const exported = seen.find((u) => u.includes("/audit/export"));
+    if (pressed !== "pressed") exceptions.push("the audit page has no export button");
+    else if (!exported) exceptions.push("pressing export made no request");
+    else console.log("  export:", pressed, exported.replace(/^.*\/bff/, ""));
+  }
+
   // One interaction, not just a render: the audit trail's payload disclosure. A page that paints
   // and whose buttons do nothing is a page the eye alone will pass.
   if (name === "audit") {

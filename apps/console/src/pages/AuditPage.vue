@@ -12,7 +12,7 @@ import {
   truncateHash,
   toast,
 } from "@monaca/ui";
-import { RefreshCw, ShieldCheck } from "lucide-vue-next";
+import { Download, RefreshCw, ShieldCheck } from "lucide-vue-next";
 import { computed, ref, watch } from "vue";
 
 import { api } from "@/api";
@@ -230,6 +230,32 @@ async function runVerify(): Promise<void> {
   }
 }
 
+/**
+ * Download the chain as NDJSON.
+ *
+ * The console's verdict is a convenience; verification is the reader's. Handing over the file is
+ * what makes "anyone can re-verify the chain" a claim the product can actually support.
+ */
+async function runExport(): Promise<void> {
+  try {
+    const text =
+      scope.value === "org" ? await api.exportAudit(org.value) : await api.exportTenantAudit();
+    const lines = text.trim().split("\n").filter(Boolean).length;
+    const url = URL.createObjectURL(new Blob([text], { type: "application/x-ndjson" }));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `audit-${scope.value === "org" ? org.value : tenant.value}-${new Date().toISOString().slice(0, 10)}.ndjson`;
+    link.click();
+    URL.revokeObjectURL(url);
+    toast({
+      title: t("audit.exported"),
+      description: t("audit.exportedDescription", { count: lines }),
+    });
+  } catch {
+    toast({ title: t("audit.exportFailed"), variant: "error" });
+  }
+}
+
 function refresh(): void {
   resetOlder();
   void activeFirstPage.value.refetch();
@@ -247,6 +273,10 @@ function refresh(): void {
         <Button variant="ghost" size="sm" :disabled="!canRead" @click="refresh">
           <RefreshCw :class="activeFirstPage.isFetching.value ? 'animate-spin' : ''" />
           {{ t('common.refresh') }}
+        </Button>
+        <Button variant="ghost" size="sm" :disabled="!canRead" @click="runExport">
+          <Download />
+          {{ t('audit.export') }}
         </Button>
         <Button
           variant="primary"
