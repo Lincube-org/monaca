@@ -65,6 +65,16 @@ ordering, and leaving it red trains everyone to ignore CI.
 
 ## The demo deployment sends mail through a capture sink
 
+**The sink shares the server container's network namespace, so recreating the server orphan it.**
+After any `docker compose up -d server`, mail stops arriving with `Connection refused` and the
+outbox retries five times before giving up. Recreate it in the same step:
+
+```bash
+docker rm -f monaca-smtp-sink
+docker run -d --name monaca-smtp-sink --network container:monaca-dev-server-1 \
+  -v /opt/monaca-dev-e2e:/w -w /w python:3.12-slim python smtp_sink.py
+```
+
 `forgot password` was unusable on `logto.lincube.top` because no delivery connector was configured:
 the outbox queued the message and nothing could deliver it. The demo now has a stand-in SMTP server
 so the whole path (outbox → mailer → SMTP) is exercised rather than assumed:

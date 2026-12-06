@@ -518,7 +518,7 @@ export const messages = {
     domainRemovedDescription: "{domain} no longer admits its accounts to {org}.",
     invitations: "Invitations",
     invitationsHint:
-      "An invitation admits one address to {org} at its next sign-in, with the role it carries. No email is sent: share the address with the person you are inviting.",
+      "An invitation admits one address to {org} at its next sign-in, with the role it carries. A localized invitation is queued for email through the tenant's delivery connector; with no connector it waits in the outbox, and the person can still accept simply by signing in with that address.",
     invitationsEmpty: "No pending invitations",
     invitationsEmptyHint:
       "Invite an address to have its account join this organization at sign-in, without an administrator adding it first.",

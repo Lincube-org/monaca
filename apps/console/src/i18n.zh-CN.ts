@@ -505,7 +505,7 @@ export const zhCN = {
     domainRemovedDescription: "{domain} 不再把它的账号引进 {org}。",
     invitations: "邀请",
     invitationsHint:
-      "一条邀请会在对方下次登录时把它引荐进 {org}，角色随邀请一起携带。系统不发邮件：请你自己把地址告诉对方。",
+      "一条邀请会在对方下次登录时把它引荐进 {org}，角色随邀请一起携带。邀请邮件会经租户的投递连接器排队发出；未配置连接器时它留在发件队列里，对方仍可直接用该邮箱登录接受邀请。",
     invitationsEmpty: "没有待处理的邀请",
     invitationsEmptyHint: "邀请一个邮箱，让对应账号在登录时加入本组织，无需管理员事先添加。",
     invitationsCount: "{count} 条待处理邀请",
