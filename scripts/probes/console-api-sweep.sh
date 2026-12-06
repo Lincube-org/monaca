@@ -50,7 +50,7 @@ for P in \
   /bff/api/orgs/acme /bff/api/orgs/acme/members /bff/api/orgs/acme/invitations \
   /bff/api/orgs/acme/email-domains /bff/api/orgs/acme/roles /bff/api/orgs/acme/agents \
   /bff/api/orgs/acme/grants /bff/api/orgs/acme/audit /bff/api/audit \
-  /bff/api/orgs/acme/audit/verify /bff/api/audit/verify; do
+  /bff/api/orgs/acme/audit/verify /bff/api/audit/verify /bff/api/delivery/queue; do
   C=$(curl -s -b "$J" -o /dev/null -w '%{http_code}' "$B$P")
   [ "$C" = "200" ] && ok "$P" || no "$P -> $C"
 done
@@ -62,6 +62,12 @@ echo "$VERIFY" | grep -q '"first_broken":null' && ok "the org audit chain verifi
 # The tenant chain is a different chain with its own head; it is verified by its own endpoint.
 TENANT_VERIFY=$(curl -s -b "$J" "$B/bff/api/audit/verify")
 echo "$TENANT_VERIFY" | grep -q '"first_broken":null' && ok "the tenant audit chain verifies" || no "tenant chain broken: $TENANT_VERIFY"
+
+# The delivery queue has to answer with the shape the console reads, not merely 200: a page that
+# silently loses `by_channel` renders an empty card and nobody notices.
+QUEUE=$(curl -s -b "$J" "$B/bff/api/delivery/queue")
+echo "$QUEUE" | grep -q '"by_channel"' && ok "the delivery queue reports per channel" || no "queue shape: $QUEUE"
+echo "$QUEUE" | grep -q '"unrouted"' && ok "the queue separates unrouted messages from retries" || no "no unrouted field"
 
 rm -f "$J"
 echo "PASS=$pass FAIL=$fail"
