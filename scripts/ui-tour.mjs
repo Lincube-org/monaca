@@ -188,13 +188,17 @@ for (const [name, path] of ROUTES) {
   // The primary action opens a dialog, and Escape closes it. The button carries no stable hook, so
   // it is matched by either locale's word for "new" — documented here rather than guessed at.
   if (name === "applications") {
+    // The primary variant carries `bg-brand`, which is a stable, language-free hook. The text match
+    // stays as a fallback so the check still works if the button style changes.
     const opened = await evalJs(`(() => {
-      const b = [...document.querySelectorAll('main button')].find((x) => /新建|New /.test(x.textContent || ''));
+      const byVariant = document.querySelector('main button.bg-brand');
+      const byText = [...document.querySelectorAll('main button')].find((x) => /新建|New /.test(x.textContent || ''));
+      const b = byVariant ?? byText;
       if (!b) return 'not found';
       b.click();
-      return 'clicked';
+      return byVariant ? 'clicked(primary)' : 'clicked(text)';
     })()`);
-    if (opened !== "clicked") exceptions.push("no primary action button on the applications page");
+    if (!opened.startsWith("clicked")) exceptions.push("no primary action button on the applications page");
     else {
       await sleep(800);
       const dialog = await evalJs("!!document.querySelector('[role=\"dialog\"]')");
