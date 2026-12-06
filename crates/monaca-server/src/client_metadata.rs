@@ -23,6 +23,12 @@ pub struct ClientMetadata {
     /// Display name; optional.
     #[serde(default)]
     pub client_name: Option<String>,
+    /// The scopes the client may request, as RFC 7591 spells it: one space-separated string.
+    ///
+    /// Without this the materialized row kept an empty scope set, so every authorize from a
+    /// metadata client was refused with `invalid_scope` — the positive path could never work.
+    #[serde(default)]
+    pub scope: Option<String>,
 }
 
 /// Why a candidate was refused. The caller maps every variant to the same `invalid_client`; the

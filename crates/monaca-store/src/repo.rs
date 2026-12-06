@@ -6733,15 +6733,17 @@ impl Store {
         client_id: &str,
         name: &str,
         redirect_uris: &[String],
+        scopes: &[String],
     ) -> Result<ClientRow, StoreError> {
         let pool = self.tenant_pool(&tenant.db_name).await?;
         let mut tx = pool.begin().await?;
         let row: ClientRow = sqlx::query_as(
             "INSERT INTO tenant.clients
-                 (id, client_id, name, kind, token_auth_method, metadata_url)
-             VALUES ($1, $2, $3, 'public', 'none', $2)
+                 (id, client_id, name, kind, token_auth_method, metadata_url, scopes)
+             VALUES ($1, $2, $3, 'public', 'none', $2, $4)
              ON CONFLICT (client_id) DO UPDATE
-                 SET name = EXCLUDED.name, metadata_url = EXCLUDED.metadata_url
+                 SET name = EXCLUDED.name, metadata_url = EXCLUDED.metadata_url,
+                     scopes = EXCLUDED.scopes
              RETURNING id, client_id, name, kind, secret_hash, token_auth_method, jwks,
                        tls_client_cert_sha256, custom_css, cors_allowed_origins, scopes,
                        is_third_party, created_at",
@@ -6749,6 +6751,7 @@ impl Store {
         .bind(Uuid::now_v7())
         .bind(client_id)
         .bind(name)
+        .bind(scopes)
         .fetch_one(&mut *tx)
         .await?;
         sqlx::query("DELETE FROM tenant.redirect_uris WHERE client_id = $1")

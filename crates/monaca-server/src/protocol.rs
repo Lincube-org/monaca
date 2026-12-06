@@ -214,9 +214,16 @@ pub async fn authorize(
                 .clone()
                 .filter(|name| !name.trim().is_empty())
                 .unwrap_or_else(|| metadata.client_id.clone());
+            let scopes: Vec<String> = metadata
+                .scope
+                .as_deref()
+                .unwrap_or_default()
+                .split_whitespace()
+                .map(str::to_owned)
+                .collect();
             state
                 .store
-                .materialize_metadata_client(&tenant, client_id, &name, &metadata.redirect_uris)
+                .materialize_metadata_client(&tenant, client_id, &name, &metadata.redirect_uris, &scopes)
                 .await?
         }
     };
