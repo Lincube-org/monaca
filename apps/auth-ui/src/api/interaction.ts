@@ -341,9 +341,11 @@ export function startSignUp(
   iid: string,
   body: SignUpRequest,
 ): Promise<CodeRequestResult | SignInResult> {
+  // `locale` decides the language of the verification mail. Omitting it here is why a Chinese
+  // sign-up form produced an English "Enter 026056 to finish creating your account" message.
   return call<CodeRequestResult | SignInResult>(`${base(tenant, iid)}/sign-up`, {
     method: "POST",
-    body: JSON.stringify(body),
+    body: JSON.stringify(withLocale(body)),
   });
 }
 
@@ -362,7 +364,7 @@ export function verifySignUp(
 ): Promise<SignInResult> {
   return call<SignInResult>(`${base(tenant, iid)}/sign-up/verify`, {
     method: "POST",
-    body: JSON.stringify(body),
+    body: JSON.stringify(withLocale(body)),
   });
 }
 
