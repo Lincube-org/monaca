@@ -66,11 +66,39 @@ for host in $(curl -s -H "authorization: Bearer $AT" "$B/v1/tenant-domains" |
   del "domain $host" "$B/v1/tenant-domains/$host"
 done
 
-echo "=== accounts that look like fixtures (not deleted) ==="
-curl -s -H "authorization: Bearer $AT" "$B/v1/accounts?limit=200" |
-  grep -o '"email":"[^"]*"' | sed 's/.*:"//; s/"//' |
-  grep -E '^(lifecycle|tier|usage|watermark|audit|kick|dispose|social|cap|consent|captcha|reset|newcomer)-' |
-  sed 's/^/  /' | head -40
+# e2e stamps its run id into every address it creates (`…-mwz3f7b0@demo.localhost`), so that is
+# the signature to delete on — not a list of test names, which only ever covers the tests somebody
+# remembered. The two accounts a deployment needs are kept by name.
+echo "=== accounts from an e2e run ==="
+curl -s -H "authorization: Bearer $AT" "$B/v1/accounts?limit=200" > /tmp/cleanup-accounts.json
+python3 - <<'PY' > /tmp/cleanup-accounts.txt
+import json
+rows = json.load(open('/tmp/cleanup-accounts.json'))['items']
+keep = {'demo@demo.localhost', 'admin@demo.localhost'}
+for row in rows:
+    email = row['email']
+    if '-mwz' in email and email not in keep:
+        print(row['id'], email)
+PY
+while read -r id email; do
+  [ -n "$id" ] && del "account $email" "$B/v1/accounts/$id?confirm=$email"
+done < /tmp/cleanup-accounts.txt
+
+# Clients are addressed by row id (`cli_…`), not by their `client_id`; the two the deployment
+# runs on are kept by their public id.
+echo "=== clients left by tests and probes ==="
+curl -s -H "authorization: Bearer $AT" "$B/v1/clients" > /tmp/cleanup-clients.json
+python3 - <<'PY' > /tmp/cleanup-clients.txt
+import json
+rows = json.load(open('/tmp/cleanup-clients.json'))['items']
+keep = {'monaca-admin', 'monaca-console'}
+for row in rows:
+    if row['client_id'] not in keep:
+        print(row['id'], row['client_id'])
+PY
+while read -r id client; do
+  [ -n "$id" ] && del "client $client" "$B/v1/clients/$id"
+done < /tmp/cleanup-clients.txt
 
 echo
 [ "$APPLY" -eq 1 ] && echo "applied" || echo "dry run: pass --apply to delete"

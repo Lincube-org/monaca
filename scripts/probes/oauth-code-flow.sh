@@ -32,10 +32,14 @@ ADMIN=$(curl -s -X POST "$B/t/demo/oauth2/token" -H "authorization: Basic $BASIC
   -H 'content-type: application/x-www-form-urlencoded' \
   --data-urlencode 'grant_type=client_credentials' --data-urlencode 'scope=monaca:admin' \
   --data-urlencode "resource=$MONACA_PUBLIC_BASE_URL/v1" | grep -o 'eyJ[A-Za-z0-9._-]*' | head -1)
-REGISTERED=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$B/v1/clients" \
+REGISTERED=$(curl -s -o /tmp/ocf.client -w '%{http_code}' -X POST "$B/v1/clients" \
   -H "authorization: Bearer $ADMIN" -H 'content-type: application/json' \
   -d "{\"client_id\":\"$CLIENT\",\"name\":\"flow probe\",\"kind\":\"public\",\"redirect_uris\":[\"$REDIRECT\"],\"scopes\":[\"openid\",\"profile\",\"email\"]}")
 [ "$REGISTERED" = "201" ] && ok "the probe registers its own public client" || no "client registration -> $REGISTERED"
+# DELETE /v1/clients/{id} takes the row id (`cli_…`), not the `client_id` string. Using the latter
+# returned 400 and the probe left every client it ever created behind — which is how three
+# "flow probe" clients ended up in the demo tenant.
+CLIENT_ROW=$(grep -o '"id":"cli_[^"]*"' /tmp/ocf.client | head -1 | sed 's/.*:"//; s/"//')
 
 JAR=$(mktemp)
 VERIFIER=$(openssl rand -base64 48 | tr -d '\n=+/' | cut -c1-64)
@@ -100,7 +104,8 @@ C=$(curl -s -o /tmp/ocf.bad -w '%{http_code}' -X POST "$B/t/demo/oauth2/token" \
   --data-urlencode "code_verifier=wrongverifierwrongverifierwrongverifierwrongverifier")
 [ "$C" != "200" ] && ok "a wrong PKCE verifier is refused ($C)" || no "wrong verifier accepted"
 
-curl -s -o /dev/null -X DELETE "$B/v1/clients/$CLIENT" -H "authorization: Bearer $ADMIN"
+CLEANED=$(curl -s -o /dev/null -w '%{http_code}' -X DELETE "$B/v1/clients/$CLIENT_ROW" -H "authorization: Bearer $ADMIN")
+[ "$CLEANED" = "204" ] && ok "the probe removes its own client" || no "client cleanup -> $CLEANED"
 rm -f "$JAR" "$JAR2" /tmp/ocf.*
 echo "PASS=$pass FAIL=$fail"
 [ "$fail" -eq 0 ]
