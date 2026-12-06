@@ -68,6 +68,12 @@ jobs:
       - name: i18n drift check
         run: bun scripts/i18n-check.ts
 
+      # Per-key fallback means a missing translation still renders — in English. That is the right
+      # runtime behaviour and the wrong build behaviour: without this gate, "mostly translated"
+      # silently becomes the permanent state. 100% is the bar.
+      - name: i18n coverage
+        run: bun scripts/i18n-coverage.ts
+
       # The native-vs-jose differential test (§10.6) lives in this command; it is skipped
       # with a notice while packages/core has no fetched .node for this runner.
       - name: bun test
