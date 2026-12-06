@@ -165,6 +165,24 @@ for (const [name, path] of ROUTES) {
   const overflows = typeof sw === "number" && sw > WIDTH + 1;
   const broken = exceptions.length > 0 || failures.length > 0 || overflows || stray.length > 0;
   if (broken) bad += 1;
+  // One interaction, not just a render: the audit trail's payload disclosure. A page that paints
+  // and whose buttons do nothing is a page the eye alone will pass.
+  if (name === "audit") {
+    const opened = await evalJs(`(() => {
+      const b = document.querySelector('main button[aria-expanded]');
+      if (!b) return 'no rows';
+      b.click();
+      return 'clicked';
+    })()`);
+    await sleep(700);
+    const revealed = await evalJs("!!document.querySelector('main pre')");
+    // `no rows` is a failure too: the tour runs against a tenant that has decisions, so "nothing to
+    // expand" means the page stopped listing them — and a conditional check that quietly passes when
+    // its precondition is gone is the same trap as a guard that cannot fail.
+    if (opened === "no rows") exceptions.push("the audit page listed no rows to expand");
+    else if (!revealed) exceptions.push("the audit row did not reveal its payload");
+  }
+
   console.log(
     [
       name.padEnd(20),
