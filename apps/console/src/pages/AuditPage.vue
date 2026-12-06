@@ -61,6 +61,30 @@ const action = ref("");
 // The codes as sentences; shared with the overview so both read the same way.
 const actionLabels = useActionLabels();
 
+/**
+ * The timeline's own chrome — its chain column, its verify verdict, its payload toggle.
+ *
+ * The component ships English defaults so it stays language-free for any consumer; a page that
+ * speaks Chinese has to hand it a dictionary, and this is that page.
+ */
+const timelineLabels = {
+  empty: t("audit.timeline.empty"),
+  emptyHint: t("audit.timeline.emptyHint"),
+  verified: t("audit.timeline.verified"),
+  unverified: t("audit.timeline.unverified"),
+  broken: t("audit.timeline.broken"),
+  brokenAt: t("audit.timeline.brokenAt"),
+  checked: t("audit.timeline.checked"),
+  head: t("audit.timeline.head"),
+  linkOk: t("audit.timeline.linkOk"),
+  linkGap: t("audit.timeline.linkGap"),
+  unknownAction: t("audit.timeline.unknownAction"),
+  details: t("audit.timeline.details"),
+  chainLabel: t("audit.timeline.chainLabel"),
+  chainPrev: t("audit.timeline.chainPrev"),
+  chainThis: t("audit.timeline.chainThis"),
+};
+
 const tenantDraft = ref<TenantAuditFilterDraft>({ ...EMPTY_TENANT_AUDIT_FILTERS });
 const appliedTenantQuery = ref<ListTenantAuditQuery>({ limit: PAGE_SIZE });
 const filterError = ref<string | null>(null);
@@ -366,6 +390,7 @@ function refresh(): void {
     >
       <AuditTimeline
         :action-labels="actionLabels"
+        :labels="timelineLabels"
         :events="events"
         :integrity="scope === 'org' ? verify.data.value : undefined"
         :filtered="isFiltered"
