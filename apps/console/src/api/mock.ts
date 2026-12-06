@@ -4036,7 +4036,16 @@ export const mockApi: MonacaApi = {
   },
   async deliveryQueue() {
     await delay(180);
-    return { pending: 0, retrying: 0, failed: 0, max_attempts: 5, stuck: [] };
+    return {
+      pending: 0,
+      retrying: 0,
+      failed: 0,
+      max_attempts: 5,
+      unrouted: 0,
+      unrouted_channels: [],
+      by_channel: [],
+      stuck: [],
+    };
   },
   async exportAudit() {
     await delay(200);

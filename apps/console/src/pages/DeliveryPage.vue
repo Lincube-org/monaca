@@ -190,6 +190,14 @@ async function removeRoute(channel: Channel): Promise<void> {
             })
           }}
         </p>
+        <p v-if="queue.data.value.unrouted > 0" class="text-warn">
+          {{
+            t("delivery.queueUnrouted", {
+              count: queue.data.value.unrouted,
+              channels: queue.data.value.unrouted_channels.join(" / "),
+            })
+          }}
+        </p>
         <ul v-if="queue.data.value.stuck.length > 0" class="flex flex-col gap-1">
           <li v-for="row in queue.data.value.stuck" :key="row.topic + row.created_at" class="mono-data text-[11.5px]">
             {{ row.topic }} · {{ row.recipient }} · {{ row.attempts }}/{{ queue.data.value.max_attempts }} · {{ row.created_at }}

@@ -1377,6 +1377,7 @@ export const messages = {
     queueClear: "clear",
     queueRetrying: "retrying",
     queueFailing: "failing",
+    queueUnrouted: "{count} waiting on a channel with no connector ({channels}) — they will not retry until one is set up",
     notConfigured: "Not configured",
     provider: "Provider",
     endpoint: "Endpoint",

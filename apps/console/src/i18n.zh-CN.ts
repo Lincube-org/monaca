@@ -1124,6 +1124,7 @@ export const zhCN = {
     queueClear: "正常",
     queueRetrying: "重试中",
     queueFailing: "失败中",
+    queueUnrouted: "{count} 条在等待未配置的渠道（{channels}）——在配置连接器之前它们不会重试",
     notConfigured: "未配置",
     provider: "提供方",
     endpoint: "端点",

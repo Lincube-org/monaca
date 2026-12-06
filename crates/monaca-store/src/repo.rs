@@ -8488,15 +8488,49 @@ impl Store {
         sample: i64,
     ) -> Result<Value, StoreError> {
         let pool = self.tenant_pool(&tenant.db_name).await?;
-        let counts: (i64, i64, i64) = sqlx::query_as(
-            "SELECT count(*) FILTER (WHERE published_at IS NULL AND attempts = 0),
-                    count(*) FILTER (WHERE published_at IS NULL AND attempts > 0 AND attempts < $1),
-                    count(*) FILTER (WHERE published_at IS NULL AND attempts >= $1)
-             FROM tenant.outbox",
+        // Grouped by channel: a message on a channel with no connector is not retrying, it is
+        // waiting for a route it will never get. Two SMS rows from a November e2e run were reported
+        // as "retrying" for a month by a summary that did not make that distinction.
+        let per_channel: Vec<(String, i64, i64, i64)> = sqlx::query_as(
+            "SELECT split_part(topic, '.', 1),
+                    count(*) FILTER (WHERE attempts = 0),
+                    count(*) FILTER (WHERE attempts > 0 AND attempts < $1),
+                    count(*) FILTER (WHERE attempts >= $1)
+             FROM tenant.outbox WHERE published_at IS NULL
+             GROUP BY 1 ORDER BY 1",
         )
         .bind(max_attempts)
-        .fetch_one(&pool)
+        .fetch_all(&pool)
         .await?;
+        let routed: Vec<String> = sqlx::query_as::<_, (String,)>(
+            "SELECT channel FROM tenant.delivery_connector WHERE enabled",
+        )
+        .fetch_all(&pool)
+        .await?
+        .into_iter()
+        .map(|(channel,)| channel)
+        .collect();
+        let (mut pending, mut retrying, mut failed, mut unrouted) = (0i64, 0i64, 0i64, 0i64);
+        let mut unrouted_channels: Vec<String> = Vec::new();
+        let mut by_channel: Vec<Value> = Vec::new();
+        for (channel, p, r, f) in per_channel {
+            let is_routed = routed.iter().any(|c| *c == channel);
+            if is_routed {
+                pending += p;
+                retrying += r;
+                failed += f;
+            } else {
+                unrouted += p + r + f;
+                unrouted_channels.push(channel.clone());
+            }
+            by_channel.push(serde_json::json!({
+                "channel": channel,
+                "pending": p,
+                "retrying": r,
+                "failed": f,
+                "routed": is_routed,
+            }));
+        }
         let rows: Vec<(String, i32, String, String)> = sqlx::query_as(
             "SELECT topic, attempts, coalesce(payload->>'to', payload->>'subject', ''), created_at::text
              FROM tenant.outbox
@@ -8520,10 +8554,13 @@ impl Store {
             })
             .collect();
         Ok(serde_json::json!({
-            "pending": counts.0,
-            "retrying": counts.1,
-            "failed": counts.2,
+            "pending": pending,
+            "retrying": retrying,
+            "failed": failed,
             "max_attempts": max_attempts,
+            "unrouted": unrouted,
+            "unrouted_channels": unrouted_channels,
+            "by_channel": by_channel,
             "stuck": items,
         }))
     }

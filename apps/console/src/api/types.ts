@@ -544,6 +544,10 @@ export interface DeliveryQueue {
   retrying: number;
   failed: number;
   max_attempts: number;
+  /** Messages on a channel with no connector: not retrying, waiting for a route that may never come. */
+  unrouted: number;
+  unrouted_channels: string[];
+  by_channel: { channel: string; pending: number; retrying: number; failed: number; routed: boolean }[];
   stuck: { topic: string; attempts: number; recipient: string; created_at: string }[];
 }
 
