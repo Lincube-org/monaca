@@ -217,6 +217,7 @@ describe("BFF session and API rewrite", () => {
         management: "none",
         roles: [],
         is_tenant_admin: false,
+        account_url: "http://localhost:5174/account/demo",
       });
     }
 
@@ -230,6 +231,9 @@ describe("BFF session and API rewrite", () => {
       management: "none",
       roles: [],
       is_tenant_admin: false,
+      // Deployment information, not user information: an anonymous visitor still needs to know
+      // where signing in would take them.
+      account_url: "http://localhost:5174/account/demo",
     });
   });
 
