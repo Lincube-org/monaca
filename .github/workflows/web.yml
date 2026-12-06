@@ -129,7 +129,7 @@ jobs:
               --remote-debugging-port=9222 --user-data-dir=/tmp/cdp about:blank >/tmp/chrome.log 2>&1 & )
           for i in $(seq 1 40); do curl -sf http://127.0.0.1:9222/json/version >/dev/null && break; sleep 1; done
           CDP_PORT=9222 CONSOLE_URL=http://localhost:4173 SKIP_LOGIN=1 OUT_DIR=/tmp/shots \
-            node scripts/ui-tour.mjs
+            VIEWPORT_WIDTHS=1440,768,390 node scripts/ui-tour.mjs
 
       - name: Upload UI tour screenshots
         if: always()
