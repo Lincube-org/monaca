@@ -3622,8 +3622,8 @@ impl Store {
         let pool = self.tenant_pool(&tenant.db_name).await?;
         Ok(sqlx::query_as::<_, SamlConnectorRow>(
             "SELECT id, connector_id, display_name, metadata_xml, entity_id, email_domains,
-                    email_attribute, role_attribute, enabled, created_at
-                    accept_encrypted_assertions
+                    email_attribute, role_attribute, enabled, accept_encrypted_assertions,
+                    created_at
              FROM tenant.saml_connectors ORDER BY connector_id",
         )
         .fetch_all(&pool)
@@ -3639,8 +3639,8 @@ impl Store {
         let pool = self.tenant_pool(&tenant.db_name).await?;
         Ok(sqlx::query_as::<_, SamlConnectorRow>(
             "SELECT id, connector_id, display_name, metadata_xml, entity_id, email_domains,
-                    email_attribute, role_attribute, enabled, created_at
-                    accept_encrypted_assertions
+                    email_attribute, role_attribute, enabled, accept_encrypted_assertions,
+                    created_at
              FROM tenant.saml_connectors WHERE connector_id = $1",
         )
         .bind(connector_id)
@@ -3657,8 +3657,8 @@ impl Store {
         let pool = self.tenant_pool(&tenant.db_name).await?;
         Ok(sqlx::query_as::<_, SamlConnectorRow>(
             "SELECT id, connector_id, display_name, metadata_xml, entity_id, email_domains,
-                    email_attribute, role_attribute, enabled, created_at
-                    accept_encrypted_assertions
+                    email_attribute, role_attribute, enabled, accept_encrypted_assertions,
+                    created_at
              FROM tenant.saml_connectors WHERE $1 = ANY(email_domains) LIMIT 1",
         )
         .bind(domain)
