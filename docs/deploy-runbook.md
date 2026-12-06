@@ -68,7 +68,7 @@ sessions in memory, so **everyone is signed out** by a gateway restart. That is 
 cd /opt/monaca && bash /opt/monaca-verify/verify-deploy.sh
 ```
 
-Five suites, 67 checks, one verdict (`DEPLOY VERIFIED`): the console's data path, a newcomer from
+Five suites, 70 checks, one verdict (`DEPLOY VERIFIED`): the console's data path, a newcomer from
 created to allowed, a password reset whose code is read out of the delivered mail, the OAuth
 authorization-code flow including its two refusals, and an invitation reaching the invited address.
 
