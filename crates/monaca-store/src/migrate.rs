@@ -744,11 +744,13 @@ mod tests {
     }
 
     #[test]
-    fn tenant_migrations_are_sequential_through_87() {
+    fn tenant_migrations_are_sequential_through_88() {
         for (idx, (version, _, _)) in TENANT.iter().enumerate() {
             assert_eq!(*version, (idx + 1) as i64);
         }
-        assert_eq!(TENANT.last().map(|t| t.0), Some(87));
+        assert_eq!(TENANT.last().map(|t| t.0), Some(88));
+        // R4-04: acceptance of encrypted assertions is a per-connector column that defaults to off.
+        assert!(TENANT[87].2.contains("accept_encrypted_assertions"));
         assert!(TENANT[57].2.contains("client_assertion_replays"));
         assert!(TENANT[57].2.contains("is_active"));
         assert!(TENANT[58].2.contains("session_idle_timeout_secs"));
