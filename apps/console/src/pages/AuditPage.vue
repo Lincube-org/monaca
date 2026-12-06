@@ -12,13 +12,14 @@ import {
   truncateHash,
   toast,
 } from "@monaca/ui";
-import { Download, RefreshCw, ShieldCheck } from "lucide-vue-next";
+import { Download, Fingerprint, RefreshCw, ShieldCheck } from "lucide-vue-next";
 import { computed, ref, watch } from "vue";
 
 import { api } from "@/api";
 import { describeError } from "@/api/contract";
 import type { AuditEvent, ListTenantAuditQuery } from "@/api/types";
 import PageHeader from "@/components/PageHeader.vue";
+import { chainHeadFingerprint } from "@/lib/chain-head";
 import { useActionLabels } from "@/lib/action-labels";
 import QueryBoundary from "@/components/QueryBoundary.vue";
 import { t } from "@/i18n";
@@ -143,6 +144,29 @@ const hasMore = computed(() => nextCursor.value !== null && events.value.length 
 const isFiltered = computed(() =>
   scope.value === "org" ? action.value !== "" : hasActiveTenantFilters(appliedTenantQuery.value),
 );
+
+/** The head of the chain currently on screen — what a reader can anchor elsewhere. */
+const currentHead = computed(() => activeFirstPage.value.data.value?.head);
+
+async function copyHead(): Promise<void> {
+  const head = currentHead.value;
+  if (!head) return;
+  const fingerprint = chainHeadFingerprint(
+    scope.value === "org" ? org.value : tenant.value,
+    head.seq,
+    head.hash,
+  );
+  try {
+    await navigator.clipboard.writeText(fingerprint);
+    toast({
+      title: t("audit.headCopied"),
+      description: t("audit.headCopiedDescription", { fingerprint }),
+    });
+  } catch {
+    // Clipboard access can be denied; show the value so it can still be copied by hand.
+    toast({ title: t("audit.headCopyFailed"), description: fingerprint, variant: "error" });
+  }
+}
 
 const headerStats = computed(() => {
   const page = activeFirstPage.value.data.value;
@@ -273,6 +297,10 @@ function refresh(): void {
         <Button variant="ghost" size="sm" :disabled="!canRead" @click="refresh">
           <RefreshCw :class="activeFirstPage.isFetching.value ? 'animate-spin' : ''" />
           {{ t('common.refresh') }}
+        </Button>
+        <Button variant="ghost" size="sm" :disabled="!canRead || !currentHead" @click="copyHead">
+          <Fingerprint />
+          {{ t('audit.copyHead') }}
         </Button>
         <Button variant="ghost" size="sm" :disabled="!canRead" @click="runExport">
           <Download />
