@@ -50,6 +50,19 @@ history of the machine that ran them. Until they are ported here, treat those ro
 Porting them is the highest-value next step for anyone continuing this work: an evidence claim that
 cannot be re-run is a claim with a shelf life.
 
+## Seeing the UI, not just its bytes
+
+`scripts/ui-tour.mjs` drives a real Chrome, signs in the way a person does, visits all twenty
+console routes, and reports per page: did it render its heading, how many JS exceptions, which
+requests came back >= 400. It also writes a screenshot per page.
+
+```
+chrome --headless=new --remote-debugging-port=9334 --user-data-dir=/tmp/profile about:blank &
+CDP_PORT=9334 node scripts/ui-tour.mjs
+```
+
+Grepping a bundle proves the strings shipped. This proves the pages work.
+
 ## A note on what these probes are written to catch
 
 Most of them fail a *fake* implementation, not a broken one. The pattern that recurs:

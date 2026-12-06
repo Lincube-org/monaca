@@ -1,0 +1,153 @@
+#!/usr/bin/env node
+/**
+ * Walk every console page in a real browser and report what breaks.
+ *
+ * Run:
+ *   CDP_PORT=9334 CONSOLE_URL=https://logto.lincube.top EMAIL=demo@demo.localhost PASSWORD=Testpass \
+ *     node scripts/ui-tour.mjs
+ *
+ * A page can return HTML, mount, and still be broken: a query fails, a component throws, a route
+ * guard silently bounces you to sign-in. Grepping the bundle proves none of that. This drives
+ * Chrome, signs in the way a person does, visits each route, and reports three things per page —
+ * whether it rendered its heading, how many JS exceptions it threw, and which requests came back
+ * >= 400.
+ *
+ * Chrome on Windows clamps --window-size to about 500px, so viewport sizes are set through CDP
+ * device emulation instead. A "390px" screenshot taken with --window-size is really a crop of a
+ * 500px viewport, and it looks exactly like a layout bug that does not exist.
+ */
+import { mkdirSync, writeFileSync } from "node:fs";
+
+const PORT = process.env.CDP_PORT ?? "9222";
+const BASE = process.env.CONSOLE_URL ?? "https://logto.lincube.top";
+const EMAIL = process.env.EMAIL ?? "demo@demo.localhost";
+const PASSWORD = process.env.PASSWORD ?? "Testpass";
+const OUT = process.env.OUT_DIR ?? "shots";
+const WIDTH = Number(process.env.VIEWPORT_WIDTH ?? 1440);
+const HEIGHT = Number(process.env.VIEWPORT_HEIGHT ?? 900);
+
+const ROUTES = [
+  ["overview", "/"],
+  ["organizations", "/organizations"],
+  ["applications", "/applications"],
+  ["resources", "/resources"],
+  ["users", "/users"],
+  ["tenant-roles", "/tenant-roles"],
+  ["members", "/members"],
+  ["roles", "/roles"],
+  ["sign-in-experience", "/sign-in-experience"],
+  ["rate-limits", "/rate-limits"],
+  ["email-templates", "/email-templates"],
+  ["delivery", "/delivery"],
+  ["message-templates", "/message-templates"],
+  ["connectors", "/connectors"],
+  ["sso-connectors", "/sso-connectors"],
+  ["webhooks", "/webhooks"],
+  ["agents", "/agents"],
+  ["grants", "/grants"],
+  ["audit", "/audit"],
+  ["settings", "/settings"],
+];
+
+async function targetsWithRetry() {
+  for (let i = 0; i < 40; i++) {
+    try {
+      return await (await fetch(`http://127.0.0.1:${PORT}/json`)).json();
+    } catch {
+      await new Promise((r) => setTimeout(r, 500));
+    }
+  }
+  throw new Error(`Chrome's debugging endpoint never answered on ${PORT}. Start it with --remote-debugging-port=${PORT}`);
+}
+
+const targets = await targetsWithRetry();
+const target = targets.find((t) => t.type === "page");
+if (!target) throw new Error("no page target");
+const ws = new WebSocket(target.webSocketDebuggerUrl);
+let id = 0;
+const pending = new Map();
+let exceptions = [];
+let failures = [];
+
+const send = (method, params) =>
+  new Promise((resolve) => {
+    const message = { id: ++id, method, params };
+    pending.set(message.id, resolve);
+    ws.send(JSON.stringify(message));
+  });
+
+ws.addEventListener("message", (event) => {
+  const message = JSON.parse(event.data);
+  if (message.id && pending.has(message.id)) {
+    pending.get(message.id)(message);
+    pending.delete(message.id);
+    return;
+  }
+  if (message.method === "Runtime.exceptionThrown") {
+    const details = message.params.exceptionDetails;
+    exceptions.push((details?.exception?.description ?? details?.text ?? "?").split("\n")[0].slice(0, 120));
+  }
+  if (message.method === "Network.responseReceived" && message.params.response.status >= 400) {
+    failures.push(message.params.response.status + " " + message.params.response.url.replace(BASE, "").slice(0, 80));
+  }
+});
+
+await new Promise((resolve) => ws.addEventListener("open", resolve));
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const evalJs = async (expression) => {
+  const result = await send("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true });
+  return result.result?.result?.value;
+};
+
+await send("Runtime.enable", {});
+await send("Network.enable", {});
+await send("Emulation.setDeviceMetricsOverride", { width: WIDTH, height: HEIGHT, deviceScaleFactor: 1, mobile: WIDTH < 600 });
+mkdirSync(OUT, { recursive: true });
+
+// --- sign in, the way the browser does -------------------------------------------------------
+await send("Page.navigate", { url: BASE + "/" });
+await sleep(4000);
+for (let i = 0; i < 40; i++) {
+  if (await evalJs("!!document.querySelector('input[type=\"password\"]')")) break;
+  await sleep(500);
+}
+await evalJs(`(() => {
+  const set = (el, v) => { const d = Object.getOwnPropertyDescriptor(el.constructor.prototype, 'value'); d.set.call(el, v); el.dispatchEvent(new Event('input', { bubbles: true })); };
+  const e = document.querySelector('input[autocomplete="username"], input[type="email"]');
+  const p = document.querySelector('input[type="password"]');
+  if (e && p) { set(e, ${JSON.stringify(EMAIL)}); set(p, ${JSON.stringify(PASSWORD)}); }
+})()`);
+// Vue's model updates on the next tick; clicking in the same tick submits an empty form.
+await sleep(600);
+await evalJs("(() => { const b = [...document.querySelectorAll('button')].find(x => x.type === 'submit'); b && b.click(); })()");
+let landed = "";
+for (let i = 0; i < 60; i++) {
+  landed = await evalJs("location.href");
+  if (landed.startsWith(BASE)) break;
+  await sleep(500);
+}
+if (!landed.startsWith(BASE)) {
+  console.error("sign-in failed, still at " + landed);
+  process.exit(1);
+}
+
+// --- every page ------------------------------------------------------------------------------
+let bad = 0;
+for (const [name, path] of ROUTES) {
+  exceptions = [];
+  failures = [];
+  await send("Page.navigate", { url: BASE + path });
+  await sleep(2600);
+  const shot = await send("Page.captureScreenshot", { format: "png" });
+  if (shot.result?.data) writeFileSync(`${OUT}/p-${name}.png`, Buffer.from(shot.result.data, "base64"));
+  const heading = await evalJs("(document.querySelector('h1,h2')?.textContent || '').trim().slice(0, 28)");
+  const broken = exceptions.length > 0 || failures.length > 0;
+  if (broken) bad += 1;
+  console.log(
+    [name.padEnd(20), String(heading ?? "").padEnd(24), "err=" + exceptions.length, "http=" + failures.join(";").slice(0, 70)].join(" "),
+  );
+}
+
+ws.close();
+console.log(bad === 0 ? "ALL PAGES CLEAN" : `${bad} page(s) with errors`);
+process.exit(bad === 0 ? 0 : 1);
