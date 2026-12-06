@@ -1,7 +1,9 @@
 # Release check — 2026-12-07
 
-Second snapshot. The first (`release-check-2026-12-06.md`) recorded seven suites; there are eleven now,
-and the server image has moved four times since. Everything below was run against commit `7336767`.
+Second snapshot, re-run at the end of the day. The first (`release-check-2026-12-06.md`) recorded
+seven suites; there are **fourteen** now — webhook delivery, resource scopes, message templates and
+account merge were added and verified against the deployment, and the server image has moved half a
+dozen times. Everything below was re-run against the image `724409a3…`.
 
 ## What is deployed
 
@@ -23,10 +25,10 @@ The first `web.yml` attempt failed, and that is worth recording: **the doc-numbe
 docs claiming "nine suites / 28 probes" when there were eleven and thirty-one.** The guard was added
 two rounds earlier precisely because those numbers drift; this was its first real catch.
 
-## Deployment verification — 113 checks, 11 suites
+## Deployment verification — 133 checks, 14 suites
 
 ```
-DEPLOY VERIFIED: 113 checks across 11 suites
+DEPLOY VERIFIED: 133 checks across 14 suites
 ```
 
 | suite | checks |
@@ -42,6 +44,9 @@ DEPLOY VERIFIED: 113 checks across 11 suites
 | client id metadata | 4 |
 | webhook delivery | 7 |
 | resource scopes | 5 |
+| message template | 5 |
+| api key round trip | 8 |
+| account merge | 7 |
 
 ## UI — 20 console pages × 3 widths, plus the sign-in app
 
@@ -61,6 +66,7 @@ ALL PAGES CLEAN
 |---|---|
 | agent registration (key generated in the browser, uploaded, shown) | **7 checks**, and three bugs fixed on the way: a missing detail route, an owner select that never filled, an error message identical to the hint under it |
 | passkey registration → sign out → passkey sign-in → removal | **7 checks**: `scripts/probes/passkey-flow.mjs` |
+| SAML sign-in with a synthetic IdP | **3 checks**: `scripts/probes/saml-signin.sh` — and it still passes after the encrypted-assertion gate was added, which is the regression that mattered |
 | webhook delivery and HMAC signature | **7 checks**, in the deploy verification |
 | resource-scoped token: `aud` is the resource, unregistered scope refused | **5 checks**, in the deploy verification |
 
