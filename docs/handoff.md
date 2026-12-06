@@ -63,6 +63,23 @@ assert the refusal before any key is registered.
 Fix the e2e step above. It is the only red light on the branch, the cause is almost certainly
 ordering, and leaving it red trains everyone to ignore CI.
 
+## The demo tenant was cleaned on 2026-12-06, and the rule that kept it dirty
+
+The console used to open onto other people's test fixtures: `E2E Invitation App`, `Lifecycle holder`,
+`Kick Target`, a `mock` social connector wired to loopback, a `*.example.test` custom domain. A
+customer's first impression was somebody else's test run.
+
+What was removed: 53 accounts, 10 clients, 1 resource, the mock connector, the loopback SSO provider,
+the `.test` domain. What remains is the deployment itself — `demo@` and `admin@`, the `monaca-admin`
+and `monaca-console` clients, one organization, and the audit history those runs produced.
+
+**Two rules came out of it.** First: clean up by **run id** (`-mwz…`), not by a list of test names —
+a list only covers the tests somebody remembered. Second: a probe's cleanup must **assert** its own
+result. The OAuth probe deleted by `client_id` where the API takes the row id, got 400 every time, and
+still reported green; three `flow probe` clients had accumulated.
+
+Rollback is `backups/pre-cleanup-202612061839.sql`.
+
 ## The demo deployment sends mail through a capture sink
 
 **The sink shares the server container's network namespace, so recreating the server orphan it.**
