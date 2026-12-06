@@ -165,6 +165,26 @@ for (const [name, path] of ROUTES) {
   const overflows = typeof sw === "number" && sw > WIDTH + 1;
   const broken = exceptions.length > 0 || failures.length > 0 || overflows || stray.length > 0;
   if (broken) bad += 1;
+  // The list layout switch: a table becomes cards and comes back. Asserted by element shape rather
+  // than by label, so the check works in any locale.
+  if (name === "applications") {
+    const before = await evalJs("JSON.stringify({tables: document.querySelectorAll('main table').length, cards: document.querySelectorAll('main article').length})");
+    const toggles = await evalJs("document.querySelectorAll('main button[aria-pressed]').length");
+    if (toggles < 2) exceptions.push("the layout switch is missing (" + toggles + " toggle buttons)");
+    else {
+      await evalJs("document.querySelectorAll('main button[aria-pressed]')[1].click()");
+      await sleep(600);
+      const cardsMode = await evalJs("JSON.stringify({tables: document.querySelectorAll('main table').length, cards: document.querySelectorAll('main article').length})");
+      const c = JSON.parse(cardsMode ?? "{}");
+      if (!(c.cards > 0 && c.tables === 0)) exceptions.push("switching to cards did not render cards: " + cardsMode);
+      await evalJs("document.querySelectorAll('main button[aria-pressed]')[0].click()");
+      await sleep(600);
+      const tableMode = JSON.parse((await evalJs("JSON.stringify({tables: document.querySelectorAll('main table').length})")) ?? "{}");
+      if (!(tableMode.tables > 0)) exceptions.push("switching back did not restore the table");
+      console.log("  layout switch:", before.trim(), "->", cardsMode.trim(), "->", JSON.stringify(tableMode));
+    }
+  }
+
   // One interaction, not just a render: the audit trail's payload disclosure. A page that paints
   // and whose buttons do nothing is a page the eye alone will pass.
   if (name === "audit") {
