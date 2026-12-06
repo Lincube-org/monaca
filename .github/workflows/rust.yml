@@ -592,16 +592,12 @@ jobs:
 
       - name: Stage 1 — bun run e2e:skeleton
         run: |
+          # This used to warn-and-skip while the suite was being written. It exists now, is tracked in
+          # git, and passing without it means the acceptance walkthrough silently did not run — the
+          # one case where CI must be loud.
           if [ ! -f scripts/e2e/skeleton.ts ]; then
-            echo "::warning::scripts/e2e/skeleton.ts does not exist yet; skipping the acceptance script"
-            {
-              echo "{"
-              echo '  "skipped": true,'
-              echo '  "reason": "scripts/e2e/skeleton.ts is not implemented in this stage",'
-              echo "  \"healthz\": $(cat .monaca/reports/healthz.json)"
-              echo "}"
-            } > .monaca/reports/skeleton.json
-            exit 0
+            echo "::error::scripts/e2e/skeleton.ts is missing; the acceptance suite would be skipped"
+            exit 1
           fi
           bun run e2e:skeleton --base-url http://127.0.0.1:8081 \
             --admin-secret "$MONACA_BOOTSTRAP_ADMIN_CLIENT_SECRET" \
