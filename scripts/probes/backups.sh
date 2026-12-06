@@ -50,5 +50,14 @@ if command -v systemctl >/dev/null 2>&1; then
   [ "$RESULT" = "success" ] && ok "the last backup run reported success" || no "the last backup run reported: ${RESULT:-unknown}"
 fi
 
+# The disk has to have room for the next dump. This check exists because a full disk did not stop
+# the backup first — it stopped Postgres, which spent ten minutes in recovery while every request
+# answered 500 "pool timed out". A backup that cannot be written is the symptom; a full disk is the
+# cause, and only one of them is worth alerting on at 6am.
+AVAIL_MB=$(df -Pm /opt/monaca 2>/dev/null | awk 'NR==2 {print $4}')
+[ -n "${AVAIL_MB:-}" ] && [ "$AVAIL_MB" -gt 1024 ] &&
+  ok "the filesystem holding the backups has ${AVAIL_MB} MB free" ||
+  no "only ${AVAIL_MB:-?} MB free where the backups are written"
+
 echo "PASS=$pass FAIL=$fail"
 [ "$fail" -eq 0 ]
