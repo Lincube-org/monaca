@@ -54,7 +54,7 @@ import {
   type SocialLinkDetails,
 } from "@/api/social";
 import { findSsoConnector, ssoSignInUrl, type SsoConnector } from "@/api/sso";
-import { applyPhraseOverrides, t } from "@/i18n";
+import { applyPhraseOverrides, locale, setLocale, t, type Locale } from "@/i18n";
 import type { MessageKey } from "@/i18n";
 import { brandStyle, supportMailto, usableUrl } from "@/lib/branding";
 import { passwordMeetsPolicy } from "@/lib/password-policy";
@@ -303,6 +303,14 @@ watch(
   { immediate: true },
 );
 /** Legal and contact links, shown under the card only when the tenant configured one. */
+/** The language the switch leads to, named in that language rather than as a tag. */
+const localeLabel = computed(() => (locale.value === "zh-CN" ? "English" : "简体中文"));
+
+function toggleLocale(): void {
+  const next: Locale = locale.value === "zh-CN" ? "en" : "zh-CN";
+  setLocale(next);
+}
+
 const brandLinks = computed<{ href: string; label: MessageKey; external: boolean }[]>(() => {
   const branding = experience.value?.branding;
   const links: { href: string; label: MessageKey; external: boolean }[] = [];
@@ -2034,6 +2042,17 @@ async function cancel(): Promise<void> {
       <p class="mt-4 text-center text-[11.5px] text-ink-faint">
         {{ details?.client.client_id ? `${details.client.client_id} · ` : "" }}{{ t("brand.poweredBy") }}
       </p>
+
+      <!-- The language the visitor would switch to, named in that language. A sign-in page is the
+           only screen a stranger meets the product on, so it must not be stuck in a language they
+           were not reading anything else in. -->
+      <button
+        type="button"
+        class="mx-auto mt-1 block text-[11.5px] text-ink-faint underline underline-offset-2 hover:text-ink"
+        @click="toggleLocale"
+      >
+        {{ localeLabel }}
+      </button>
 
       <div
         v-if="brandLinks.length > 0"

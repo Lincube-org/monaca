@@ -1,5 +1,7 @@
 import { ref } from "vue";
 
+import { zhCN } from "./i18n.zh-CN";
+
 /**
  * Every user-visible string in the hosted sign-in page.
  *
@@ -413,8 +415,8 @@ export function clearPhraseOverrides(): void {
   overrides.value = {};
 }
 
-function lookupDefault(key: string): string | undefined {
-  let node: unknown = messages;
+function walk(root: unknown, key: string): string | undefined {
+  let node: unknown = root;
   for (const part of key.split(".")) {
     if (typeof node !== "object" || node === null) return undefined;
     node = (node as Record<string, unknown>)[part];
@@ -422,8 +424,57 @@ function lookupDefault(key: string): string | undefined {
   return typeof node === "string" ? node : undefined;
 }
 
+function lookupDefault(key: string): string | undefined {
+  return walk(messages, key);
+}
+
+/**
+ * The visit's locale, chosen by the browser and changeable by the visitor.
+ *
+ * A sign-in page is the one screen a stranger meets the product on; showing it in a language they
+ * were not reading anything else in is a poor first impression. The tenant's phrase overrides still
+ * win over this — an operator who wrote their own wording meant it for every locale.
+ */
+export const locales = ["en", "zh-CN"] as const;
+export type Locale = (typeof locales)[number];
+
+const STORAGE_KEY = "monaca.auth.locale";
+
+const browser = globalThis as {
+  localStorage?: { getItem(key: string): string | null; setItem(key: string, value: string): void };
+  navigator?: { language?: string };
+  document?: { documentElement: { lang: string } };
+};
+
+function detectLocale(): Locale {
+  try {
+    const stored = browser.localStorage?.getItem(STORAGE_KEY);
+    if (stored === "en" || stored === "zh-CN") return stored;
+  } catch {
+    // No storage: fall through to the browser's language.
+  }
+  return (browser.navigator?.language ?? "en").toLowerCase().startsWith("zh") ? "zh-CN" : "en";
+}
+
+export const locale = ref<Locale>(detectLocale());
+
+export function setLocale(next: Locale): void {
+  locale.value = next;
+  try {
+    browser.localStorage?.setItem(STORAGE_KEY, next);
+  } catch {
+    // Applies to this visit only.
+  }
+  if (browser.document) browser.document.documentElement.lang = next;
+}
+
+if (browser.document) browser.document.documentElement.lang = locale.value;
+
+const dictionaries: Record<Locale, unknown> = { en: messages, "zh-CN": zhCN };
+
 function lookup(key: string): string | undefined {
-  return overrides.value[key] ?? lookupDefault(key);
+  // Precedence: the tenant's copy, then the visitor's locale, then English.
+  return overrides.value[key] ?? walk(dictionaries[locale.value], key) ?? walk(messages, key);
 }
 
 export function t(key: MessageKey, params?: Record<string, string | number>): string {
