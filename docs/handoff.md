@@ -62,3 +62,29 @@ assert the refusal before any key is registered.
 
 Fix the e2e step above. It is the only red light on the branch, the cause is almost certainly
 ordering, and leaving it red trains everyone to ignore CI.
+
+## The demo deployment sends mail through a capture sink
+
+`forgot password` was unusable on `logto.lincube.top` because no delivery connector was configured:
+the outbox queued the message and nothing could deliver it. The demo now has a stand-in SMTP server
+so the whole path (outbox → mailer → SMTP) is exercised rather than assumed:
+
+```
+docker run -d --name monaca-smtp-sink --network container:monaca-dev-server-1 \
+  -v /opt/monaca-dev-e2e:/w -w /w python:3.12-slim python smtp_sink.py
+# then PATCH /v1/email-connector { provider: smtp, endpoint: smtp://127.0.0.1:2525, ... }
+```
+
+It binds inside the **server container's network namespace** on purpose: the delivery code accepts a
+plain `smtp://` endpoint only for loopback, so a sink on the compose network would be refused.
+Captured messages land in `/tmp/mailbox` inside that container:
+
+```
+docker exec monaca-smtp-sink sh -c 'cat /tmp/mailbox/mail-1.eml'
+```
+
+**This is a demo stand-in, not a mail setup.** It accepts every message without TLS or
+authentication, stores it in the container's ephemeral filesystem, and dies with the server
+container (it shares that namespace). A real deployment needs an actual provider in
+`/v1/email-connector` — that is the only change required, because everything above the transport
+already worked.
