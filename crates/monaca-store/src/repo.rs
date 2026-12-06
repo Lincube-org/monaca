@@ -8415,6 +8415,23 @@ impl Store {
     }
 
     /// Verify a range — §8.4.
+    /// Verify the tenant-level chain.
+    ///
+    /// The tenant chain is written by events that have no organization (accounts, clients, tenants
+    /// themselves), and until now it could only be checked from the command line. A product that says
+    /// "anyone can re-verify the chain" has to mean it in the console too, so the same verifier runs
+    /// against the `tenant` schema.
+    pub async fn audit_verify_tenant(
+        &self,
+        tenant: &TenantRow,
+        from: i64,
+        to: Option<i64>,
+    ) -> Result<VerifyReport, StoreError> {
+        let pool = self.tenant_pool(&tenant.db_name).await?;
+        let mut conn = pool.acquire().await?;
+        self.audit_verify(&mut conn, "tenant", from, to).await
+    }
+
     pub async fn audit_verify(
         &self,
         conn: &mut PgConnection,

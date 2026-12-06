@@ -31,7 +31,14 @@ import {
   type AuditScope,
   type TenantAuditFilterDraft,
 } from "@/lib/audit-filters";
-import { useAudit, useGrants, useSession, useTenantAudit, useVerifyAudit } from "@/queries";
+import {
+  useAudit,
+  useGrants,
+  useSession,
+  useTenantAudit,
+  useVerifyAudit,
+  useVerifyTenantAudit,
+} from "@/queries";
 import { useUiStore } from "@/stores/ui";
 
 /**
@@ -100,6 +107,8 @@ const tenantFirstPage = useTenantAudit(
 );
 const grants = useGrants(org);
 const verify = useVerifyAudit(org);
+const verifyTenant = useVerifyTenantAudit();
+const verifying = computed(() => verify.isPending.value || verifyTenant.isPending.value);
 
 const activeFirstPage = computed(() => (scope.value === "org" ? orgFirstPage : tenantFirstPage));
 
@@ -201,9 +210,11 @@ async function loadOlder(): Promise<void> {
 }
 
 async function runVerify(): Promise<void> {
-  if (scope.value !== "org") return;
   try {
-    const result = await verify.mutateAsync();
+    // The tenant chain is a different chain with its own head; verifying the wrong one would report
+    // a verdict about rows the reader is not looking at.
+    const result =
+      scope.value === "org" ? await verify.mutateAsync() : await verifyTenant.mutateAsync();
     toast({
       title: result.valid ? t("audit.verified") : t("audit.broken"),
       description: result.valid
@@ -238,14 +249,13 @@ function refresh(): void {
           {{ t('common.refresh') }}
         </Button>
         <Button
-          v-if="scope === 'org'"
           variant="primary"
           size="sm"
-          :disabled="!canRead || verify.isPending.value"
+          :disabled="!canRead || verifying"
           @click="runVerify"
         >
           <ShieldCheck />
-          {{ verify.isPending.value ? t('audit.verifying') : t('audit.verify') }}
+          {{ verifying ? t('audit.verifying') : t('audit.verify') }}
         </Button>
       </template>
     </PageHeader>
@@ -283,9 +293,6 @@ function refresh(): void {
         </Button>
       </div>
 
-      <span v-if="scope === 'tenant'" class="text-[12px] text-ink-faint">
-        {{ t('audit.tenantVerifyNote') }}
-      </span>
     </div>
 
     <div v-if="scope === 'org'" class="flex flex-wrap items-center gap-2.5">

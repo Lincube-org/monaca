@@ -4027,6 +4027,10 @@ export const mockApi: MonacaApi = {
     await delay(420);
     return store.verifyAudit();
   },
+  async verifyTenantAudit() {
+    await delay(420);
+    return store.verifyAudit();
+  },
 };
 
 /**

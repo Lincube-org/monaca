@@ -3706,6 +3706,21 @@ pub async fn verify_audit(
     Ok(Json(report.to_json()))
 }
 
+/// `GET /v1/audit/verify` — the tenant-level chain, the org handler's sibling.
+pub async fn verify_tenant_audit(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Query(bounds): Query<AuditBounds>,
+) -> Result<Json<Value>, ApiError> {
+    let (tenant, _) = authorize_admin_read(&state, &headers).await?;
+    let from = bounds.from.unwrap_or(1).max(1);
+    let report = state
+        .store
+        .audit_verify_tenant(&tenant, from, bounds.to)
+        .await?;
+    Ok(Json(report.to_json()))
+}
+
 /// The `from`/`to` bounds of the verify endpoint.
 #[derive(Debug, Deserialize)]
 pub struct AuditBounds {

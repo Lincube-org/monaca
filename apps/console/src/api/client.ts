@@ -668,6 +668,10 @@ export const httpApi: MonacaApi = {
     );
   },
 
+  /** The tenant-level chain: events that belong to no organization. */
+  verifyTenantAudit(from?: number, to?: number): Promise<AuditIntegrity> {
+    return request<AuditIntegrity>(`/audit/verify${query({ from, to })}`);
+  },
   verifyAudit(org: string, from?: number, to?: number): Promise<AuditIntegrity> {
     return request<AuditIntegrity>(
       `/orgs/${encodeURIComponent(org)}/audit/verify${query({ from, to })}`,

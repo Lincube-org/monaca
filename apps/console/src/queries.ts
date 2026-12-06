@@ -978,6 +978,13 @@ export function useVerifyAudit(org: OrgRef) {
   });
 }
 
+/** The tenant-level chain, which has no organization and its own verifier. */
+export function useVerifyTenantAudit() {
+  return useMutation<AuditIntegrity, Error, void>({
+    mutationFn: () => api.verifyTenantAudit(),
+  });
+}
+
 export function useAddMember(org: OrgRef) {
   const client = useQueryClient();
   return useMutation<Member, Error, AddMemberRequest>({

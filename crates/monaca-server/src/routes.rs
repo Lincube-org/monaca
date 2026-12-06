@@ -846,6 +846,7 @@ const SURFACE: &[(&str, &[&str], &str)] = &[
         "Revoke a grant",
     ),
     ("/v1/audit", &["get"], "Tenant audit events"),
+    ("/v1/audit/verify", &["get"], "Verify the tenant audit chain"),
     (
         "/v1/audit/export",
         &["get"],
@@ -1674,6 +1675,10 @@ pub fn management_routes() -> Router<Arc<AppState>> {
             delete(crate::management::revoke_grant),
         )
         .route("/v1/audit", get(crate::management::list_tenant_audit))
+        .route(
+            "/v1/audit/verify",
+            get(crate::management::verify_tenant_audit),
+        )
         .route(
             "/v1/audit/export",
             get(crate::audit_export::export_tenant_audit),
