@@ -245,6 +245,20 @@ onMounted(apply);
                 <span v-if="!ui.sidebarCollapsed" class="min-w-0 flex-1 truncate text-left">{{ email }}</span>
               </button>
             </SidebarNavItem>
+            <!-- The account centre is a different origin; without this link a person has no way to
+                 reach their own password, second factor or devices from the console. -->
+            <SidebarNavItem v-if="session.data.value?.account_url" as-child>
+              <a
+                :href="session.data.value.account_url"
+                class="w-full"
+                :title="t('session.accountCentre')"
+              >
+                <UserRound />
+                <span v-if="!ui.sidebarCollapsed" class="min-w-0 flex-1 truncate text-left">
+                  {{ t("session.accountCentre") }}
+                </span>
+              </a>
+            </SidebarNavItem>
           </SidebarNav>
 
           <p

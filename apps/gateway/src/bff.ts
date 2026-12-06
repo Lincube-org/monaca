@@ -342,6 +342,10 @@ export function registerBffRoutes(app: Hono, deps: BffDeps): void {
     account_id: session?.accountId ?? "",
     email: session?.email ?? "",
     tenant: config.tenant,
+    // Where the signed-in person manages their own security (password, second factor, devices).
+    // The console cannot derive this: the hosted account centre lives on the sign-in origin, and a
+    // hard-coded link would break the first time a deployment moves it.
+    account_url: `${config.authUiUrl}/account/${encodeURIComponent(config.tenant)}`,
     orgs: session?.orgs ?? [],
     management: session?.management ?? "none",
     roles: session?.roles ?? [],

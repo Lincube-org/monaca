@@ -66,6 +66,7 @@ export const zhCN = {
     reauthNeeded: "会话已过期",
     reauthHint: "请重新登录后继续。",
     signIn: "登录",
+    accountCentre: "账号安全",
     mocks: "模拟数据",
     mocksHint: "控制台正在读取本地模拟层，没有连接任何服务端。",
   },

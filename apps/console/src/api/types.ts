@@ -547,6 +547,8 @@ export interface SessionInfo {
   management: ManagementTier;
   roles: SessionRole[];
   is_tenant_admin: boolean;
+  /** The hosted account centre on the sign-in origin, where the person manages their own security. */
+  account_url: string;
 }
 
 // ---------------------------------------------------------------------------------------------

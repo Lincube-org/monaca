@@ -73,6 +73,7 @@ export const messages = {
     reauthNeeded: "Your session expired",
     reauthHint: "Sign in again to keep working.",
     signIn: "Sign in",
+    accountCentre: "Account security",
     mocks: "Mock data",
     mocksHint: "The console is reading a local mock layer. No server is involved.",
   },
