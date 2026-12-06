@@ -139,10 +139,12 @@ sign-in page kept 7 unlabelled inputs after the console's were fixed. Whenever `
 bash scripts/probes/verify-deploy.sh
 ```
 
-It runs five suites and prints one verdict (70 checks): the console's whole data path through the
-BFF, a newcomer from created to allowed, a password reset whose code is read out of the mail the
-deployment actually sent, the authorization-code flow end to end — including the two ways it must
-refuse (a replayed code, a wrong PKCE verifier) — and an invitation reaching the address it names. Copy `scripts/probes/` to the host first; the runner expects its
+It runs five suites and prints one verdict, with the total counted from the suites themselves
+rather than written here — a number in prose drifts, and nobody recounts it. The suites: the
+console's whole data path through the BFF, a newcomer from created to allowed, a password reset whose
+code is read out of the mail the deployment actually sent, the authorization-code flow end to end
+(including the two ways it must refuse: a replayed code and a wrong PKCE verifier), and an invitation
+reaching the address it names. Copy `scripts/probes/` to the host first; the runner expects its
 siblings beside it.
 
 A health check answers "did the process start". This answers "does the product work", which is the

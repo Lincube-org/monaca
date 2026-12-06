@@ -15,6 +15,7 @@ set -uo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 failed=0
+total=0
 
 run() {
   local name="$1" script="$2"
@@ -25,8 +26,15 @@ run() {
     failed=$((failed + 1))
     return
   fi
-  if bash "$HERE/$script" 2>&1 | tail -3; then
-    echo "--- $name OK"
+  # The suite's own summary line is the count — parsed from its output rather than declared here,
+  # because a number written next to the code drifts away from the code and nobody recounts it.
+  output=$(bash "$HERE/$script" 2>&1)
+  status=$?
+  echo "$output" | tail -3
+  checks=$(echo "$output" | sed -n 's/^PASS=\([0-9]*\).*/\1/p' | tail -1)
+  total=$((total + ${checks:-0}))
+  if [ "$status" -eq 0 ]; then
+    echo "--- $name OK (${checks:-?} checks)"
   else
     echo "--- $name FAILED"
     failed=$((failed + 1))
@@ -46,8 +54,8 @@ run "invitation mail" invitation-mail.sh
 
 echo
 if [ "$failed" -eq 0 ]; then
-  echo "DEPLOY VERIFIED"
+  echo "DEPLOY VERIFIED: $total checks across $(grep -c '^run "' "$0") suites"
 else
-  echo "DEPLOY FAILED: $failed suite(s)"
+  echo "DEPLOY FAILED: $failed suite(s) out of $(grep -c '^run "' "$0")"
 fi
 exit "$failed"
