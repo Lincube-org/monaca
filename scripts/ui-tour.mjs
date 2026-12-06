@@ -68,6 +68,8 @@ let id = 0;
 const pending = new Map();
 let exceptions = [];
 let failures = [];
+/** Every response URL in the current step, so an interaction can be proved by the request it made. */
+let seen = [];
 
 const send = (method, params) =>
   new Promise((resolve) => {
@@ -87,8 +89,11 @@ ws.addEventListener("message", (event) => {
     const details = message.params.exceptionDetails;
     exceptions.push((details?.exception?.description ?? details?.text ?? "?").split("\n")[0].slice(0, 120));
   }
-  if (message.method === "Network.responseReceived" && message.params.response.status >= 400) {
-    failures.push(message.params.response.status + " " + message.params.response.url.replace(BASE, "").slice(0, 80));
+  if (message.method === "Network.responseReceived") {
+    seen.push(message.params.response.url.replace(BASE, ""));
+    if (message.params.response.status >= 400) {
+      failures.push(message.params.response.status + " " + message.params.response.url.replace(BASE, "").slice(0, 80));
+    }
   }
 });
 
@@ -143,6 +148,7 @@ let bad = 0;
 for (const [name, path] of ROUTES) {
   exceptions = [];
   failures = [];
+  seen = [];
   await send("Page.navigate", { url: BASE + path });
   await sleep(2600);
   const shot = await send("Page.captureScreenshot", { format: "png" });
@@ -210,6 +216,32 @@ for (const [name, path] of ROUTES) {
       if (!closed) exceptions.push("Escape did not close the dialog");
       console.log("  dialog:", opened, "opened=" + dialog, "escape-closed=" + closed);
     }
+  }
+
+  // Verifying the tenant chain: switch to the tenant scope and press the primary action. Proven by
+  // the request it made rather than by the toast, so no wording or markup can make it pass falsely.
+  if (name === "audit") {
+    seen = [];
+    const tabbed = await evalJs(`(() => {
+      const tabs = [...document.querySelectorAll('main [role="group"] button')];
+      if (tabs.length < 2) return 'no scope tabs';
+      const tenant = tabs[tabs.length - 1];
+      tenant.click();
+      return 'tabbed';
+    })()`);
+    await sleep(900);
+    const pressed = await evalJs(`(() => {
+      const b = document.querySelector('main button.bg-brand');
+      if (!b) return 'no verify button';
+      b.click();
+      return 'pressed';
+    })()`);
+    await sleep(2500);
+    const called = seen.some((u) => u.includes("/audit/verify"));
+    if (tabbed !== "tabbed") exceptions.push("the audit scope tabs are missing");
+    else if (pressed !== "pressed") exceptions.push("the tenant scope has no verify button");
+    else if (!called) exceptions.push("pressing verify did not call /audit/verify");
+    else console.log("  tenant verify:", tabbed, pressed, "request-seen=" + called);
   }
 
   // One interaction, not just a render: the audit trail's payload disclosure. A page that paints
