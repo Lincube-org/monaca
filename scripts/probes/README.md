@@ -61,8 +61,12 @@ requests came back >= 400. It also writes a screenshot per page.
 
 ```
 chrome --headless=new --remote-debugging-port=9334 --user-data-dir=/tmp/profile about:blank &
-CDP_PORT=9334 node scripts/ui-tour.mjs
+CDP_PORT=9334 AUTH_UI_URL=https://auth.lincube.top node scripts/ui-tour.mjs
 ```
+
+With `AUTH_UI_URL` set it also checks the sign-in page before signing in and the account centre
+after — the second bundle shares one component package with the console, and leaving it untoured is
+how it once ran a stale one.
 
 Grepping a bundle proves the strings shipped. This proves the pages work.
 

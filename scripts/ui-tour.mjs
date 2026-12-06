@@ -66,6 +66,7 @@ if (!target) throw new Error("no page target");
 const ws = new WebSocket(target.webSocketDebuggerUrl);
 let id = 0;
 const pending = new Map();
+let signInProblems = 0;
 let exceptions = [];
 let failures = [];
 /** Every response URL in the current step, so an interaction can be proved by the request it made. */
@@ -121,6 +122,17 @@ if (process.env.SKIP_LOGIN !== "1") {
 for (let i = 0; i < 40; i++) {
   if (await evalJs("!!document.querySelector('input[type=\"password\"]')")) break;
   await sleep(500);
+}
+// The sign-in surface, checked while it is actually on screen.
+{
+  const heading = await evalJs("(document.querySelector('h1,h2')?.textContent || '').trim().slice(0, 30)");
+  const nameless = JSON.parse(
+    (await evalJs(
+      "JSON.stringify([...document.querySelectorAll('input:not([type=hidden]), select, textarea')].filter((el) => !(el.labels && el.labels.length) && !el.getAttribute('aria-label') && !el.getAttribute('aria-labelledby')).map((el) => el.id || el.tagName.toLowerCase()).slice(0, 3))",
+    )) ?? "[]",
+  );
+  if (nameless.length) { signInProblems += 1; console.log("auth sign-in          " + String(heading).padEnd(24) + "unlabelled: " + nameless.join(",")); }
+  else console.log("auth sign-in          " + String(heading).padEnd(24) + "err=0");
 }
 await evalJs(`(() => {
   const set = (el, v) => { const d = Object.getOwnPropertyDescriptor(el.constructor.prototype, 'value'); d.set.call(el, v); el.dispatchEvent(new Event('input', { bubbles: true })); };
@@ -299,6 +311,38 @@ for (const [name, path] of ROUTES) {
     ].join(" "),
   );
 }
+
+// --- the sign-in app ------------------------------------------------------------------------
+// A second bundle on the same deployment, sharing one component package. It has its own pages and
+// its own failure modes, and it is the first screen a customer sees — leaving it untoured is how it
+// kept a stale component package for a whole round.
+const AUTH = process.env.AUTH_UI_URL ?? "";
+if (process.env.SKIP_LOGIN !== "1" && AUTH) {
+  // The sign-in page is checked before signing in, below; by the time the console has been toured
+  // the session exists and /bff/login simply bounces back to the console.
+  const surfaces = [["auth account", `${AUTH}/account/demo`, "h1, h2"]];
+  for (const [label, url] of surfaces) {
+    exceptions = [];
+    failures = [];
+    await send("Page.navigate", { url });
+    await sleep(5000);
+    const ready = await evalJs(`!!document.querySelector('${["auth sign-in", "auth account"].includes(label) ? "body" : "main"}')`);
+    const heading = await evalJs("(document.querySelector('h1,h2')?.textContent || '').trim().slice(0, 30)");
+    const nameless = JSON.parse(
+      (await evalJs(
+        "JSON.stringify([...document.querySelectorAll('input:not([type=hidden]), select, textarea')].filter((el) => !(el.labels && el.labels.length) && !el.getAttribute('aria-label') && !el.getAttribute('aria-labelledby')).map((el) => el.id || el.tagName.toLowerCase()).slice(0, 3))",
+      )) ?? "[]",
+    );
+    if (nameless.length) exceptions.push("unlabelled controls: " + nameless.join(","));
+    const broken = exceptions.length > 0 || failures.length > 0;
+    if (broken) bad += 1;
+    console.log(
+      [label.padEnd(20), String(heading ?? "").padEnd(24), "err=" + exceptions.length, "http=" + failures.join(";").slice(0, 40)].join(" "),
+    );
+  }
+}
+
+if (signInProblems > 0) bad += signInProblems;
 
 ws.close();
 console.log(bad === 0 ? "ALL PAGES CLEAN" : `${bad} page(s) with errors`);
