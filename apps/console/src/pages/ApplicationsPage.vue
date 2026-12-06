@@ -396,7 +396,7 @@ const columns: DataColumn[] = [
             <p class="text-[11.5px] leading-snug text-ink-faint">{{ t('applications.nameHint') }}</p>
           </div>
 
-          <div class="grid grid-cols-[1fr_160px] gap-3">
+          <div class="grid grid-cols-1 gap-3 sm:grid-cols-[1fr_160px]">
             <div class="flex flex-col gap-1.5">
               <Label for="app-client-id">{{ t('applications.clientIdField') }}</Label>
               <Input
