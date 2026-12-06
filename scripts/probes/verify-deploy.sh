@@ -67,6 +67,8 @@ run "resource scopes" resource-scopes.sh
 run "message template" message-template.sh
 # 13. An API key works, refuses what it was not granted, and dies on rotation and revocation.
 run "api key round trip" api-key-roundtrip.sh
+# 14. Two accounts become one: destructive, so the refusal and the audit trail are part of the test.
+run "account merge" account-merge.sh
 
 echo
 if [ "$failed" -eq 0 ]; then

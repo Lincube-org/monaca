@@ -68,14 +68,15 @@ sessions in memory, so **everyone is signed out** by a gateway restart. That is 
 cd /opt/monaca && bash /opt/monaca-verify/verify-deploy.sh
 ```
 
-Thirteen suites, one verdict — `DEPLOY VERIFIED: N checks across 13 suites`, where N and the suite
+Fourteen suites, one verdict — `DEPLOY VERIFIED: N checks across 14 suites`, where N and the suite
 count are summed from the suites at run time, never written here. They cover the console's data path,
 a newcomer from created to allowed, a password reset whose code is read out of the delivered mail, the
 authorization-code flow and its refusals, an invitation reaching the invited address, what the public
 edge must not answer, discovery and CORS, the backups being armed and recent, a client id that is an
 https URL, a webhook that actually delivers and signs, a token whose audience is the resource it was
 requested for, a message-template override that reaches the delivered mail and can be removed again,
-and an API key that cannot exceed its access and stops working on rotation.
+an API key that cannot exceed its access and stops working on rotation, and an account merge that
+refuses to absorb itself and leaves an audit event.
 
 For the UI, from a machine with Chrome:
 
