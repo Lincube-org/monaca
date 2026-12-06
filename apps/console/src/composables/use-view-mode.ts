@@ -16,10 +16,24 @@ export type ViewMode = "table" | "cards";
  */
 const KEY_PREFIX = "monaca.console.view.";
 
-export function useViewMode(storageKey: string, fallback: ViewMode = "table") {
+/**
+ * The layout a list starts in when the reader has not chosen one.
+ *
+ * A phone starts in cards: the table is still one tap away and scrolls sideways, but a first view
+ * that is cut off at the right edge reads as broken rather than as "there is more to the right".
+ * A desktop starts in the table, which is what it is good at.
+ */
+function defaultMode(): ViewMode {
+  const browser = globalThis as { matchMedia?: (query: string) => { matches: boolean } };
+  if (typeof browser.matchMedia !== "function") return "table";
+  return browser.matchMedia("(max-width: 639px)").matches ? "cards" : "table";
+}
+
+export function useViewMode(storageKey: string, fallback?: ViewMode) {
   const key = KEY_PREFIX + storageKey;
   const stored = typeof localStorage === "undefined" ? null : localStorage.getItem(key);
-  const mode = ref<ViewMode>(stored === "cards" || stored === "table" ? stored : fallback);
+  // An explicit choice always wins; the default only applies to a reader who has not made one.
+  const mode = ref<ViewMode>(stored === "cards" || stored === "table" ? stored : (fallback ?? defaultMode()));
 
   watch(mode, (value) => {
     try {
