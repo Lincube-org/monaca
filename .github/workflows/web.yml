@@ -77,10 +77,15 @@ jobs:
       # A copy-paste or codemod can leave the tail of a closing tag behind, and Vue renders it as
       # visible text ("le>"). Nothing else notices: it compiles, typechecks, and throws nothing.
       - name: no stray tag fragments
+        # `grep`, not `rg`: the runner has no ripgrep, and `if <missing command>` is false, so the
+        # step would pass while checking nothing. A guard that cannot fail is worse than no guard.
         run: |
-          if rg -n '</[A-Za-z][A-Za-z0-9-]*>[a-z]{1,3}>' apps/console/src apps/auth-ui/src packages/ui/src; then
-            echo "::error::a closing tag has leftover characters after it; they render as text"; exit 1
+          if grep -rnE '</[A-Za-z][A-Za-z0-9-]*>[a-z]{1,3}>' \
+               apps/console/src apps/auth-ui/src packages/ui/src; then
+            echo "::error::a closing tag has leftover characters after it; they render as text"
+            exit 1
           fi
+          echo "no stray fragments"
 
       # The native-vs-jose differential test (§10.6) lives in this command; it is skipped
       # with a notice while packages/core has no fetched .node for this runner.
