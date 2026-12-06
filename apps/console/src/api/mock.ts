@@ -352,8 +352,9 @@ class MockStore {
       tenant: TENANT,
       orgs: [{ slug: DEFAULT_ORG, role: "owner" }],
       management: "full",
-      // The mocked console has no sign-in origin to link to; the link is hidden when empty.
-      account_url: "",
+      // A fixture origin: the link is rendered, so a test can assert it exists without a real
+      // deployment behind it.
+      account_url: `https://auth.example.test/account/${TENANT}`,
       roles: this.tenantRoles
         .filter((role) => this.accountRoles.get(admin.id)?.has(role.id) === true)
         .map((role) => ({ id: role.id, name: role.name, permissions: [...role.permissions] })),

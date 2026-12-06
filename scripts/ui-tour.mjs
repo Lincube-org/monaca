@@ -143,6 +143,23 @@ if (!landed.startsWith(BASE)) {
 }
 }
 
+// The console has no way to derive the sign-in origin; the BFF hands it over in the session. If that
+// field goes missing the link disappears and a person has no route to their own password and devices.
+// The link is rendered from the session query, which resolves after the shell paints.
+let accountLink = "";
+for (let i = 0; i < 20; i++) {
+  accountLink = await evalJs(
+    "(() => { const a = [...document.querySelectorAll('aside a')].find((x) => (x.getAttribute('href') || '').includes('/account/')); return a ? a.getAttribute('href') : ''; })()",
+  );
+  if (accountLink) break;
+  await sleep(500);
+}
+if (accountLink) console.log("account centre link:", accountLink);
+else {
+  console.error("no account centre link in the sidebar");
+  process.exit(1);
+}
+
 // --- every page ------------------------------------------------------------------------------
 let bad = 0;
 for (const [name, path] of ROUTES) {
