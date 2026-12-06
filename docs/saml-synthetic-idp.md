@@ -137,6 +137,25 @@ The help text lists `--xml-data`/`--binary-data`; the error message asks for `--
 neither combination encrypts. That is a mismatch in the packaged binary, not something a better
 command line fixes.
 
+### python-xmlsec in a container: closer, not there
+
+`docker run --rm -v /tmp/sp:/w python:3.12-slim` installs `xmlsec 1.3.18` from a wheel without
+building anything — this is the environment to use, since the host's pip is unusable. What was
+learned about its API:
+
+- `encrypted_data_create(node, method, type=..., ns=...)` **does not attach** the node it returns;
+  `enc.getparent()` is `None` until you `node.append(enc)` yourself.
+- `type` must be the URI string `http://www.w3.org/2001/04/xmlenc#Element`, not
+  `xmlsec.EncryptionType.ELEMENT`.
+- `encrypted_key_ensure_cipher_value` does not exist in 1.3.18, so the `EncryptedKey` template has to
+  be completed some other way.
+- With all of the above fixed, `ctx.encrypt_xml(enc, root)` still answers `xmlsec.Error: (1, 'failed to
+  encrypt xml')` — a generic failure, almost certainly because the key manager cannot resolve a
+  transport key: the `KeyInfo` carries no `X509Data`, and adding one by hand did not change the result.
+
+**Next attempt should start there** — with a correct `X509Data` inside `EncryptedKey/KeyInfo`, or by
+letting `xmlsec.template` build the key info instead of assembling it by hand.
+
 The plaintext half is now a probe: `scripts/probes/saml-signin.sh` (3 checks — the IdP registers, the
 assertion is accepted and a code issued, the account is provisioned just in time). It needs
 `openssl` and `xmlsec1` and skips when either is missing, which is why it is not part of the deploy
