@@ -985,6 +985,33 @@ pub async fn patch_user(
     Ok(axum::Json(resource).into_response())
 }
 
+/// `GET /t/{tenant}/scim/v2/Users/{id}` — read one user back.
+///
+/// RFC 7644 §3.4.1 defines this as part of the interface, and the provisioning clients that matter
+/// (Okta, Entra) call it right after a create or a patch to confirm what the server stored. Without
+/// it they saw 405 and retried the create, which turns one user into several.
+pub async fn get_user(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path((slug, id)): Path<(String, String)>,
+) -> Result<axum::Json<Value>, ApiError> {
+    let (tenant, _admin) = scim_admin(&state, &headers, &slug).await?;
+    let account_id = monaca_types::AccountId::parse(&id)
+        .map_err(|_| ApiError::not_found("user"))?;
+    let account = state
+        .store
+        .account_by_id(&tenant, account_id)
+        .await?
+        .ok_or_else(|| ApiError::not_found("user"))?;
+    Ok(axum::Json(user_resource(
+        &monaca_types::AccountId::from_uuid(account.id).to_typed_string(),
+        &account.primary_email,
+        account.display_name.as_str(),
+        account.state == "active",
+        None,
+    )))
+}
+
 /// Read the requested `active` from either a plain body or an `Operations` array.
 fn active_from_patch(body: &Value) -> Option<bool> {
     if let Some(value) = body.get("active").and_then(Value::as_bool) {

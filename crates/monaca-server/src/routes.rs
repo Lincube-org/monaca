@@ -542,8 +542,8 @@ const SURFACE: &[(&str, &[&str], &str)] = &[
     ),
     (
         "/t/{tenant}/scim/v2/Users/{id}",
-        &["patch", "delete"],
-        "SCIM update or deactivate a user",
+        &["get", "patch", "delete"],
+        "SCIM read, update or deactivate a user",
     ),
     (
         "/t/{tenant}/scim/v2/Groups",
@@ -1376,7 +1376,7 @@ pub fn account_routes() -> Router<Arc<AppState>> {
         )
         .route(
             "/t/{tenant}/scim/v2/Users/{id}",
-            patch(crate::scim::patch_user).delete(crate::scim::delete_user),
+            get(crate::scim::get_user).patch(crate::scim::patch_user).delete(crate::scim::delete_user),
         )
         .route(
             "/t/{tenant}/scim/v2/Groups",
