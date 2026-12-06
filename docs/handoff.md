@@ -89,6 +89,17 @@ container (it shares that namespace). A real deployment needs an actual provider
 `/v1/email-connector` — that is the only change required, because everything above the transport
 already worked.
 
+## A `packages/ui` change is not deployed until both apps are
+
+The console and the sign-in app are separate bundles that share one component package. Fixing a
+component and rebuilding only the console leaves the other app running the old code — that is how the
+sign-in page kept 7 unlabelled inputs after the console's were fixed. Whenever `packages/ui` changes:
+
+```bash
+( cd apps/console && bun run build ) && ( cd apps/auth-ui && bun run build )
+# then upload both dist/ trees and extract them into /opt/monaca/web/console and /opt/monaca/web/auth-ui
+```
+
 ## After a deploy, run this
 
 ```
