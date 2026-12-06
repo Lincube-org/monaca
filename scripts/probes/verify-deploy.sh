@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+#
+# Post-deploy verification: one command, one verdict.
+#
+# Deploying and then looking at a health check proves the process started. These three probes prove
+# the product works — a real sign-in through the BFF, a newcomer's whole admission path, and a
+# password reset whose code is read out of the mail the deployment actually sent.
+#
+# Copy the probes directory to the host and run this after every deploy:
+#
+#   bash scripts/probes/verify-deploy.sh
+#
+# Exit code is the count of probe suites that failed, so CI can call it directly.
+set -uo pipefail
+
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+failed=0
+
+run() {
+  local name="$1" script="$2"
+  echo
+  echo "=== $name ==="
+  if [ ! -f "$HERE/$script" ]; then
+    echo "SKIP $script is not here"
+    failed=$((failed + 1))
+    return
+  fi
+  if bash "$HERE/$script" 2>&1 | tail -3; then
+    echo "--- $name OK"
+  else
+    echo "--- $name FAILED"
+    failed=$((failed + 1))
+  fi
+}
+
+# 1. Every endpoint the console renders answers for a signed-in operator.
+run "console sweep" console-api-sweep.sh
+# 2. A new account can be created, admitted, and is refused until a role is granted.
+run "newcomer onboarding" newcomer-onboarding.sh
+# 3. Forgot password delivers a code, and the code changes the password.
+run "password reset" password-reset.sh
+
+echo
+if [ "$failed" -eq 0 ]; then
+  echo "DEPLOY VERIFIED"
+else
+  echo "DEPLOY FAILED: $failed suite(s)"
+fi
+exit "$failed"

@@ -88,3 +88,17 @@ authentication, stores it in the container's ephemeral filesystem, and dies with
 container (it shares that namespace). A real deployment needs an actual provider in
 `/v1/email-connector` — that is the only change required, because everything above the transport
 already worked.
+
+## After a deploy, run this
+
+```
+bash scripts/probes/verify-deploy.sh
+```
+
+It runs three suites and prints one verdict (45 checks): the console's whole data path through the
+BFF, a newcomer from created to allowed, and a password reset whose code is read out of the mail
+the deployment actually sent. Copy `scripts/probes/` to the host first; the runner expects its
+siblings beside it.
+
+A health check answers "did the process start". This answers "does the product work", which is the
+question a deploy is actually judged on.
