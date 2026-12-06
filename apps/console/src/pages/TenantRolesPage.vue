@@ -10,12 +10,6 @@ import {
   Input,
   Label,
   ScopeBadge,
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
   toast,
 } from "@monaca/ui";
 import { Plus, RefreshCw } from "lucide-vue-next";
@@ -23,6 +17,8 @@ import { computed, ref, watch } from "vue";
 
 import { describeError } from "@/api/contract";
 import type { TenantRole } from "@/api/types";
+import DataView from "@/components/DataView.vue";
+import type { DataColumn } from "@/components/data-view";
 import PageHeader from "@/components/PageHeader.vue";
 import QueryBoundary from "@/components/QueryBoundary.vue";
 import { t } from "@/i18n";
@@ -197,6 +193,12 @@ function formatDate(at: string): string {
   const parsed = new Date(at);
   return Number.isNaN(parsed.getTime()) ? at : parsed.toISOString().slice(0, 10);
 }
+const columns: DataColumn[] = [
+  { key: "name", label: t("tenantRoles.name"), primary: true, cellClass: "max-w-[300px]" },
+  { key: "permissions", label: t("tenantRoles.permissions") },
+  { key: "created", label: t("tenantRoles.created") },
+  { key: "actions", label: "", cards: false },
+];
 </script>
 
 <template>
@@ -233,56 +235,31 @@ function formatDate(at: string): string {
         </Button>
       </template>
 
-      <Table>
-        <TableHeader>
-          <TableRow class="hover:bg-transparent">
-            <TableHead>{{ t('tenantRoles.name') }}</TableHead>
-            <TableHead>{{ t('tenantRoles.permissions') }}</TableHead>
-            <TableHead>{{ t('tenantRoles.created') }}</TableHead>
-            <TableHead class="w-[1%]" />
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          <TableRow v-for="role in rows" :key="role.id">
-            <TableCell class="max-w-[300px]">
-              <span class="block truncate font-medium text-ink">{{ role.name }}</span>
-              <span class="mt-0.5 block truncate text-[11.5px] text-ink-faint">
-                {{ role.description || t('tenantRoles.noDescription') }}
-              </span>
-            </TableCell>
-            <TableCell>
-              <span v-if="role.permissions.length > 0" class="flex flex-wrap gap-1">
-                <ScopeBadge v-for="permission in role.permissions" :key="permission" :scope="permission" />
-              </span>
-              <span v-else class="text-[11.5px] text-ink-faint">{{ t('tenantRoles.noPermissions') }}</span>
-            </TableCell>
-            <TableCell class="mono-data whitespace-nowrap text-[11.5px] text-ink-faint">
-              {{ formatDate(role.created_at) }}
-            </TableCell>
-            <TableCell>
-              <div class="flex justify-end gap-1.5">
-                <Button
-                  variant="secondary"
-                  size="xs"
-                  :disabled="!canAdmin"
-                  @click="openEdit(role)"
-                >
-                  {{ t('common.edit') }}
-                </Button>
-                <Button
-                  variant="secondary"
-                  size="xs"
-                  class="text-ink-muted hover:text-deny"
-                  :disabled="!canAdmin || deleteRole.isPending.value"
-                  @click="openDelete(role)"
-                >
-                  {{ t('tenantRoles.delete') }}
-                </Button>
-              </div>
-            </TableCell>
-          </TableRow>
-        </TableBody>
-      </Table>
+      <DataView :columns="columns" :rows="rows" row-key="id" storage-key="tenant-roles">
+        <template #cell-name="{ row: role }">
+          <span class="block truncate font-medium text-ink">{{ role.name }}</span>
+          <span class="mt-0.5 block truncate text-[11.5px] text-ink-faint">{{ role.description || t('tenantRoles.noDescription') }}</span>
+        </template>
+        <template #cell-permissions="{ row: role }">
+          <span v-if="role.permissions.length > 0" class="flex flex-wrap gap-1">
+            <ScopeBadge v-for="permission in role.permissions" :key="permission" :scope="permission" />
+          </span>
+          <span v-else class="text-[11.5px] text-ink-faint">{{ t('tenantRoles.noPermissions') }}</span>
+        </template>
+        <template #cell-created="{ row: role }">
+          <span class="mono-data whitespace-nowrap text-[11.5px] text-ink-faint">{{ formatDate(role.created_at) }}</span>
+        </template>
+        <template #cell-actions="{ row: role }">
+          <div class="flex flex-wrap justify-end gap-1.5">
+            <Button variant="secondary" size="xs" :disabled="!canAdmin" @click="openEdit(role)">{{ t('common.edit') }}</Button>
+            <Button variant="secondary" size="xs" class="text-ink-muted hover:text-deny" :disabled="!canAdmin || deleteRole.isPending.value" @click="openDelete(role)">{{ t('tenantRoles.delete') }}</Button>
+          </div>
+        </template>
+        <template #card-actions="{ row: role }">
+          <Button variant="secondary" size="xs" :disabled="!canAdmin" @click="openEdit(role)">{{ t('common.edit') }}</Button>
+          <Button variant="secondary" size="xs" class="text-ink-muted hover:text-deny" :disabled="!canAdmin" @click="openDelete(role)">{{ t('tenantRoles.delete') }}</Button>
+        </template>
+      </DataView>
     </QueryBoundary>
 
     <Dialog v-model:open="createOpen">

@@ -10,12 +10,6 @@ import {
   Input,
   Label,
   ScopeBadge,
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
   toast,
 } from "@monaca/ui";
 import { Plus, RefreshCw } from "lucide-vue-next";
@@ -23,6 +17,8 @@ import { computed, ref, watch } from "vue";
 
 import { describeError } from "@/api/contract";
 import type { ApiResource } from "@/api/types";
+import DataView from "@/components/DataView.vue";
+import type { DataColumn } from "@/components/data-view";
 import PageHeader from "@/components/PageHeader.vue";
 import QueryBoundary from "@/components/QueryBoundary.vue";
 import { t } from "@/i18n";
@@ -167,6 +163,12 @@ function formatDate(at: string): string {
   const parsed = new Date(at);
   return Number.isNaN(parsed.getTime()) ? at : parsed.toISOString().slice(0, 10);
 }
+const columns: DataColumn[] = [
+  { key: "name", label: t("resources.name"), primary: true, cellClass: "max-w-[320px]" },
+  { key: "scopes", label: t("resources.scopes") },
+  { key: "created", label: t("resources.created") },
+  { key: "actions", label: "", cards: false },
+];
 </script>
 
 <template>
@@ -203,51 +205,31 @@ function formatDate(at: string): string {
         </Button>
       </template>
 
-      <Table>
-        <TableHeader>
-          <TableRow class="hover:bg-transparent">
-            <TableHead>{{ t('resources.name') }}</TableHead>
-            <TableHead>{{ t('resources.scopes') }}</TableHead>
-            <TableHead>{{ t('resources.created') }}</TableHead>
-            <TableHead class="w-[1%]" />
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          <TableRow v-for="resource in rows" :key="resource.id">
-            <TableCell class="max-w-[320px]">
-              <span class="block truncate font-medium text-ink">{{ resource.name }}</span>
-              <span class="mono-data mt-0.5 block truncate text-[11px] text-ink-faint">
-                {{ resource.identifier }}
-              </span>
-            </TableCell>
-            <TableCell>
-              <span v-if="resource.scopes.length > 0" class="flex flex-wrap gap-1">
-                <ScopeBadge v-for="scope in resource.scopes" :key="scope" :scope="scope" />
-              </span>
-              <span v-else class="text-[11.5px] text-ink-faint">{{ t('resources.noScopes') }}</span>
-            </TableCell>
-            <TableCell class="mono-data whitespace-nowrap text-[11.5px] text-ink-faint">
-              {{ formatDate(resource.created_at) }}
-            </TableCell>
-            <TableCell>
-              <div class="flex justify-end gap-1.5">
-                <Button variant="secondary" size="xs" @click="openEdit(resource)">
-                  {{ t('resources.edit') }}
-                </Button>
-                <Button
-                  variant="secondary"
-                  size="xs"
-                  class="text-ink-muted hover:text-deny"
-                  :disabled="deleteResource.isPending.value"
-                  @click="openDelete(resource)"
-                >
-                  {{ t('resources.delete') }}
-                </Button>
-              </div>
-            </TableCell>
-          </TableRow>
-        </TableBody>
-      </Table>
+      <DataView :columns="columns" :rows="rows" row-key="id" storage-key="resources">
+        <template #cell-name="{ row: resource }">
+          <span class="block truncate font-medium text-ink">{{ resource.name }}</span>
+          <span class="mono-data mt-0.5 block truncate text-[11px] text-ink-faint">{{ resource.identifier }}</span>
+        </template>
+        <template #cell-scopes="{ row: resource }">
+          <span v-if="resource.scopes.length > 0" class="flex flex-wrap gap-1">
+            <ScopeBadge v-for="scope in resource.scopes" :key="scope" :scope="scope" />
+          </span>
+          <span v-else class="text-[11.5px] text-ink-faint">{{ t('resources.noScopes') }}</span>
+        </template>
+        <template #cell-created="{ row: resource }">
+          <span class="mono-data whitespace-nowrap text-[11.5px] text-ink-faint">{{ formatDate(resource.created_at) }}</span>
+        </template>
+        <template #cell-actions="{ row: resource }">
+          <div class="flex flex-wrap justify-end gap-1.5">
+            <Button variant="secondary" size="xs" @click="openEdit(resource)">{{ t('resources.edit') }}</Button>
+            <Button variant="secondary" size="xs" class="text-ink-muted hover:text-deny" :disabled="deleteResource.isPending.value" @click="openDelete(resource)">{{ t('resources.delete') }}</Button>
+          </div>
+        </template>
+        <template #card-actions="{ row: resource }">
+          <Button variant="secondary" size="xs" @click="openEdit(resource)">{{ t('resources.edit') }}</Button>
+          <Button variant="secondary" size="xs" class="text-ink-muted hover:text-deny" @click="openDelete(resource)">{{ t('resources.delete') }}</Button>
+        </template>
+      </DataView>
     </QueryBoundary>
 
     <Dialog v-model:open="formOpen">
