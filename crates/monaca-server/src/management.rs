@@ -3083,6 +3083,31 @@ pub async fn list_agents(
     Ok(Json(json!({ "items": items, "next": null })))
 }
 
+/// `GET /v1/orgs/{org}/agents/{agent}` — one agent, with its keys.
+///
+/// The console reads this back after registering a key (the POST answers with the key, not the
+/// agent). Without the route that re-read was a 404, so every key registration looked like a
+/// failure even though the key had been stored.
+pub async fn get_agent(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path((org, agent)): Path<(String, String)>,
+) -> Result<Json<Value>, ApiError> {
+    let (tenant, _) = authorize_admin_read(&state, &headers).await?;
+    let org = state.store.org_by_slug(&tenant, &org).await?;
+    let ctx = org.ctx(&tenant);
+    let agent_id = AgentId::parse(&agent)
+        .map_err(|_| ApiError::problem(kinds::INVALID_REQUEST, "not an agent id"))?;
+    let mut tx = state.store.begin_org(&ctx).await?;
+    let Some(row) = state.store.agent(&mut *tx, agent_id).await? else {
+        tx.rollback().await?;
+        return Err(ApiError::not_found("agent"));
+    };
+    let keys = state.store.agent_keys(&mut *tx, agent_id).await?;
+    tx.rollback().await?;
+    Ok(Json(agent_json(&org, &row, &keys)))
+}
+
 /// `POST /v1/orgs/{org}/agents`.
 pub async fn create_agent(
     State(state): State<Arc<AppState>>,
