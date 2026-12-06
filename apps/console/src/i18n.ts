@@ -69,6 +69,7 @@ export const messages = {
     signOutFailed: "Could not sign out",
     noManagement:
       "Your account holds no management role in this tenant, so every list will look empty. Ask an administrator to assign one.",
+    noManagementAction: "See who can assign it",
     reauthNeeded: "Your session expired",
     reauthHint: "Sign in again to keep working.",
     signIn: "Sign in",

@@ -329,6 +329,9 @@ onMounted(apply);
           role="status"
         >
           {{ t("session.noManagement") }}
+          <RouterLink :to="{ name: 'users' }" class="ml-1 underline underline-offset-2 hover:text-ink">
+            {{ t("session.noManagementAction") }}
+          </RouterLink>
         </p>
 
         <!-- The phone's bar needs room underneath, or the last card hides behind it. -->

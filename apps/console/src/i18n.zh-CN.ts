@@ -62,6 +62,7 @@ export const zhCN = {
     signOutFailed: "退出登录失败",
     noManagement:
       "你的账号在本租户内没有任何管理角色，所以每个列表都会是空的。请联系管理员分配角色。",
+    noManagementAction: "查看谁可以分配",
     reauthNeeded: "会话已过期",
     reauthHint: "请重新登录后继续。",
     signIn: "登录",
