@@ -57,6 +57,14 @@ const canWrite = computed(() => canWriteManagement(managementTier.value));
 const scope = ref<AuditScope>("org");
 const action = ref("");
 
+/**
+ * The 64 action codes as sentences. The chain keeps the machine name, and the console shows what it
+ * means; the raw code stays in the row's title so it is still copyable for a support ticket.
+ */
+const actionLabels = computed(() =>
+  Object.fromEntries(M0_ACTIONS.map((code) => [code, t(`audit.actions.${code.replace(/\./g, "_")}` as never)])),
+);
+
 const tenantDraft = ref<TenantAuditFilterDraft>({ ...EMPTY_TENANT_AUDIT_FILTERS });
 const appliedTenantQuery = ref<ListTenantAuditQuery>({ limit: PAGE_SIZE });
 const filterError = ref<string | null>(null);
@@ -361,6 +369,7 @@ function refresh(): void {
       :on-retry="() => activeFirstPage.refetch()"
     >
       <AuditTimeline
+        :action-labels="actionLabels"
         :events="events"
         :integrity="scope === 'org' ? verify.data.value : undefined"
         :filtered="isFiltered"

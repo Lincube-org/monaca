@@ -36,6 +36,12 @@ const props = withDefaults(
     filtered?: boolean;
     class?: HTMLAttributes["class"];
     labels?: Partial<Record<keyof typeof defaultLabels, string>>;
+    /**
+     * Human wording per action code. The chain stores what happened as a machine name, and a trail
+     * nobody can read is a trail nobody checks; an unknown code falls back to itself so a new
+     * action is visible rather than silently blank.
+     */
+    actionLabels?: Record<string, string>;
   }>(),
   { filtered: false },
 );
@@ -59,6 +65,10 @@ const defaultLabels = {
 } as const;
 
 const text = computed(() => ({ ...defaultLabels, ...props.labels }));
+
+function actionText(action: string): string {
+  return props.actionLabels?.[action] ?? action;
+}
 const expanded = ref<string | null>(null);
 
 interface Row {
@@ -180,7 +190,7 @@ const decisionClass: Record<AuditEvent["decision"], string> = {
                     :class="expanded === row.event.id ? 'rotate-90' : ''"
                     aria-hidden="true"
                   />
-                  <span class="mono-data text-[12.5px] font-medium text-ink">{{ row.event.action }}</span>
+                  <span class="text-[12.5px] font-medium text-ink" :title="row.event.action">{{ actionText(row.event.action) }}</span>
                   <span class="text-[12.5px] text-ink-muted">{{ subjectLabel(row.event.subject) }}</span>
                 </button>
 
