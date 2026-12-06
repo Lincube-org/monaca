@@ -1143,7 +1143,7 @@ function formatStamp(at: string): string {
                   </span>
                 </label>
 
-                <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div class="grid grid-cols-2 gap-3">
                   <div class="flex flex-col gap-1.5">
                     <Label for="username-min-length">{{ t('signInExperience.usernameMin') }}</Label>
                     <Input
@@ -1663,7 +1663,7 @@ function formatStamp(at: string): string {
               <CardTitle>{{ t('signInExperience.sessions') }}</CardTitle>
               <CardDescription>{{ t('signInExperience.sessionsHint') }}</CardDescription>
             </CardHeader>
-            <CardContent class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <CardContent class="grid grid-cols-2 gap-3">
               <div class="flex flex-col gap-1.5">
                 <Label for="session-ttl">{{ t('signInExperience.sessionTtl') }}</Label>
                 <Input
@@ -1859,7 +1859,7 @@ function formatStamp(at: string): string {
 
               <Separator />
 
-              <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div class="grid grid-cols-2 gap-3">
                 <div class="flex flex-col gap-1.5">
                   <Label for="lockout-threshold">{{ t('signInExperience.lockoutThreshold') }}</Label>
                   <Input
