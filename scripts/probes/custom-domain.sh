@@ -18,9 +18,15 @@ fail=0
 ok() { pass=$((pass + 1)); echo "PASS $1"; }
 no() { fail=$((fail + 1)); echo "FAIL $1"; }
 
+# Deleting rather than revoking is the difference between a probe that leaves the tenant as it found
+# it and one that leaves a growing list of dead hostnames behind: revoking keeps the row, and the
+# console's domain section shows every row.
 cleanup() {
-  [ -n "${HOST_NAME:-}" ] && curl -s -o /dev/null -X POST "$B/v1/tenant-domains/$HOST_NAME/revoke" \
-    -H "authorization: Bearer $AT" 2>/dev/null || true
+  for host in "${HOST_NAME:-}" "${UPPER_HOST:-}"; do
+    [ -z "$host" ] && continue
+    curl -s -o /dev/null -X POST "$B/v1/tenant-domains/$host/revoke" -H "authorization: Bearer $AT" 2>/dev/null || true
+    curl -s -o /dev/null -X DELETE "$B/v1/tenant-domains/$host" -H "authorization: Bearer $AT" 2>/dev/null || true
+  done
   rm -f /tmp/cd_*.json
 }
 trap cleanup EXIT
@@ -74,20 +80,27 @@ grep -q 'MONACA_DOMAIN' /tmp/cd_dup.json && [ "$C" = "409" ] &&
   ok "a hostname already taken is refused (409)" || no "duplicate -> $C"
 
 # 6. Case is normalised: DNS is case-insensitive and the stored name has to be too.
-UPPER="UPPER-$RANDOM.probe-domain.test"
+UPPER_HOST="upper-$RANDOM.probe-domain.test"
+UPPER="$(echo "$UPPER_HOST" | tr 'a-z' 'A-Z')"
 C=$(curl -s -o /tmp/cd_upper.json -w '%{http_code}' -X POST "$B/v1/tenant-domains" \
   -H "authorization: Bearer $AT" -H 'content-type: application/json' -d "{\"domain\":\"$UPPER\"}")
 STORED=$(python3 -c 'import json;print(json.load(open("/tmp/cd_upper.json")).get("host",""))' 2>/dev/null)
-[ "$C" = "201" ] && [ "$STORED" = "$(echo "$UPPER" | tr 'A-Z' 'a-z')" ] &&
+[ "$C" = "201" ] && [ "$STORED" = "$UPPER_HOST" ] &&
   ok "an uppercase name is stored lowercased" || no "case: $C -> $STORED"
-curl -s -o /dev/null -X POST "$B/v1/tenant-domains/$STORED/revoke" -H "authorization: Bearer $AT" 2>/dev/null || true
 
-# 7. Revoking leaves it unusable.
+# 7. Revoking moves it out of use, and a revoked binding can then be deleted.
 C=$(curl -s -o /tmp/cd_rev.json -w '%{http_code}' -X POST "$B/v1/tenant-domains/$HOST_NAME/revoke" \
   -H "authorization: Bearer $AT")
 REVOKED=$(python3 -c 'import json;print(json.load(open("/tmp/cd_rev.json")).get("state",""))' 2>/dev/null)
 [ "$C" = "200" ] && [ "$REVOKED" = "revoked" ] && ok "revoking moves it out of use" || no "revoke -> $C $REVOKED"
+C=$(curl -s -o /dev/null -w '%{http_code}' -X DELETE "$B/v1/tenant-domains/$HOST_NAME" -H "authorization: Bearer $AT")
+[ "$C" = "204" ] && ok "a revoked binding can be deleted" || no "delete -> $C"
+C=$(curl -s -o /dev/null -w '%{http_code}' -X DELETE "$B/v1/tenant-domains/$HOST_NAME" -H "authorization: Bearer $AT")
+[ "$C" = "404" ] && ok "deleting it again is a 404" || no "second delete -> $C"
 HOST_NAME=""
+C=$(curl -s -o /dev/null -w '%{http_code}' -X DELETE "$B/v1/tenant-domains/$UPPER_HOST" -H "authorization: Bearer $AT")
+[ "$C" = "204" ] && ok "the uppercase binding deletes too" || no "upper delete -> $C"
+UPPER_HOST=""
 
 echo "PASS=$pass FAIL=$fail"
 [ "$fail" -eq 0 ]
