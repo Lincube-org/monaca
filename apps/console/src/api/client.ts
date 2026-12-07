@@ -38,6 +38,9 @@ import type {
   DeliveryConnector,
   EmailTemplate,
   Grant,
+  ApiKey,
+  CreatedApiKey,
+  CreateApiKeyRequest,
   LdapConnector,
   ListAccountsQuery,
   ListAuditQuery,
@@ -493,6 +496,18 @@ export const httpApi: MonacaApi = {
   deleteTenantDomain(host: string): Promise<void> {
     return request<void>("/tenant-domains/" + encodeURIComponent(host), { method: "DELETE" });
   },
+  listApiKeys(): Promise<Page<ApiKey>> {
+    return request<Page<ApiKey>>("/api-keys");
+  },
+
+  createApiKey(body: CreateApiKeyRequest): Promise<CreatedApiKey> {
+    return request<CreatedApiKey>("/api-keys", { method: "POST", body: JSON.stringify(body) });
+  },
+
+  revokeApiKey(key: string): Promise<void> {
+    return request<void>(`/api-keys/${encodeURIComponent(key)}`, { method: "DELETE" });
+  },
+
   listLdapConnectors(): Promise<Page<LdapConnector>> {
     return request<Page<LdapConnector>>("/ldap-connectors");
   },

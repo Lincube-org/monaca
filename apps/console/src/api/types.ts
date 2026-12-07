@@ -453,6 +453,42 @@ export interface Webhook {
 export type CreatedWebhook = Webhook & { secret: string };
 
 /**
+ * A machine credential for the management API (`/v1/api-keys`).
+ *
+ * These are what a SCIM client or an automation script authenticates with. The secret is shown once
+ * at creation and never again: the list carries `key_id` (the public half) and no secret, which is
+ * why the console offers a one-time reveal instead of a column.
+ */
+export interface ApiKey {
+  /** `akey_…` — the row, used for revoke and rotate. */
+  id: string;
+  /** The suffix that appears inside the secret. */
+  key_id: string;
+  name: string;
+  account_id: string | null;
+  scopes: string[];
+  /** `read`, `write` or `full`. */
+  access: "read" | "write" | "full";
+  expires_at: string | number | null;
+  last_used_at: string | number | null;
+  revoked_at: string | number | null;
+  created_at: string | number;
+  active: boolean;
+}
+
+/** A creation response carries the secret, once. */
+export type CreatedApiKey = ApiKey & { key: string };
+
+/** The body of `POST /v1/api-keys`. */
+export interface CreateApiKeyRequest {
+  name: string;
+  scopes: string[];
+  /** Defaults to `read` — the least privilege that is still useful. */
+  access?: "read" | "write" | "full";
+  expires_in_days?: number;
+}
+
+/**
  * An LDAP / AD directory that this tenant signs users in against (ADR-0008).
  *
  * The connector does one thing: it binds as the user with the password they typed, at the DN a

@@ -37,6 +37,9 @@ import type {
   DeliveryConnector,
   EmailTemplate,
   Grant,
+  ApiKey,
+  CreatedApiKey,
+  CreateApiKeyRequest,
   LdapConnector,
   ListAccountsQuery,
   ListAuditQuery,
@@ -237,6 +240,10 @@ export interface MonacaApi {
   createTenantDomain(body: CreateTenantDomainRequest): Promise<TenantDomain>;
   tenantDomainAction(host: string, action: TenantDomainAction): Promise<TenantDomain>;
   deleteTenantDomain(host: string): Promise<void>;
+  listApiKeys(): Promise<Page<ApiKey>>;
+  createApiKey(body: CreateApiKeyRequest): Promise<CreatedApiKey>;
+  revokeApiKey(key: string): Promise<void>;
+
   listLdapConnectors(): Promise<Page<LdapConnector>>;
   createLdapConnector(body: CreateLdapConnectorRequest): Promise<LdapConnector>;
   updateLdapConnector(connector: string, body: Partial<CreateLdapConnectorRequest>): Promise<LdapConnector>;

@@ -8,6 +8,9 @@ import { newId } from "@/lib/typed-id";
 
 import { ApiError, type MonacaApi } from "./contract";
 import type {
+  ApiKey,
+  CreatedApiKey,
+  CreateApiKeyRequest,
   CreateLdapConnectorRequest,
   CreateTenantDomainRequest,
   LdapConnector,
@@ -184,6 +187,8 @@ class MockStore {
    * one — the real server seals it and never lists it, which the page honours by hiding it.
    */
   private webhooks: (Webhook & { secret: string })[] = [];
+  /** Machine credentials; a creation returns the secret once and the list never does. */
+  private apiKeys: CreatedApiKey[] = [];
   /** One seeded directory so the settings section is never empty in the mocked tour. */
   private ldapConnectors: LdapConnector[] = [
     {
@@ -2410,6 +2415,41 @@ class MockStore {
    * The mock keeps one seeded connector and refuses to hand back the bind password, exactly as the
    * server does — the page has to work with `has_bind_password` alone.
    */
+  /** Machine credentials kept in memory; the secret is returned once, as the server does. */
+  listApiKeys(): Page<ApiKey> {
+    return { items: this.apiKeys.map(({ key: _secret, ...row }) => ({ ...row })), next: null };
+  }
+
+  async createApiKey(body: CreateApiKeyRequest): Promise<CreatedApiKey> {
+    if (!body.name.trim()) throw new ApiError("name is required", { status: 400 });
+    if (body.scopes.length === 0) throw new ApiError("at least one scope is required", { status: 400 });
+    const row = {
+      id: newId("akey"),
+      key_id: newId("key"),
+      name: body.name.trim(),
+      account_id: null,
+      scopes: [...body.scopes],
+      access: body.access ?? ("read" as const),
+      expires_at: body.expires_in_days
+        ? new Date(Date.now() + body.expires_in_days * 86_400_000).toISOString()
+        : null,
+      last_used_at: null,
+      revoked_at: null,
+      created_at: new Date().toISOString(),
+      active: true,
+    };
+    const secret = "mon_" + row.key_id;
+    this.apiKeys.push({ ...row, key: secret });
+    return { ...row, key: secret };
+  }
+
+  async revokeApiKey(key: string): Promise<void> {
+    const row = this.apiKeys.find((item) => item.id === key);
+    if (!row) throw new ApiError("key not found", { status: 404 });
+    row.active = false;
+    row.revoked_at = new Date().toISOString();
+  }
+
   listLdapConnectors(): Page<LdapConnector> {
     return { items: this.ldapConnectors.map((row) => ({ ...row })), next: null };
   }
@@ -3988,6 +4028,18 @@ export const mockApi: MonacaApi = {
   },
   async deleteTenantDomain(host: string) {
     return store.deleteTenantDomain(host);
+  },
+  async listApiKeys() {
+    await delay();
+    return store.listApiKeys();
+  },
+  async createApiKey(body) {
+    await delay();
+    return store.createApiKey(body);
+  },
+  async revokeApiKey(key) {
+    await delay();
+    return store.revokeApiKey(key);
   },
   async listLdapConnectors() {
     await delay();

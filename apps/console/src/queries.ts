@@ -27,6 +27,9 @@ import type {
   CreateGrantRequest,
   CreateOrganizationRequest,
   CreateOrgInvitationRequest,
+  ApiKey,
+  CreatedApiKey,
+  CreateApiKeyRequest,
   CreateLdapConnectorRequest,
   CreateOrgRoleRequest,
   CreateSsoConnectorRequest,
@@ -160,6 +163,42 @@ export function useTenantDomainAction() {
     },
   });
 }
+/**
+ * Machine credentials.
+ *
+ * Creating one returns the secret exactly once, so the mutation's result is what the page reveals;
+ * it is never refetched, because a refetch would carry an empty one and look like a bug.
+ */
+export function useApiKeys(): UseQueryReturnType<Page<ApiKey>, Error> {
+  return useQuery({
+    queryKey: ["api-keys"],
+    queryFn: () => api.listApiKeys(),
+    staleTime: STALE.slow,
+  });
+}
+
+export function useCreateApiKey() {
+  const client = useQueryClient();
+  return useMutation<CreatedApiKey, Error, CreateApiKeyRequest>({
+    mutationFn: (body) => api.createApiKey(body),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: ["api-keys"] });
+      invalidateTenantAudit(client);
+    },
+  });
+}
+
+export function useRevokeApiKey() {
+  const client = useQueryClient();
+  return useMutation<void, Error, string>({
+    mutationFn: (key) => api.revokeApiKey(key),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: ["api-keys"] });
+      invalidateTenantAudit(client);
+    },
+  });
+}
+
 /**
  * LDAP / AD connectors.
  *
