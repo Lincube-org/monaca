@@ -36,15 +36,23 @@ pub struct AuditBody {
 /// fingerprint. Pinning that fingerprint keeps the shared secret as a second gate instead of
 /// replacing it, so a leaked secret alone no longer opens the write surface.
 fn require_client_cert(state: &Arc<AppState>, headers: &HeaderMap) -> Result<(), ApiError> {
-    let pinned = &state.config.internal_client_cert_sha256;
+    let presented = headers
+        .get("x-client-cert-sha256")
+        .and_then(|value| value.to_str().ok());
+    check_pinned_cert(&state.config.internal_client_cert_sha256, presented)
+}
+
+/// The decision itself, separated from the state so it can be tested without one.
+///
+/// An empty pin list means "not configured", which is the documented development default: the shared
+/// secret is then the only gate. Once a fingerprint is pinned, a request that presents none, or one
+/// that is not in the list, is refused — the comparison is case-insensitive because fingerprints are
+/// written in both cases by the tooling that produces them.
+fn check_pinned_cert(pinned: &[String], presented: Option<&str>) -> Result<(), ApiError> {
     if pinned.is_empty() {
         return Ok(());
     }
-    let presented = headers
-        .get("x-client-cert-sha256")
-        .and_then(|value| value.to_str().ok())
-        .map(|value| value.trim().to_ascii_lowercase())
-        .unwrap_or_default();
+    let presented = presented.map(|value| value.trim().to_ascii_lowercase()).unwrap_or_default();
     if presented.is_empty() {
         return Err(ApiError::problem(
             kinds::UNAUTHORIZED,
@@ -258,4 +266,53 @@ pub async fn health(
         .await
         .map_err(ApiError::internal)?;
     Ok(Json(json!({ "status": "ok", "db": "ok" })))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::check_pinned_cert;
+
+    const PIN: &str = "00aa11bb22cc33dd44ee55ff6677889900aa11bb22cc33dd44ee55ff66778899";
+
+    fn pinned() -> Vec<String> {
+        vec![PIN.to_owned()]
+    }
+
+    /// The documented default: nothing pinned, so the shared secret is the only gate.
+    #[test]
+    fn an_unconfigured_pin_list_allows_everything() {
+        assert!(check_pinned_cert(&[], None).is_ok());
+        assert!(check_pinned_cert(&[], Some("whatever")).is_ok());
+    }
+
+    /// A pinned deployment refuses a request that carries no fingerprint — a leaked secret alone
+    /// must not be enough, which is the whole point of R11-05.
+    #[test]
+    fn a_pinned_deployment_refuses_a_missing_fingerprint() {
+        assert!(check_pinned_cert(&pinned(), None).is_err());
+        assert!(check_pinned_cert(&pinned(), Some("   ")).is_err());
+    }
+
+    #[test]
+    fn a_pinned_deployment_accepts_its_own_fingerprint_in_either_case() {
+        assert!(check_pinned_cert(&pinned(), Some(PIN)).is_ok());
+        assert!(check_pinned_cert(&pinned(), Some(&PIN.to_uppercase())).is_ok());
+        assert!(check_pinned_cert(&pinned(), Some(&format!("  {PIN}  "))).is_ok());
+    }
+
+    #[test]
+    fn a_pinned_deployment_refuses_another_fingerprint() {
+        let other = "11".repeat(32);
+        assert!(check_pinned_cert(&pinned(), Some(&other)).is_err());
+    }
+
+    /// Two fingerprints are allowed because a rotation has to overlap: the old certificate must
+    /// keep working while the new one is rolled out.
+    #[test]
+    fn either_of_two_pinned_fingerprints_opens_the_surface() {
+        let second = "22".repeat(32);
+        let both = vec![PIN.to_owned(), second.clone()];
+        assert!(check_pinned_cert(&both, Some(PIN)).is_ok());
+        assert!(check_pinned_cert(&both, Some(&second)).is_ok());
+    }
 }
