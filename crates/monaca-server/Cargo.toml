@@ -43,7 +43,12 @@ hex = { workspace = true }
 hmac = { workspace = true }
 data-encoding = { workspace = true }
 rand_core = { workspace = true }
-risaml = { version = "0.7", default-features = false, features = ["crypto-rustcrypto"] }
+# `crypto-legacy-rsa-decryption` is what lets an assertion whose session key was RSA-OAEP
+# transported be decrypted at all. It is compiled in here and permitted at runtime only for a SAML
+# connector whose operator opted in (R4-04, ADR 0013): the library refuses by default because
+# RustCrypto's RSA carries RUSTSEC-2023-0071's timing risk, and that trade-off belongs to whoever
+# turns the connector on.
+risaml = { version = "0.7", default-features = false, features = ["crypto-rustcrypto", "crypto-legacy-rsa-decryption"] }
 quick-xml = "0.41"
 hickory-resolver = { version = "0.25", default-features = false, features = ["tokio", "system-config"] }
 
