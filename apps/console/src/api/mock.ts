@@ -3318,6 +3318,16 @@ class MockStore {
     return { items: this.agents.map(cloneAgent), next: null };
   }
 
+  async updateAgent(agentId: string, state: "active" | "disabled"): Promise<Agent> {
+    const agent = this.agents.find((row) => row.id === agentId);
+    if (!agent) throw new ApiError("agent not found", { status: 404 });
+    if (state !== "active" && state !== "disabled") {
+      throw new ApiError("state must be active or disabled", { status: 400 });
+    }
+    agent.state = state;
+    return cloneAgent(agent);
+  }
+
   async createAgent(body: CreateAgentRequest): Promise<Agent> {
     if (this.agents.some((agent) => agent.name === body.name)) {
       throw new ApiError(`An agent named ${body.name} already exists`, {
@@ -4475,6 +4485,10 @@ export const mockApi: MonacaApi = {
   async unassignMemberRole(_org, accountId, roleId) {
     await delay();
     return store.unassignMemberRole(accountId, roleId);
+  },
+  async updateAgent(_org, agentId, state) {
+    await delay();
+    return store.updateAgent(agentId, state);
   },
   async listAgents() {
     await delay();

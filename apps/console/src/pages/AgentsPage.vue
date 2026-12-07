@@ -45,7 +45,14 @@ import {
 } from "@/composables/use-agent-key";
 import { t } from "@/i18n";
 import { useCanWrite } from "@/composables/use-can-write";
-import { useAgents, useCreateAgent, useMembers, useRegisterAgentKey, useRevokeAgentKey } from "@/queries";
+import {
+  useAgents,
+  useCreateAgent,
+  useMembers,
+  useRegisterAgentKey,
+  useRevokeAgentKey,
+  useUpdateAgent,
+} from "@/queries";
 import { useUiStore } from "@/stores/ui";
 
 /**
@@ -67,6 +74,7 @@ const canWrite = useCanWrite();
 const org = computed(() => ui.org);
 
 const agents = useAgents(org);
+const updateAgent = useUpdateAgent(org);
 const members = useMembers(org);
 const createAgent = useCreateAgent(org);
 const registerKey = useRegisterAgentKey(org);
@@ -218,6 +226,26 @@ async function confirmRevoke(): Promise<void> {
   }
 }
 
+/**
+ * Pause or resume an agent.
+ *
+ * The button says what it does rather than "delete", because there is no delete: an agent owns its
+ * keys, its grants and its audit history, and `disabled` is the state that stops a token being
+ * minted through it.
+ */
+async function toggleState(agent: Agent): Promise<void> {
+  const next = agent.state === "active" ? "disabled" : "active";
+  try {
+    await updateAgent.mutateAsync({ agentId: agent.id, state: next });
+    toast({
+      title: next === "disabled" ? t("agents.pausedToast", { name: agent.name }) : t("agents.resumedToast", { name: agent.name }),
+      variant: "success",
+    });
+  } catch (error) {
+    toast({ title: t("agents.stateFailed"), description: describeError(error).title, variant: "error" });
+  }
+}
+
 function activeKeys(agent: Agent) {
   return agent.keys.filter((key) => key.revoked_at === null);
 }
@@ -299,10 +327,32 @@ const columns: DataColumn[] = [
               <span v-else class="text-[12px] text-ink-faint">{{ t('agents.noKeys') }}</span>
         </template>
         <template #cell-actions="{ row: agent }">
-{{ t('agents.keyCount', { count: activeKeys(agent).length }) }}
+          <div class="flex items-center justify-end gap-2">
+            <span class="text-[12px] text-ink-faint">{{ t('agents.keyCount', { count: activeKeys(agent).length }) }}</span>
+            <Button
+              v-if="canWrite"
+              variant="ghost"
+              size="sm"
+              :disabled="updateAgent.isPending.value"
+              @click="toggleState(agent)"
+            >
+              {{ agent.state === 'active' ? t('agents.pause') : t('agents.resume') }}
+            </Button>
+          </div>
         </template>
         <template #card-actions="{ row: agent }">
-{{ t('agents.keyCount', { count: activeKeys(agent).length }) }}
+          <div class="flex items-center gap-2">
+            <span class="text-[12px] text-ink-faint">{{ t('agents.keyCount', { count: activeKeys(agent).length }) }}</span>
+            <Button
+              v-if="canWrite"
+              variant="ghost"
+              size="sm"
+              :disabled="updateAgent.isPending.value"
+              @click="toggleState(agent)"
+            >
+              {{ agent.state === 'active' ? t('agents.pause') : t('agents.resume') }}
+            </Button>
+          </div>
         </template>
       </DataView>
     </QueryBoundary>

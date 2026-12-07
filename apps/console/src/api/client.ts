@@ -758,6 +758,13 @@ export const httpApi: MonacaApi = {
     return request<Page<Agent>>(`/orgs/${encodeURIComponent(org)}/agents`);
   },
 
+  updateAgent(org: string, agentId: string, state: "active" | "disabled"): Promise<Agent> {
+    return request<Agent>(`/orgs/${encodeURIComponent(org)}/agents/${encodeURIComponent(agentId)}`, {
+      method: "PATCH",
+      body: JSON.stringify({ state }),
+    });
+  },
+
   createAgent(org: string, body: CreateAgentRequest): Promise<Agent> {
     return request<Agent>(`/orgs/${encodeURIComponent(org)}/agents`, {
       method: "POST",

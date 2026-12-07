@@ -330,6 +330,8 @@ export interface MonacaApi {
 
   listAgents(org: string): Promise<Page<Agent>>;
   createAgent(org: string, body: CreateAgentRequest): Promise<Agent>;
+  /** Pause or resume a machine identity. There is no delete: keys, grants and audit outlive it. */
+  updateAgent(org: string, agentId: string, state: "active" | "disabled"): Promise<Agent>;
   registerAgentKey(org: string, agentId: string, body: RegisterAgentKeyRequest): Promise<Agent>;
   revokeAgentKey(org: string, agentId: string, keyId: string): Promise<void>;
 

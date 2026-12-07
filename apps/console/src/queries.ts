@@ -1255,6 +1255,23 @@ export function useAgents(org: OrgRef): UseQueryReturnType<Page<Agent>, Error> {
   });
 }
 
+/**
+ * Pause or resume a machine identity.
+ *
+ * This is the revocation path for an agent: the grant path refuses a non-`active` agent, so the
+ * switch takes effect on the next token exchange rather than only in this table.
+ */
+export function useUpdateAgent(org: OrgRef) {
+  const client = useQueryClient();
+  return useMutation<Agent, Error, { agentId: string; state: "active" | "disabled" }>({
+    mutationFn: ({ agentId, state }) => api.updateAgent(orgValue(org), agentId, state),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: queryKeys.agents(orgValue(org)) });
+      invalidateTenantAudit(client);
+    },
+  });
+}
+
 export function useGrants(org: OrgRef): UseQueryReturnType<Page<Grant>, Error> {
   return useQuery({
     queryKey: computed(() => queryKeys.grants(orgValue(org))),
