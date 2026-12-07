@@ -88,6 +88,17 @@ json.dump({"private_key_pem": open(W + "/sp.key").read(), "cert_pem": open(W + "
 code = curl(["-o", "/dev/null", "-w", "%{http_code}", "-X", "PUT", B + "/v1/saml/sp-key", *H,
              "-H", "content-type: application/json", "--data-binary", "@" + W + "/spbody.json"]).stdout
 okay.append("the SP key pair is registered (R4-03)") if code == "200" else bad.append(f"sp-key -> {code}")
+# The upload route exists to be read back: an operator has to be able to see which certificate is
+# live, because it is the one an IdP must be pointed at.
+readback = curl(["-H", "authorization: Bearer " + AT, B + "/v1/saml/sp-key"]).stdout
+try:
+    seen = json.loads(readback)
+except ValueError:
+    seen = {}
+if seen.get("cert_pem", "").strip() == open(W + "/sp.crt").read().strip() and seen.get("created_at"):
+    okay.append("the registered certificate reads back, with the time it was registered")
+else:
+    bad.append("sp-key read back: " + readback[:120])
 
 cert = NL.join(l for l in subprocess.run(["openssl", "x509", "-in", W + "/idp.crt", "-outform", "PEM"],
                capture_output=True, text=True).stdout.splitlines() if not l.startswith("-----"))

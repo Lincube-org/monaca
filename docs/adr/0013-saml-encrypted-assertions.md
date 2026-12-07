@@ -1,7 +1,7 @@
 # ADR 0013 — Encrypted SAML assertions
 
-Status: **accepted** (R4-04) — verified 2026-12-07 by `scripts/probes/saml-encrypted.sh` (9 checks,
-including the wrong-key negative)
+Status: **accepted** (R4-04) — verified 2026-12-07 by `scripts/probes/saml-encrypted.sh` (10 checks,
+including the wrong-key negative and the registered-certificate read-back)
 
 ## Problem
 
