@@ -33,8 +33,12 @@ cleanup() {
   # The connector only exists if the create step got that far; the flag comes from the Python half.
   [ "${CONNECTOR_CREATED:-0}" = "1" ] && curl -s -o /dev/null -X DELETE "$B/v1/saml-connectors/$CONNECTOR" \
     -H "authorization: Bearer $AT" 2>/dev/null || true
-  if [ -n "${FOUND:-}" ]; then
-    curl -s -o /dev/null -X DELETE "$B/v1/accounts/$FOUND?confirm=$EMAIL_HIT" -H "authorization: Bearer $AT" 2>/dev/null || true
+  # Look the account up by the email this probe chose, not by a variable that may never have been
+  # assigned: an early exit used to leave the JIT account behind, and only the hygiene suite noticed.
+  if [ -n "${EMAIL:-}" ]; then
+    LEFT=$(curl -s -H "authorization: Bearer $AT" "$B/v1/accounts?query=$EMAIL" | grep -o "acc_[A-Za-z0-9]*" | head -1)
+    [ -n "$LEFT" ] && curl -s -o /dev/null -G -X DELETE "$B/v1/accounts/$LEFT" \
+      --data-urlencode "confirm=$EMAIL" -H "authorization: Bearer $AT" 2>/dev/null || true
   fi
   docker exec monaca-dev-postgres-1 psql -U monaca -d "${TENANT_DB:-mt_z2dm1bj7}" -c "delete from tenant.saml_sp_keys" >/dev/null 2>&1 || true
   rm -rf "$W"
