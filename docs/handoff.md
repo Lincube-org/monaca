@@ -57,6 +57,13 @@ Both workflows are green on `feat/m2-o2-dcr` as of `240571e`; the snapshot with 
 
 ## Known limitations, found by using the product
 
+**Bulk account import and export are Full-access operations too, so the console has neither.**
+`POST /v1/accounts/import`, `GET /v1/accounts/export` and the job reader all call
+`authorize_admin_full`, while a browser session carries write. A card was built for them, tried
+against the deployment, answered `Insufficient scope`, and was reverted in the same round: a batch
+that writes thousands of rows at once is exactly the kind of operation that should need more than a
+click. The capability is real — `bulk-import.sh` proves it — it just is not reachable from here.
+
 **The console cannot mint machine credentials, by design.** `POST /v1/api-keys` requires *full*
 management access; a browser session carries *write*. That is the guard that stops a partially
 privileged session from creating a key whose scope ceiling exceeds its own, so the console lists the
