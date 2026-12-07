@@ -1,15 +1,19 @@
 # Open decisions
 
-Twelve requirement rows are still open (`docs/requirements.md`: 65/77). None of them is blocked by
+Eleven requirement rows are still open (`docs/requirements.md`: 66/77). None of them is blocked by
 code I can write alone — each needs either a decision from you or an infrastructure target I do not
 control. This page is the shortest path through them: one line each, my recommendation, and what
 starts immediately once you answer.
+
+**Answered since this page was written: R4-04** — encrypted SAML assertions are accepted, and the
+acceptance plus the wrong-key refusal are a suite (`saml-encrypted.sh`, 10 checks) rather than a
+claim. Two of the three permissions that were missing turned out to be *ours to grant* (a policy
+constructor and a cargo feature), which is why the row that looked like it needed you did not.
 
 ## A. Decisions only you can make
 
 | # | question | my recommendation | what happens when you answer |
 |---|---|---|---|
-| **R4-04** | Do we accept ADR 0013's reduction — decryption happens inside `risaml`, so the "re-scan the decrypted bytes" defence is not available — and turn encrypted-assertion acceptance on? | **Accept, and turn it on.** The reduction is documented and the alternative is no support at all. Phase one already refuses every ambiguous shape, so the attack surface is one encrypted assertion with no plaintext sibling. | One flag flip plus the acceptance cases in the probe; ~1 round. |
 | **R5-01** | Cedar: is the M1 policy engine in scope, and if so is it **grant-only** (can widen what M0 allowed) or **deny-capable** (can also veto)? | **Grant-only first.** The engine already fails closed; letting an org policy veto is a second, larger design (and a way to lock yourself out). | The `policies` table gets a reader, an edit endpoint and evaluation at one decision point; ~3–4 rounds. Needs the answer before I start, because the two designs differ. |
 | **R4-01 / R4-02** | SAML **IdP** mode (and IdP-initiated SSO) — the ledger says "not planned". Keep it that way? | **Keep it out.** The product is an SP today; becoming an IdP is a different product with its own security review. | Nothing — I would close both rows as "won't do" so the count stops implying they are pending. |
 | **R4-05** | CAS: only worth it for university/government customers. Do we have any? | **Not now.** No target customer, no protocol. | If yes: ~3 rounds for server+validator and a probe. |
@@ -30,4 +34,4 @@ starts immediately once you answer.
 
 The open rows are the only part of the product that needs you. Everything else — verification,
 documentation, the console, the sign-in experience, the operations runbook — continues, and the
-release snapshot (`docs/release-check-2026-12-06.md`) is regenerated when it changes.
+release snapshot (`docs/release-check-2026-12-07-b.md`) is regenerated when it changes.
