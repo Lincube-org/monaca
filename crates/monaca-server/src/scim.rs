@@ -827,18 +827,6 @@ pub async fn list_scim_groups(
     Ok(axum::Json(list_response(resources, total, 1)).into_response())
 }
 
-/// `POST /t/{tenant}/scim/v2/Groups`.
-#[utoipa::path(
-    post,
-    path = "/t/{tenant}/scim/v2/Groups",
-    tag = "scim",
-    summary = "Create a group",
-    responses(
-        (status = 201, description = "The group that was created.", body = serde_json::Value),
-        (status = 400, description = "An invalid body, or an unbound key.", body = serde_json::Value),
-        (status = 409, description = "A group with this displayName already exists.", body = serde_json::Value),
-    )
-)]
 /// `GET /t/{tenant}/scim/v2/Groups/{id}` — the read a provisioning client makes after a create.
 ///
 /// It was missing: the collection listed and created, the item could be deleted, and a GET answered
@@ -868,6 +856,18 @@ pub async fn get_scim_group(
     )))
 }
 
+/// `POST /t/{tenant}/scim/v2/Groups`.
+#[utoipa::path(
+    post,
+    path = "/t/{tenant}/scim/v2/Groups",
+    tag = "scim",
+    summary = "Create a group",
+    responses(
+        (status = 201, description = "The group that was created.", body = serde_json::Value),
+        (status = 400, description = "An invalid body, or an unbound key.", body = serde_json::Value),
+        (status = 409, description = "A group with this displayName already exists.", body = serde_json::Value),
+    )
+)]
 pub async fn create_scim_group(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
