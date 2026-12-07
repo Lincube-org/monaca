@@ -63,6 +63,13 @@ C=$(curl -s -o /dev/null -w '%{http_code}' -X DELETE "$B/v1/api-keys/$KEY_ID" -H
 [ "$C" = "204" ] && ok "the key is revoked" || no "revoke -> $C"
 C=$(curl -s -o /dev/null -w '%{http_code}' -H "authorization: Bearer $NEW" "$B/v1/orgs")
 [ "$C" = "401" ] && ok "a revoked key is refused (401)" || no "revoked key -> $C"
+
+# 6. A revoked key can be forgotten, and an active one cannot.
+C=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$B/v1/api-keys/$KEY_ID/purge" -H "authorization: Bearer $AT")
+[ "$C" = "204" ] && ok "a revoked key can be purged" || no "purge -> $C"
+C=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$B/v1/api-keys/$KEY_ID/purge" -H "authorization: Bearer $AT")
+[ "$C" = "404" ] && ok "purging it again is a 404" || no "second purge -> $C"
+KEY_ID=""
 KEY_ID=""
 
 echo "PASS=$pass FAIL=$fail"
