@@ -199,6 +199,8 @@ class MockStore {
    * one — the real server seals it and never lists it, which the page honours by hiding it.
    */
   private webhooks: (Webhook & { secret: string })[] = [];
+  /** Custom hostnames; a create lands here so the list reflects it. */
+  private tenantDomains: TenantDomain[] = [];
   /** Workload identity trust relationships. */
   private workloadTrust: WorkloadTrust[] = [];
   /** Custom field definitions. */
@@ -2422,11 +2424,13 @@ class MockStore {
   }
 
   listTenantDomains(): Page<TenantDomain> {
-    return { items: [] } as unknown as Page<TenantDomain>;
+    // A create has to be visible afterwards: the mock exists to behave like the server, and a
+    // fixture that forgets what it was just told makes every page built on it look broken.
+    return { items: this.tenantDomains.map((row) => ({ ...row })) } as Page<TenantDomain>;
   }
 
   async createTenantDomain(body: CreateTenantDomainRequest): Promise<TenantDomain> {
-    return {
+    const created: TenantDomain = {
       host: body.domain,
       state: "pending",
       verification_record: "_monaca." + body.domain,
@@ -2436,6 +2440,8 @@ class MockStore {
       last_checked_at: null,
       check_failures: 0,
     };
+    this.tenantDomains.push(created);
+    return { ...created };
   }
 
   async tenantDomainAction(host: string, _action?: TenantDomainAction): Promise<TenantDomain> {
@@ -2451,7 +2457,10 @@ class MockStore {
     };
   }
 
-  async deleteTenantDomain(_host?: string): Promise<void> {}
+  async deleteTenantDomain(host?: string): Promise<void> {
+    const index = this.tenantDomains.findIndex((row) => row.host === host);
+    if (index >= 0) this.tenantDomains.splice(index, 1);
+  }
 
   /**
    * LDAP connectors in memory.
