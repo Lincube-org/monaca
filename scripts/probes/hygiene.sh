@@ -43,6 +43,9 @@ COLLECTIONS = [
     ("workload-trust", "issuer"),
     ("api-keys", "name"),
     ("orgs/acme/agents", "name"),
+    # Accounts too: a probe that creates one and forgets it leaves a row the export has to carry, and
+    # an account with no email makes the export un-importable — which is how this line came to exist.
+    ("accounts?limit=200", "email"),
 ]
 # The shapes a probe leaves behind, whichever suite wrote it.
 RESIDUE = re.compile(r"(probe|tour-|\\.probe\\.|^enc\\d|^ui-|shape-)", re.I)

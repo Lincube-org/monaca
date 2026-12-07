@@ -46,7 +46,7 @@ GROUP_KEY_ID=$(python3 -c 'import json;print(json.load(open("/tmp/sg_key.json"))
 
 MEMBER=$(curl -s -X POST "$B/t/demo/scim/v2/Users" -H "authorization: Bearer $GROUP_KEY" \
   -H "content-type: application/scim+json" \
-  --data-binary "{\"schemas\":[\"urn:ietf:params:scim:schemas:core:2.0:User\"],\"userName\":\"group-member-$RANDOM@probe.test\",\"active\":true}" \
+  --data-binary "{\"schemas\":[\"urn:ietf:params:scim:schemas:core:2.0:User\"],\"userName\":\"group-member-$RANDOM@probe.test\",\"emails\":[{\"value\":\"group-member-$RANDOM@probe.test\",\"primary\":true}],\"active\":true}" \
   | python3 -c 'import json,sys;print(json.load(sys.stdin).get("id",""))' 2>/dev/null)
 MEMBER_ID="$MEMBER"
 [ -n "$MEMBER" ] && ok "a member account exists to put in the group" || no "member create failed"
