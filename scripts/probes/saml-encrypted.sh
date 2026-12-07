@@ -30,7 +30,9 @@ ok() { pass=$((pass + 1)); echo "PASS $1"; }
 no() { fail=$((fail + 1)); echo "FAIL $1"; }
 
 cleanup() {
-  [ -n "${HOOK_CREATED:-}" ] && curl -s -o /dev/null -X DELETE "$B/v1/saml-connectors/$CONNECTOR" -H "authorization: Bearer $AT" 2>/dev/null || true
+  # The connector only exists if the create step got that far; the flag comes from the Python half.
+  [ "${CONNECTOR_CREATED:-0}" = "1" ] && curl -s -o /dev/null -X DELETE "$B/v1/saml-connectors/$CONNECTOR" \
+    -H "authorization: Bearer $AT" 2>/dev/null || true
   if [ -n "${FOUND:-}" ]; then
     curl -s -o /dev/null -X DELETE "$B/v1/accounts/$FOUND?confirm=$EMAIL_HIT" -H "authorization: Bearer $AT" 2>/dev/null || true
   fi
@@ -280,6 +282,7 @@ for line in bad:
 PY
 )
 echo "$INNER" | grep -vE '^(EMAIL=|CONNECTOR_CREATED=)' | sed '/^$/d'
+CONNECTOR_CREATED=$(echo "$INNER" | sed -n 's/^CONNECTOR_CREATED=//p')
 pass=$((pass + $(echo "$INNER" | grep -c '^PASS ' || true)))
 fail=$((fail + $(echo "$INNER" | grep -c '^FAIL ' || true)))
 
