@@ -1397,7 +1397,7 @@ pub fn account_routes() -> Router<Arc<AppState>> {
         )
         .route(
             "/t/{tenant}/scim/v2/Groups/{id}",
-            delete(crate::scim::delete_scim_group),
+            get(crate::scim::get_scim_group).delete(crate::scim::delete_scim_group),
         )
         .route(
             "/t/{tenant}/oauth2/bc-authorize",

@@ -9185,6 +9185,24 @@ impl Store {
         Ok(rows)
     }
 
+    /// One group by id, for the SCIM read-by-id that provisioning clients make after a create.
+    pub async fn group_by_id(
+        &self,
+        tenant: &TenantRow,
+        org: &OrgRow,
+        group_id: Uuid,
+    ) -> Result<Option<GroupRow>, StoreError> {
+        let mut tx = self.begin_org(&org.ctx(tenant)).await?;
+        let row = sqlx::query_as::<_, GroupRow>(
+            "SELECT id, name, display_name, created_at FROM groups WHERE id = $1",
+        )
+        .bind(group_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        tx.rollback().await?;
+        Ok(row)
+    }
+
     /// Delete a group. Members and role bindings go with it (`ON DELETE CASCADE`).
     pub async fn delete_group(
         &self,

@@ -839,6 +839,35 @@ pub async fn list_scim_groups(
         (status = 409, description = "A group with this displayName already exists.", body = serde_json::Value),
     )
 )]
+/// `GET /t/{tenant}/scim/v2/Groups/{id}` — the read a provisioning client makes after a create.
+///
+/// It was missing: the collection listed and created, the item could be deleted, and a GET answered
+/// 405. Okta and Entra read a group back after creating it, so an IdP that worked at all would have
+/// reported a broken connector on every sync.
+pub async fn get_scim_group(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path((slug, id)): Path<(String, String)>,
+) -> Result<axum::Json<Value>, ApiError> {
+    let (tenant, org) = scim_org(&state, &headers, &slug).await?;
+    let group_id = monaca_types::GroupId::parse(&id).map_err(|_| ApiError::not_found("group"))?;
+    let group = state
+        .store
+        .group_by_id(&tenant, &org, group_id.uuid())
+        .await?
+        .ok_or_else(|| ApiError::not_found("group"))?;
+    let member_ids = state.store.group_members(&tenant, &org, group.id).await?;
+    let members: Vec<(String, String)> = member_ids
+        .into_iter()
+        .map(|account| (monaca_types::AccountId::from_uuid(account).to_typed_string(), String::new()))
+        .collect();
+    Ok(axum::Json(group_resource(
+        &monaca_types::GroupId::from_uuid(group.id).to_typed_string(),
+        &group.display_name,
+        &members,
+    )))
+}
+
 pub async fn create_scim_group(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
