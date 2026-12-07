@@ -11,6 +11,10 @@
  * deliberately out of scope: that needs the deployment's admin secret, and this probe runs where a
  * browser does.
  *
+ * **Consent is remembered per client and account.** A second run with the same `CLIENT_ID` is
+ * approved silently, so the screen never appears and two checks fail for a reason that is not a
+ * defect. Use a client that has never been approved for this account, or revoke the grant first.
+ *
  * Why a browser and not curl: the screen is the point. Every other step is covered by
  * `oauth-code-flow.sh`, which never sees it.
  */
@@ -64,6 +68,17 @@ const authorize = `${BASE}/t/demo/oauth2/authorize?response_type=code&client_id=
 await send("Page.navigate", { url: authorize });
 await sleep(5000);
 
+// The consent block is rendered **before** the password field: the person sees what the application
+// is asking for while signing in, and the act of signing in is the approval. An earlier version
+// looked for a separate screen after sign-in and could never find one for basic scopes.
+const before = (await ev("document.body.innerText")) || "";
+/将授予以下权限|will grant the following|grants the following/.test(before)
+  ? ok("the consent block is shown before signing in")
+  : no("no consent block: " + before.slice(0, 80));
+/openid/.test(before) && /profile/.test(before)
+  ? ok("it lists the scopes being requested")
+  : no("scopes not listed: " + before.slice(0, 80));
+
 for (let i = 0; i < 40; i++) {
   if (await ev("!!document.querySelector('input[type=\"password\"]')")) break;
   await sleep(500);
@@ -79,8 +94,6 @@ await ev("(() => { const b = [...document.querySelectorAll('button')].find(x => 
 await sleep(6000);
 
 const text = (await ev("document.body.innerText")) || "";
-/批准访问|Approve access/.test(text) ? ok("the consent screen is shown") : no("no consent screen: " + text.slice(0, 60));
-text.includes("openid") ? ok("it lists the scopes being requested") : no("scopes not listed");
 
 await ev("(() => { const b = document.querySelector('button.bg-brand'); if (b) b.click(); })()");
 await sleep(3500);

@@ -76,6 +76,13 @@ impossible to re-import. Claims that are re-run keep finding things; claims that
 not.
 ## Known limitations, found by using the product
 
+**Consent is a block on the sign-in page, not a separate screen.** A third-party authorization shows
+"将授予以下权限 openid profile" above the password field: the person sees what is being granted while
+signing in, and signing in *is* the approval. Consent is then remembered per client and account, so a
+second authorization is silent. Both facts are asserted by `consent-flow.mjs`; the probe looked for a
+separate post-login screen for a while and could never find one, which is what a probe looks like when
+its model of the flow is wrong rather than the flow.
+
 **A machine identity is paused, never deleted — and that pause only just became reachable.**
 `PATCH /v1/orgs/{org}/agents/{agent}` takes `{"state": "active"|"disabled"}`. Until it existed, an
 agent was permanent: the column was there, the grant path already refused a non-`active` agent
