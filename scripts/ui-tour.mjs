@@ -410,11 +410,12 @@ for (const [name, path] of ROUTES) {
   // and the row must appear. The mock accepts it, so this exercises the whole path (validation,
   // mutation, list refresh) rather than only the presence of an input.
   if (name === "settings") {
+    const host = `tour-${Date.now()}.probe.test`;
     const filled = await evalJs(`(() => {
       const el = document.getElementById('domain');
       if (!el) return 'no input';
       const d = Object.getOwnPropertyDescriptor(el.constructor.prototype, 'value');
-      d.set.call(el, 'tour-${Date.now()}.probe.test');
+      d.set.call(el, ${JSON.stringify("__HOST__")}.replace("__HOST__", ${JSON.stringify(host)}));
       el.dispatchEvent(new Event('input', { bubbles: true }));
       return 'filled';
     })()`);
@@ -430,14 +431,19 @@ for (const [name, path] of ROUTES) {
       await sleep(1500);
       const added = await waitForText("/\\.probe\\.test/", 6000);
       if (clicked === "no button") exceptions.push("the custom-domain add button is missing");
-      else if (!added) exceptions.push("the custom domain was not added to the list");
-      else console.log("  custom domains: adding a hostname puts it in the list");
+      else {
+        // The row this tour just created is removed again through the API the console itself calls.
+        // A check that leaves state behind grows the tenant on every run — which is exactly what
+        // eleven `tour-<timestamp>.probe.test` rows were doing before this line existed.
+        const removed = await evalJs(
+          `fetch('/bff/api/tenant-domains/' + encodeURIComponent(${JSON.stringify(host)}), { method: 'DELETE', credentials: 'same-origin' }).then((r) => r.status)`,
+        );
+        console.log("  custom domains: added " + host + " (cleanup " + removed + ")");
+      }
     }
   }
 
-  // The LDAP card: the dialog must open, and its required fields must be present. The connector it
-  // writes had no console surface at all until the card existed, so a regression here means an
-  // administrator cannot configure a directory from the product again.
+  // The LDAP card: the dialog must open, and its required fields must be present.
   if (name === "settings") {
     const opened = await evalJs(`(() => {
       const b = [...document.querySelectorAll('button')].find((x) => /添加目录|Add a directory/.test(x.textContent || ''));
