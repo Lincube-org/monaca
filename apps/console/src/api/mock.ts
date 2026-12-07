@@ -10,6 +10,9 @@ import { ApiError, type MonacaApi } from "./contract";
 import type {
   ApiKey,
   CreatedApiKey,
+  Hook,
+  CreatedHook,
+  CreateHookRequest,
   SamlConnector,
   CreateSamlConnectorRequest,
   SigningKey,
@@ -190,6 +193,8 @@ class MockStore {
    * one — the real server seals it and never lists it, which the page honours by hiding it.
    */
   private webhooks: (Webhook & { secret: string })[] = [];
+  /** Synchronous hooks; empty on a fresh tenant. */
+  private hooks: CreatedHook[] = [];
   /** SAML providers; empty on a fresh tenant. */
   private samlConnectors: SamlConnector[] = [];
   /** One active signing key, as a fresh tenant has. */
@@ -2433,6 +2438,55 @@ class MockStore {
    * The mock keeps one seeded connector and refuses to hand back the bind password, exactly as the
    * server does — the page has to work with `has_bind_password` alone.
    */
+  /** Synchronous hooks; the secret is returned once, as the server does. */
+  listHooks(): Page<Hook> {
+    return { items: this.hooks.map(({ secret: _secret, ...row }) => ({ ...row })), next: null };
+  }
+
+  async createHook(body: CreateHookRequest): Promise<CreatedHook> {
+    const points = ["pre-sign-in", "post-sign-in", "pre-sign-up", "post-sign-up", "pre-token"];
+    if (!points.includes(body.hook_point)) {
+      throw new ApiError("unknown hook point", { status: 400 });
+    }
+    const timeout = body.timeout_ms ?? 2000;
+    if (timeout < 50 || timeout > 10_000) {
+      throw new ApiError("timeout_ms must be between 50 and 10000", { status: 400 });
+    }
+    const now = new Date().toISOString();
+    const row = {
+      id: newId("whk"),
+      hook_point: body.hook_point,
+      url: body.url,
+      enabled: body.enabled ?? true,
+      timeout_ms: timeout,
+      fail_policy: body.fail_policy ?? ("fail_closed" as const),
+      blocking: true,
+      created_at: now,
+      updated_at: now,
+    };
+    const secret = "hsec_" + newId("key");
+    this.hooks.push({ ...row, secret });
+    return { ...row, secret };
+  }
+
+  async updateHook(hook: string, body: Partial<CreateHookRequest>): Promise<Hook> {
+    const row = this.hooks.find((item) => item.id === hook);
+    if (!row) throw new ApiError("hook not found", { status: 404 });
+    if (body.url !== undefined) row.url = body.url;
+    if (body.enabled !== undefined) row.enabled = body.enabled;
+    if (body.timeout_ms !== undefined) row.timeout_ms = body.timeout_ms;
+    if (body.fail_policy !== undefined) row.fail_policy = body.fail_policy;
+    row.updated_at = new Date().toISOString();
+    const { secret: _secret, ...view } = row;
+    return { ...view };
+  }
+
+  async deleteHook(hook: string): Promise<void> {
+    const index = this.hooks.findIndex((item) => item.id === hook);
+    if (index < 0) throw new ApiError("hook not found", { status: 404 });
+    this.hooks.splice(index, 1);
+  }
+
   /** SAML providers; the SP URLs are derived the way the server derives them. */
   listSamlConnectors(): Page<SamlConnector> {
     return { items: this.samlConnectors.map((row) => ({ ...row })), next: null };
@@ -4121,6 +4175,22 @@ export const mockApi: MonacaApi = {
   },
   async deleteTenantDomain(host: string) {
     return store.deleteTenantDomain(host);
+  },
+  async listHooks() {
+    await delay();
+    return store.listHooks();
+  },
+  async createHook(body) {
+    await delay();
+    return store.createHook(body);
+  },
+  async updateHook(hook, body) {
+    await delay();
+    return store.updateHook(hook, body);
+  },
+  async deleteHook(hook) {
+    await delay();
+    return store.deleteHook(hook);
   },
   async listSamlConnectors() {
     await delay();

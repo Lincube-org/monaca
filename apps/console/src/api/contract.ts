@@ -39,6 +39,9 @@ import type {
   Grant,
   ApiKey,
   CreatedApiKey,
+  Hook,
+  CreatedHook,
+  CreateHookRequest,
   SamlConnector,
   CreateSamlConnectorRequest,
   SigningKey,
@@ -243,6 +246,11 @@ export interface MonacaApi {
   createTenantDomain(body: CreateTenantDomainRequest): Promise<TenantDomain>;
   tenantDomainAction(host: string, action: TenantDomainAction): Promise<TenantDomain>;
   deleteTenantDomain(host: string): Promise<void>;
+  listHooks(): Promise<Page<Hook>>;
+  createHook(body: CreateHookRequest): Promise<CreatedHook>;
+  updateHook(hook: string, body: Partial<CreateHookRequest>): Promise<Hook>;
+  deleteHook(hook: string): Promise<void>;
+
   listSamlConnectors(): Promise<Page<SamlConnector>>;
   createSamlConnector(body: CreateSamlConnectorRequest): Promise<SamlConnector>;
   deleteSamlConnector(connector: string): Promise<void>;

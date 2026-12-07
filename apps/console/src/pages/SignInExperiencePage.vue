@@ -30,6 +30,7 @@ import type {
 } from "@/api/types";
 import PageHeader from "@/components/PageHeader.vue";
 import QueryBoundary from "@/components/QueryBoundary.vue";
+import SyncHooksCard from "@/components/SyncHooksCard.vue";
 import { t } from "@/i18n";
 import { useCanWrite } from "@/composables/use-can-write";
 import {
@@ -1071,6 +1072,8 @@ function formatStamp(at: string): string {
         </Button>
       </template>
     </PageHeader>
+
+  <SyncHooksCard />
 
     <QueryBoundary
       :loading="experience.isPending.value"

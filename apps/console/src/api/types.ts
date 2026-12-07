@@ -453,6 +453,39 @@ export interface Webhook {
 export type CreatedWebhook = Webhook & { secret: string };
 
 /**
+ * A synchronous hook (`/v1/hooks`): a decision point inside a sign-in flow.
+ *
+ * Five points exist. The hook is called *during* the flow and the flow waits for its answer, which
+ * is what makes it different from a webhook that only observes. `blocking` is the property that
+ * matters to the operator: a blocking hook that cannot answer decides the flow by its `fail_policy`.
+ */
+export interface Hook {
+  id: string;
+  /** `pre-sign-in`, `post-sign-in`, `pre-sign-up`, `post-sign-up` or `pre-token`. */
+  hook_point: string;
+  url: string;
+  enabled: boolean;
+  timeout_ms: number;
+  /** `fail_closed` refuses the flow when the hook cannot answer; `fail_open` allows it. */
+  fail_policy: "fail_closed" | "fail_open";
+  blocking: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+/** A creation response carries the signing secret, once. */
+export type CreatedHook = Hook & { secret: string };
+
+/** The body of `POST /v1/hooks`. */
+export interface CreateHookRequest {
+  hook_point: string;
+  url: string;
+  enabled?: boolean;
+  timeout_ms?: number;
+  fail_policy?: "fail_closed" | "fail_open";
+}
+
+/**
  * A SAML 2.0 identity provider (`/v1/saml-connectors`).
  *
  * The trust anchor is the IdP metadata the administrator pastes in; the SP URLs are derived from it

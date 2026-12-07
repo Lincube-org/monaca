@@ -40,6 +40,9 @@ import type {
   Grant,
   ApiKey,
   CreatedApiKey,
+  Hook,
+  CreatedHook,
+  CreateHookRequest,
   SamlConnector,
   CreateSamlConnectorRequest,
   SigningKey,
@@ -499,6 +502,22 @@ export const httpApi: MonacaApi = {
   deleteTenantDomain(host: string): Promise<void> {
     return request<void>("/tenant-domains/" + encodeURIComponent(host), { method: "DELETE" });
   },
+  listHooks(): Promise<Page<Hook>> {
+    return request<Page<Hook>>("/hooks");
+  },
+
+  createHook(body: CreateHookRequest): Promise<CreatedHook> {
+    return request<CreatedHook>("/hooks", { method: "POST", body: JSON.stringify(body) });
+  },
+
+  updateHook(hook: string, body: Partial<CreateHookRequest>): Promise<Hook> {
+    return request<Hook>(`/hooks/${encodeURIComponent(hook)}`, { method: "PATCH", body: JSON.stringify(body) });
+  },
+
+  deleteHook(hook: string): Promise<void> {
+    return request<void>(`/hooks/${encodeURIComponent(hook)}`, { method: "DELETE" });
+  },
+
   listSamlConnectors(): Promise<Page<SamlConnector>> {
     return request<Page<SamlConnector>>("/saml-connectors");
   },

@@ -29,6 +29,9 @@ import type {
   CreateOrgInvitationRequest,
   ApiKey,
   CreatedApiKey,
+  Hook,
+  CreatedHook,
+  CreateHookRequest,
   SamlConnector,
   CreateSamlConnectorRequest,
   SigningKey,
@@ -166,6 +169,53 @@ export function useTenantDomainAction() {
     },
   });
 }
+/**
+ * Synchronous hooks.
+ *
+ * A hook is a decision point inside a sign-in flow, so every mutation here invalidates the tenant
+ * audit trail: a hook that starts refusing is visible there and nowhere else.
+ */
+export function useHooks(): UseQueryReturnType<Page<Hook>, Error> {
+  return useQuery({
+    queryKey: ["hooks"],
+    queryFn: () => api.listHooks(),
+    staleTime: STALE.slow,
+  });
+}
+
+export function useCreateHook() {
+  const client = useQueryClient();
+  return useMutation<CreatedHook, Error, CreateHookRequest>({
+    mutationFn: (body) => api.createHook(body),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: ["hooks"] });
+      invalidateTenantAudit(client);
+    },
+  });
+}
+
+export function useUpdateHook() {
+  const client = useQueryClient();
+  return useMutation<Hook, Error, { hook: string; body: Partial<CreateHookRequest> }>({
+    mutationFn: ({ hook, body }) => api.updateHook(hook, body),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: ["hooks"] });
+      invalidateTenantAudit(client);
+    },
+  });
+}
+
+export function useDeleteHook() {
+  const client = useQueryClient();
+  return useMutation<void, Error, string>({
+    mutationFn: (hook) => api.deleteHook(hook),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: ["hooks"] });
+      invalidateTenantAudit(client);
+    },
+  });
+}
+
 /**
  * SAML identity providers.
  *
