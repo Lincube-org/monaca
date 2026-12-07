@@ -91,13 +91,15 @@ run "mfa policy" mfa-policy.sh
 run "admin families" admin-families.sh
 # 25. A signed request object is verified before its claims are honoured (RFC 9101).
 run "request object" request-object.sh
-# 26. A group round trip: create with a member, read it back, remove the member, delete (R3-01).
+# 26. A client authenticates with its pinned TLS certificate, and the token is bound to it (R1-08).
+run "mtls client" mtls-client.sh
+# 27. A group round trip: create with a member, read it back, remove the member, delete (R3-01).
 run "scim groups" scim-groups.sh
 # 27. The internal surface is two gates: a shared secret, and the pinned certificate when configured.
 run "internal gates" internal-mtls.sh
-# 28. Nothing the suites above created is still there — the tenant is as it was found.
+# 29. Nothing the suites above created is still there — the tenant is as it was found.
 run "hygiene" hygiene.sh
-# 29. Rate limiting, last because it throttles the token endpoint every other suite needs.
+# 30. Rate limiting, last because it throttles the token endpoint every other suite needs.
 run "rate limit" rate-limit.sh
 
 echo
