@@ -1,7 +1,7 @@
 # Release check — 2026-12-07, third pass
 
 Re-run at the end of the console stage. The first snapshot recorded seven suites; the second eleven;
-this one **twenty-four suites and 210 checks**, plus five new console surfaces that did not exist
+this one **twenty-five suites and 218 checks**, plus five new console surfaces that did not exist
 when either was written.
 
 ## What is deployed
@@ -26,12 +26,13 @@ twice.
 ## Deployment verification — 200 checks, 23 suites
 
 ```
-DEPLOY VERIFIED: 210 checks across 24 suites
+DEPLOY VERIFIED: 218 checks across 25 suites
 ```
 
 New since the second snapshot: `sso oidc` (8), `ldap sign-in` (8), `scim` (8), `custom domain`
 (11), `sync hooks` (8), `sign-in toggles` (5), `mfa policy` (5), `bulk import` (6), and
-`account merge` (7), `sync hooks` (8), and `saml encrypted assertion` (10) — the last one being
+`account merge` (7), `sync hooks` (8), and `saml encrypted assertion` (10), and `hygiene` (8) — the last one checks that every suite before it
+left the tenant as it found it — the last one being
 R4-04's positive case, which no earlier snapshot could run. The custom-domain suite grew from 8 to 11
 when deletion was added.
 
