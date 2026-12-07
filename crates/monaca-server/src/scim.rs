@@ -856,6 +856,98 @@ pub async fn get_scim_group(
     )))
 }
 
+/// `PATCH /t/{tenant}/scim/v2/Groups/{id}` — membership changes.
+///
+/// IdPs do not replace a group to add a member; they send an RFC 7644 `PatchOp` with `add` or
+/// `remove` on `members`. Only that path is supported, because it is the only one a provisioning
+/// client sends and a broader patch language would be a second, weaker way to write the same rows.
+pub async fn patch_scim_group(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path((slug, id)): Path<(String, String)>,
+    Json(body): Json<Value>,
+) -> Result<axum::Json<Value>, ApiError> {
+    let (tenant, org) = scim_org(&state, &headers, &slug).await?;
+    let group_id = monaca_types::GroupId::parse(&id).map_err(|_| ApiError::not_found("group"))?;
+    let group = state
+        .store
+        .group_by_id(&tenant, &org, group_id.uuid())
+        .await?
+        .ok_or_else(|| ApiError::not_found("group"))?;
+    let operations = body
+        .get("Operations")
+        .or_else(|| body.get("operations"))
+        .and_then(Value::as_array)
+        .ok_or_else(|| {
+            ApiError::problem(
+                crate::error::kinds::INVALID_REQUEST,
+                "a group patch must carry an Operations array",
+            )
+        })?;
+    for operation in operations {
+        let op = operation.get("op").and_then(Value::as_str).unwrap_or_default();
+        if op != "add" && op != "remove" && op != "replace" {
+            return Err(ApiError::problem(
+                crate::error::kinds::INVALID_REQUEST,
+                format!("unsupported patch op `{op}`"),
+            ));
+        }
+        let members = operation
+            .get("value")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        if members.is_empty() {
+            return Err(ApiError::problem(
+                crate::error::kinds::INVALID_REQUEST,
+                "a members patch must name at least one member",
+            ));
+        }
+        for member in members {
+            let raw = member
+                .get("value")
+                .and_then(Value::as_str)
+                .ok_or_else(|| {
+                    ApiError::problem(crate::error::kinds::INVALID_REQUEST, "each member needs a `value`")
+                })?;
+            let account = monaca_types::AccountId::parse(raw).map_err(|_| {
+                ApiError::problem(crate::error::kinds::INVALID_REQUEST, "not an account id")
+            })?;
+            if op == "remove" {
+                state
+                    .store
+                    .remove_group_member(&tenant, &org, group.id, account.uuid())
+                    .await?;
+                continue;
+            }
+            // The same rule the create path enforces: a group may only hold members of its org.
+            if !state
+                .store
+                .account_is_org_member(&tenant, &org, account.uuid())
+                .await?
+            {
+                return Err(ApiError::problem(
+                    crate::error::kinds::INVALID_REQUEST,
+                    format!("member `{raw}` is not in this organisation"),
+                ));
+            }
+            state
+                .store
+                .add_group_member(&tenant, &org, group.id, account.uuid())
+                .await?;
+        }
+    }
+    let member_ids = state.store.group_members(&tenant, &org, group.id).await?;
+    let members: Vec<(String, String)> = member_ids
+        .into_iter()
+        .map(|account| (monaca_types::AccountId::from_uuid(account).to_typed_string(), String::new()))
+        .collect();
+    Ok(axum::Json(group_resource(
+        &monaca_types::GroupId::from_uuid(group.id).to_typed_string(),
+        &group.display_name,
+        &members,
+    )))
+}
 /// `POST /t/{tenant}/scim/v2/Groups`.
 #[utoipa::path(
     post,

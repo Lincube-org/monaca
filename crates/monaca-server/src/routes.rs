@@ -552,8 +552,8 @@ const SURFACE: &[(&str, &[&str], &str)] = &[
     ),
     (
         "/t/{tenant}/scim/v2/Groups/{id}",
-        &["delete"],
-        "SCIM delete a group",
+        &["get", "patch", "delete"],
+        "SCIM read, patch or delete a group",
     ),
     (
         "/t/{tenant}/oauth2/bc-authorize",
@@ -1397,7 +1397,9 @@ pub fn account_routes() -> Router<Arc<AppState>> {
         )
         .route(
             "/t/{tenant}/scim/v2/Groups/{id}",
-            get(crate::scim::get_scim_group).delete(crate::scim::delete_scim_group),
+            get(crate::scim::get_scim_group)
+                .patch(crate::scim::patch_scim_group)
+                .delete(crate::scim::delete_scim_group),
         )
         .route(
             "/t/{tenant}/oauth2/bc-authorize",
