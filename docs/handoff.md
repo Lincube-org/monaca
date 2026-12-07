@@ -66,10 +66,11 @@ committed. The results were real — the rows describe what the script did and w
 | R1-07 | a signed request object (RFC 9101) is verified before its parameters are honoured | none |
 | R1-08 | mTLS client authentication with a pinned certificate fingerprint, and `cnf.x5t#S256` in the token | none |
 | R3-01 | SCIM Groups round trip (members, unbound-key refusal) | `scim.sh` covers Users and the filter rule; Groups only by the unit test named in the row |
-| R5-03 | an admin credential narrowed to one resource family (`monaca:admin:clients`) | `resource-scopes.sh` covers audience and scope, not the family narrowing |
+| R5-03 | an admin credential narrowed to one resource family (`monaca:admin:clients`) | **`admin-families.sh`** (11 checks) — three ceilings, each reaching its own family and refused the other |
 | R11-05 | `/internal/*` certificate-fingerprint pinning | none |
 
-The fix is not a paragraph: each row needs a probe that runs in the sweep. That is the honest
+The fix is not a paragraph: each row needs a probe that runs in the sweep. R5-03 was converted on
+2026-12-07 and is listed above as it now stands; the other four still need the same treatment. That is the honest
 conversion of "I verified it once" into "it stays verified", and it is why the other twenty-five
 suites are worth more than the claims they replaced.
 ## Known limitations, found by using the product
