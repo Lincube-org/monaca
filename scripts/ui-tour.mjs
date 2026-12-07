@@ -291,6 +291,35 @@ for (const [name, path] of ROUTES) {
     await sleep(400);
   }
 
+  // The custom-domain section adds inline rather than through a dialog: fill the hostname, press add,
+  // and the row must appear. The mock accepts it, so this exercises the whole path (validation,
+  // mutation, list refresh) rather than only the presence of an input.
+  if (name === "settings") {
+    const filled = await evalJs(`(() => {
+      const el = document.getElementById('domain');
+      if (!el) return 'no input';
+      const d = Object.getOwnPropertyDescriptor(el.constructor.prototype, 'value');
+      d.set.call(el, 'tour-${Date.now()}.probe.test');
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+      return 'filled';
+    })()`);
+    await sleep(400);
+    if (filled === "no input") exceptions.push("the custom-domain input is missing");
+    else {
+      const clicked = await evalJs(`(() => {
+        const b = [...document.querySelectorAll('button')].find((x) => /添加/.test((x.textContent || '').trim()) && x.closest('div'));
+        if (!b) return 'no button';
+        b.click();
+        return 'clicked';
+      })()`);
+      await sleep(1500);
+      const added = await evalJs("document.body.innerText.includes('.probe.test')");
+      if (clicked === "no button") exceptions.push("the custom-domain add button is missing");
+      else if (!added) exceptions.push("the custom domain was not added to the list");
+      else console.log("  custom domains: adding a hostname puts it in the list");
+    }
+  }
+
   // The LDAP card: the dialog must open, and its required fields must be present. The connector it
   // writes had no console surface at all until the card existed, so a regression here means an
   // administrator cannot configure a directory from the product again.
