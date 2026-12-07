@@ -651,6 +651,57 @@ pub async fn rotate_api_key(
         (status = 404, description = "No such key, or it was already revoked.")
     )
 )]
+/// `POST /v1/api-keys/{key}/purge` — forget a key that is already revoked.
+///
+/// Revoking keeps the row on purpose: the list is the record of which credentials existed. That makes
+/// the list grow, and a dead credential nobody will ever audit again is clutter. This removes the row
+/// only when it is already refused on every request, and it is audited.
+#[utoipa::path(
+    post,
+    path = "/v1/api-keys/{key}/purge",
+    tag = "management",
+    summary = "Delete an already-revoked API key",
+    params(("key" = String, Path, description = "The akey_ id")),
+    responses(
+        (status = 204, description = "The row is gone."),
+        (status = 404, description = "No such key, or it is still active.")
+    )
+)]
+pub async fn purge_api_key(
+    State(state): State<Arc<AppState>>,
+    Path(raw_id): Path<String>,
+    headers: HeaderMap,
+) -> Result<StatusCode, ApiError> {
+    let (tenant, principal) =
+        authorize_management(&state, &headers, ManagementAccess::Full, false).await?;
+    let key_id = parse_resource_id(&raw_id)
+        .ok_or_else(|| ApiError::problem(kinds::NOT_FOUND, "no such API key"))?;
+    if !state.store.purge_api_key(&tenant, key_id).await? {
+        return Err(ApiError::problem(
+            kinds::NOT_FOUND,
+            "no such API key, or it is still active",
+        ));
+    }
+    let event = AuditEvent {
+        id: EventId::new(),
+        at: state.now(),
+        action: "api_key.purged".into(),
+        actor_chain: vec![principal.actor()],
+        subject: AuditSubject {
+            subject_type: AuditActorType::Tenant,
+            id: None,
+        },
+        decision: AuditDecision::Allow,
+        grant_id: None,
+        jti: None,
+        payload: json!({ "key_id": raw_id }),
+    };
+    if let Err(err) = state.audit_tenant(&tenant, &event).await {
+        tracing::warn!(%err, "could not append api_key.purged audit event");
+    }
+    Ok(StatusCode::NO_CONTENT)
+}
+
 pub async fn revoke_api_key(
     State(state): State<Arc<AppState>>,
     Path(raw_id): Path<String>,

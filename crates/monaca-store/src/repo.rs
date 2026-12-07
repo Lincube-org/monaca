@@ -8836,6 +8836,26 @@ impl Store {
         Ok(affected > 0)
     }
 
+    /// Remove a key that is already revoked.
+    ///
+    /// Revocation is the state that matters and it is final; this only forgets the row. A key that
+    /// is still active is refused, so nothing can be made to disappear before it stops working.
+    pub async fn purge_api_key(
+        &self,
+        tenant: &TenantRow,
+        key_id: &str,
+    ) -> Result<bool, StoreError> {
+        let pool = self.tenant_pool(&tenant.db_name).await?;
+        let affected = sqlx::query(
+            "DELETE FROM tenant.api_keys WHERE key_id = $1 AND revoked_at IS NOT NULL",
+        )
+        .bind(key_id)
+        .execute(&pool)
+        .await?
+        .rows_affected();
+        Ok(affected > 0)
+    }
+
     // ------------------------------------------------------------------------------------------
     // Synchronous hooks (R8-03)
     // ------------------------------------------------------------------------------------------
