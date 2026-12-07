@@ -2,21 +2,22 @@
 //!
 //! This slice is the registration surface only: an administrator writes down which external
 //! platform may become which agent. The token exchange that consumes these rows is the next slice.
-//! No audit action is appended here yet, deliberately: adding one means editing the §8.1 list and
-//! its generated schemas together, and this slice owes neither.
+//! Registration and revocation append nothing; **revocation does** (`workload_trust.deleted`),
+//! because withdrawing a credential path is exactly the kind of change an audit trail exists for.
 
 use std::sync::Arc;
 
 use axum::Json;
-use axum::extract::State;
+use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use monaca_types::TypedId as _;
+use uuid::Uuid;
 
 use crate::error::{ApiError, kinds};
-use crate::management::{authorize_admin, authorize_admin_read, ts};
+use crate::management::{audit_admin, authorize_admin, authorize_admin_read, ts};
 use crate::state::AppState;
 
 /// The body of `POST /v1/workload-trust` (ADR-0009 §1).
@@ -123,6 +124,44 @@ pub async fn create_workload_trust(
             }
         })?;
     Ok((StatusCode::CREATED, Json(trust_json(&row))).into_response())
+}
+
+/// `DELETE /v1/workload-trust/{id}` — revoke a trust relationship.
+///
+/// The store could already remove the row; nothing exposed it, which left a relationship permanent
+/// once created. That is the wrong default for a credential path: when a repository is compromised or
+/// a platform relationship ends, the trust has to be withdrawable without editing the database.
+#[utoipa::path(delete, path = "/v1/workload-trust/{id}", tag = "management",
+    summary = "Revoke a workload identity trust relationship",
+    params(("id" = String, Path, description = "The trust relationship id.")),
+    responses(
+        (status = 204, description = "The relationship is gone."),
+        (status = 404, description = "No such relationship in this tenant.")
+    ))]
+pub async fn delete_workload_trust(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(raw_id): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    let (tenant, admin) = authorize_admin(&state, &headers).await?;
+    let id = Uuid::parse_str(&raw_id)
+        .map_err(|_| ApiError::problem(kinds::NOT_FOUND, "no such trust relationship"))?;
+    if !state.store.delete_workload_trust(&tenant, id).await? {
+        return Err(ApiError::problem(
+            kinds::NOT_FOUND,
+            "no such trust relationship",
+        ));
+    }
+    audit_admin(
+        &state,
+        &tenant,
+        &admin,
+        "workload_trust.deleted",
+        &raw_id,
+        json!({}),
+    )
+    .await;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 /// `GET /v1/workload-trust` — every trust relationship in the tenant.

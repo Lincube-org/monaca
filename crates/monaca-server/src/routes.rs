@@ -1027,6 +1027,11 @@ const SURFACE: &[(&str, &[&str], &str)] = &[
         &["get", "post"],
         "Workload identity trust relationships (R4-06)",
     ),
+    (
+        "/v1/workload-trust/{id}",
+        &["delete"],
+        "Revoke a workload identity trust relationship",
+    ),
     ("/v1/hooks", &["get", "post"], "Synchronous hooks"),
     (
         "/v1/hooks/{hook}",
@@ -1853,6 +1858,10 @@ pub fn management_routes() -> Router<Arc<AppState>> {
             "/v1/workload-trust",
             get(crate::workload_trust::list_workload_trust)
                 .post(crate::workload_trust::create_workload_trust),
+        )
+        .route(
+            "/v1/workload-trust/{id}",
+            delete(crate::workload_trust::delete_workload_trust),
         )
         .route(
             "/v1/hooks",
