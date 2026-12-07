@@ -1,7 +1,7 @@
 # Release check — 2026-12-07, third pass
 
 Re-run at the end of the console stage. The first snapshot recorded seven suites; the second eleven;
-this one **twenty-nine suites and 247 checks**, plus five new console surfaces that did not exist
+this one **twenty-nine suites and 248 checks**, plus five new console surfaces that did not exist
 when either was written.
 
 ## What is deployed
@@ -26,7 +26,7 @@ twice.
 ## Deployment verification — 200 checks, 23 suites
 
 ```
-DEPLOY VERIFIED: 247 checks across 29 suites
+DEPLOY VERIFIED: 248 checks across 29 suites
 ```
 
 New since the second snapshot: `sso oidc` (8), `ldap sign-in` (8), `scim` (8), `custom domain`
