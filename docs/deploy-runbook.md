@@ -166,6 +166,27 @@ bash scripts/probes/backups.sh                          # is it armed and recent
 **The dumps are on the same host.** That is one disk away from useless in the failure this is meant
 to survive; copying the directory off-host is still outstanding.
 
+### Restore drill — 2026-12-08
+
+A backup that has never been restored is a file, not a backup. This drill restored the 00:04 snapshot
+into scratch databases and compared it with the live ones.
+
+```bash
+cd /opt/monaca/backups/<timestamp>
+docker exec monaca-dev-postgres-1 createdb -U monaca <name>_drill
+docker exec -i monaca-dev-postgres-1 pg_restore -U monaca -d <name>_drill --no-owner --role=monaca < <name>.dump
+```
+
+| database | restore | tables | data |
+|---|---|---|---|
+| `monaca_control` | **848 ms** | 7 / 7 | 2 tenants, equal to live |
+| `mt_z2dm1bj7` | **1422 ms** | 87 / 87 | 2749 audit events, `max(seq) = count` — no gap in the chain |
+
+The tenant's row counts are **lower** than live (5 accounts vs 6, 2749 events vs 2896) because the
+snapshot was taken 33 minutes earlier. That is the point of a point-in-time backup, not a discrepancy.
+
+Both scratch databases were dropped afterwards; `pg_database` holds no `%drill%` row.
+
 ## A shared component can hide behind Vite's cache
 
 `apps/*/node_modules/.vite` caches pre-bundled dependencies, and a workspace package that is consumed
