@@ -26,6 +26,7 @@ import type {
   AccountSession,
   AccountWithRoles,
 } from "@/api/types";
+import BulkAccountsCard from "@/components/BulkAccountsCard.vue";
 import DataView from "@/components/DataView.vue";
 import type { DataColumn } from "@/components/data-view";
 import PageHeader from "@/components/PageHeader.vue";
@@ -541,6 +542,8 @@ const columns: DataColumn[] = [
         </Button>
       </template>
     </PageHeader>
+
+  <BulkAccountsCard />
 
     <form class="flex items-center gap-2" @submit.prevent="applySearch">
       <Input

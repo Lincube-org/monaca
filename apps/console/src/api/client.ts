@@ -1,6 +1,8 @@
 import { ApiError, type MonacaApi } from "./contract";
 import type {
+  AccountImportResult,
   AccountWithRoles,
+  ExportedAccount,
   AccountDeletion,
   AccountDetail,
   AccountSession,
@@ -518,6 +520,21 @@ export const httpApi: MonacaApi = {
 
   deleteHook(hook: string): Promise<void> {
     return request<void>(`/hooks/${encodeURIComponent(hook)}`, { method: "DELETE" });
+  },
+
+  importAccounts(input: { csv: string; dryRun: boolean; idempotencyKey: string }): Promise<AccountImportResult> {
+    // A CSV body, not JSON, and an idempotency key on every attempt: an apply without one is refused
+    // by the server, and reusing the key is what makes a retry a replay rather than a second batch.
+    return request<AccountImportResult>(`/accounts/import?dry_run=${input.dryRun}`, {
+      method: "POST",
+      body: input.csv,
+      headers: { "Content-Type": "text/csv", "Idempotency-Key": input.idempotencyKey },
+    });
+  },
+
+  async exportAccounts(): Promise<ExportedAccount[]> {
+    const page = await request<{ accounts: ExportedAccount[] }>("/accounts/export");
+    return page.accounts;
   },
 
   async getSamlSpKey(): Promise<SamlSpKey | null> {

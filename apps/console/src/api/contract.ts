@@ -1,5 +1,7 @@
 import type {
+  AccountImportResult,
   AccountWithRoles,
+  ExportedAccount,
   CreateTenantDomainRequest,
   TenantDomain,
   TenantDomainAction,
@@ -252,6 +254,12 @@ export interface MonacaApi {
   createHook(body: CreateHookRequest): Promise<CreatedHook>;
   updateHook(hook: string, body: Partial<CreateHookRequest>): Promise<Hook>;
   deleteHook(hook: string): Promise<void>;
+
+  importAccounts(input: { csv: string; dryRun: boolean; idempotencyKey: string }): Promise<AccountImportResult>;
+  exportAccounts(): Promise<ExportedAccount[]>;
+
+  importAccounts(input: { csv: string; dryRun: boolean; idempotencyKey: string }): Promise<AccountImportResult>;
+  exportAccounts(): Promise<ExportedAccount[]>;
 
   getSamlSpKey(): Promise<SamlSpKey | null>;
   putSamlSpKey(body: PutSamlSpKeyRequest): Promise<void>;
