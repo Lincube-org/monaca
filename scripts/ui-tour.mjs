@@ -435,9 +435,13 @@ for (const [name, path] of ROUTES) {
         // The row this tour just created is removed again through the API the console itself calls.
         // A check that leaves state behind grows the tenant on every run — which is exactly what
         // eleven `tour-<timestamp>.probe.test` rows were doing before this line existed.
-        const removed = await evalJs(
-          `fetch('/bff/api/tenant-domains/' + encodeURIComponent(${JSON.stringify(host)}), { method: 'DELETE', credentials: 'same-origin' }).then((r) => r.status)`,
-        );
+        // Only the real deployment needs this: the mocked build keeps its rows in memory for one tab,
+        // and a fetch to `/bff/api` there would hit a preview server that has no API behind it.
+        const removed = MOCKED
+          ? "mock"
+          : await evalJs(
+              `fetch('/bff/api/tenant-domains/' + encodeURIComponent(${JSON.stringify(host)}), { method: 'DELETE', credentials: 'same-origin' }).then((r) => r.status)`,
+            );
         console.log("  custom domains: added " + host + " (cleanup " + removed + ")");
       }
     }
