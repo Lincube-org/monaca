@@ -67,6 +67,35 @@ Three things to read out of that:
    would be felt by a user refreshing a sign-in.
 3. **Discovery scales without drama** — 247/s with no errors, because it is answered from memory.
 
+## The token endpoint's 60 ms is Argon2, and that is the whole story
+
+The concurrency numbers showed the token endpoint costing about 60 ms per call, which is a lot next to
+discovery's 7 ms. A direct measurement on the container port (`8081`, not the `8080` that the port map
+suggests) separated the layers, and one comparison identified the cost:
+
+| request | p50 | min |
+|---|---|---|
+| valid client id + secret | **59.4 ms** | 31.5 ms |
+| **unknown** client id | **2.5 ms** | 2.1 ms |
+
+An unknown client is rejected before any hash is compared. The 57 ms difference is exactly one
+Argon2id verification at this deployment's parameters (`MONACA_ARGON2_MEMORY_KIB` 19456, iterations 2,
+parallelism 1 — the OWASP recommendation). Nothing else in the request costs more than a few
+milliseconds.
+
+That is a **deliberate** cost, in the same family as password hashing: client secrets are stored as
+Argon2 PHC strings, and verifying one is meant to be slow. The trade-offs, if this ever becomes a
+problem at scale:
+
+- **Cache a verified secret** for a short window keyed by the client and a digest of the presented
+  secret. It removes the cost from repeat callers while still refusing a wrong secret; it also means a
+  rotated secret keeps working for the length of the window.
+- **Lower the memory cost** for client secrets only. Cheaper per call and weaker against an offline
+  attack on a stolen database — which is the attack this parameter exists to make expensive.
+
+Neither is worth doing at the current load: 97 token requests per second on one node, each ~60 ms of
+one core, is a few percent of a machine.
+
 ## A practical note
 
 `urllib`'s default user agent is answered with **403** by the edge in front of this deployment, while
