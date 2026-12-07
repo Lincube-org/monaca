@@ -76,6 +76,12 @@ impossible to re-import. Claims that are re-run keep finding things; claims that
 not.
 ## Known limitations, found by using the product
 
+**The browser probes now set up their own preconditions.** `session-idle.mjs` used to assume the
+tenant already had a short idle timeout, so on a fresh deployment it failed for a reason that was not
+a defect — and then it found the setting on the wrong endpoint (`/v1/sign-in-experience`, not
+`/v1/tenant`, which is the lifecycle route). It now reads the current value through the BFF, sets it
+for the run, asserts the session ends, and restores it.
+
 **Consent is a block on the sign-in page, not a separate screen.** A third-party authorization shows
 "将授予以下权限 openid profile" above the password field: the person sees what is being granted while
 signing in, and signing in *is* the approval. Consent is then remembered per client and account, so a

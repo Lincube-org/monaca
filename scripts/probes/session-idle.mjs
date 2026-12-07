@@ -40,6 +40,20 @@ await sleep(1500);
   ? ok("the session is live before the idle window") : no("the session was not live after sign-in");
 
 const idle = Number(process.env.IDLE_SECS ?? "8");
+
+// The tenant's idle timeout has to be short for this to mean anything, and a probe that assumes
+// someone set it is a probe that fails on a fresh deployment. It is set here through the same BFF
+// the console uses, and restored afterwards.
+const original = await ev(
+  "fetch('/bff/api/sign-in-experience',{credentials:'same-origin'}).then(r=>r.json()).then(j=>j.session_idle_timeout_secs ?? null).catch(()=>null)",
+);
+const applied = await ev(
+  `fetch('/bff/api/sign-in-experience',{credentials:'same-origin',method:'PATCH',headers:{'content-type':'application/json'},body:JSON.stringify({session_idle_timeout_secs:${idle + 2}})}).then(r=>r.status)`,
+);
+applied === 200
+  ? ok(`the idle timeout is set to ${idle + 2}s for this run`)
+  : no("could not set the idle timeout: " + applied);
+
 await sleep(idle * 1000);
 
 // A fresh authorization with the same cookies: an expired session has to be re-authenticated.
@@ -49,6 +63,14 @@ const path = await ev("location.pathname");
 path === "/sign-in" || path === "/sign-up"
   ? ok("after idling past the timeout the sign-in page comes back")
   : no("after idling, the console was entered at " + path);
+// Put the tenant back the way it was found, whatever the assertions said.
+if (original !== null) {
+  await ev(
+    `fetch('/bff/api/sign-in-experience',{credentials:'same-origin',method:'PATCH',headers:{'content-type':'application/json'},body:JSON.stringify({session_idle_timeout_secs:${original}})}).then(r=>r.status)`,
+  );
+  console.log("restored the idle timeout to " + original + "s");
+}
+
 ws.close();
 console.log(`PASS=${pass} FAIL=${fail}`);
 process.exit(fail === 0 ? 0 : 1);
