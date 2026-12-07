@@ -1,6 +1,6 @@
 # ADR 0013 — Encrypted SAML assertions
 
-Status: **proposed** (R4-04)
+Status: **accepted** (R4-04) — verified 2026-12-07 by `scripts/probes/saml-encrypted.sh`
 
 ## Problem
 
@@ -35,6 +35,27 @@ The invariant therefore stays the same sentence, with one clause added: *one sig
 consumed* — and after decryption, the decrypted node is scanned exactly like a plaintext one, so
 what is consumed is what was scanned.
 
+## How it actually works (2026-12-07)
+
+The plan above was written without the library in hand, and three details had to be discovered by
+running it. All three are now in the code, gated on the connector's own switch:
+
+1. **The policy has to expect encrypted assertions.** `XmlEncryptionPolicy::encrypt_assertions()` is
+   the only public constructor that sets the `assertions` field, and without it the SP treats an
+   encrypted element as "no assertion at all" — which surfaces as *signature missing where required*,
+   not as a decryption error.
+2. **The RSA key transport has to be allowed to land on a software key.** The library refuses it by
+   default (RUSTSEC-2023-0071's timing risk) *and* the capability is not compiled in without the
+   `crypto-legacy-rsa-decryption` cargo feature. Both are enabled; the runtime permission is granted
+   only for an opted-in connector.
+3. **The Response envelope must be signed as well.** With an encrypted assertion the library cannot
+   see an assertion signature before it decrypts, so a policy that requires one refuses an unsigned
+   envelope first. The probe signs both.
+
+The reduction this ADR records is unchanged: decryption is the library's, so the decrypted bytes are
+never re-scanned here. What changed is that the trade-off is now a working feature behind a
+per-connector switch instead of a refused request — and the positive case is a suite, not a claim.
+
 ## What this does not do
 
 - **Decryption is not authentication.** The signature check still happens after phase two; an
@@ -58,6 +79,11 @@ what is consumed is what was scanned.
 
 Case 2 is the requirement's own negative; case 5 is the one that keeps the change from being a
 downgrade in disguise.
+
+**State of the plan:** case 1 is `saml-encrypted.sh` (8 checks, in the deploy sweep); case 3 and 4 are
+the phase-one refusals exercised by `saml-signin.sh`; case 5 is every other suite, all of which sign in
+with plaintext assertions; **case 2 is not written yet** — an assertion encrypted to the *wrong* key
+should be refused, and nothing currently proves it.
 ## Amendment: decryption happens inside the library
 
 The decision above says phase two re-runs `scan_xml` on the decrypted bytes. That is not possible
