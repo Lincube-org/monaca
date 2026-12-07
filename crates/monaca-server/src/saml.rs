@@ -1437,8 +1437,12 @@ fn sp_facade(
             // told to, because in its threat model that key lives in an HSM. Ours is sealed with the
             // tenant DEK, which is where the ADR's reduction lands — so the permission is granted
             // only for a connector whose operator opted in, never by default.
+            // Two separate permissions are needed to read an encrypted assertion: the policy has to
+            // expect assertions to arrive encrypted at all (`encrypt_assertions` is the only public
+            // constructor for that), and the RSA key transport has to be allowed to land on a
+            // software key. Both are scoped to a connector whose operator opted in.
             encryption: if accept_encrypted {
-                XmlEncryptionPolicy::default()
+                XmlEncryptionPolicy::encrypt_assertions()
                     .with_insecure_software_rsa_key_transport_decryption_allowed()
             } else {
                 XmlEncryptionPolicy::default()
