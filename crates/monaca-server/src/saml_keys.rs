@@ -29,6 +29,42 @@ pub struct SamlSpKeyBody {
     pub cert_pem: String,
 }
 
+/// `GET /v1/saml/sp-key` — what is registered right now.
+///
+/// The upload route existed without a read, so an operator could replace a key but never see which
+/// one was live. That matters as soon as the SP key is load-bearing: it is the certificate an IdP
+/// has to be pointed at, and the one encrypted assertions are decrypted with (ADR 0013).
+#[utoipa::path(
+    get,
+    path = "/v1/saml/sp-key",
+    tag = "management",
+    summary = "Read the registered SP signing key",
+    responses(
+        (status = 200, description = "The live certificate and when it was registered."),
+        (status = 404, description = "No key pair is registered.")
+    )
+)]
+pub async fn get_sp_key(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+) -> Result<Json<Value>, ApiError> {
+    let (tenant, _) = authorize_admin(&state, &headers).await?;
+    let Some(row) = state.store.active_saml_sp_key(&tenant).await? else {
+        return Err(ApiError::problem(
+            kinds::NOT_FOUND,
+            "no SP key pair is registered for this tenant",
+        ));
+    };
+    Ok(Json(json!({
+        "id": row.id.to_string(),
+        "cert_pem": row.cert_pem.clone(),
+        // The private half is sealed and never leaves the server; the console only needs to know it
+        // exists, which the row itself already answers.
+        "has_private_key": true,
+        "created_at": row.created_at.to_rfc3339(),
+    })))
+}
+
 /// Whether `pem` carries a block with the given header and a non-trivial body.
 ///
 /// Deliberately structural only: the real proof that the key and certificate belong together is the

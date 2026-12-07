@@ -1019,8 +1019,8 @@ const SURFACE: &[(&str, &[&str], &str)] = &[
     ),
     (
         "/v1/saml/sp-key",
-        &["put"],
-        "Register the SP signing key",
+        &["get", "put"],
+        "Read or register the SP signing key",
     ),
     (
         "/v1/workload-trust",
@@ -1519,7 +1519,10 @@ pub fn management_routes() -> Router<Arc<AppState>> {
             post(crate::audit_checkpoint::create_org_checkpoint),
         )
         // R4-03: the SP's own signing key, supplied by an administrator (ADR 0012).
-        .route("/v1/saml/sp-key", put(crate::saml_keys::put_sp_key))
+        .route(
+            "/v1/saml/sp-key",
+            get(crate::saml_keys::get_sp_key).put(crate::saml_keys::put_sp_key),
+        )
         .route(
             "/v1/accounts",
             get(crate::management::list_accounts).post(crate::management::create_account),

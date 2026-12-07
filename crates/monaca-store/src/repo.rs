@@ -1031,6 +1031,9 @@ pub struct SamlSpKeyRow {
     pub private_enc: Vec<u8>,
     /// The certificate the IdP must be given, PEM encoded.
     pub cert_pem: String,
+    /// When the pair was registered; the console shows it so an operator can tell a key from
+    /// last quarter from one uploaded a minute ago.
+    pub created_at: chrono::DateTime<chrono::Utc>,
 }
 
 /// Lightweight active signing-key metadata for multi-instance cache validation.
@@ -7000,7 +7003,7 @@ impl Store {
     ) -> Result<Option<SamlSpKeyRow>, StoreError> {
         let pool = self.tenant_pool(&tenant.db_name).await?;
         Ok(sqlx::query_as::<_, SamlSpKeyRow>(
-            "SELECT id, private_enc, cert_pem FROM tenant.saml_sp_keys
+            "SELECT id, private_enc, cert_pem, created_at FROM tenant.saml_sp_keys
              WHERE retired_at IS NULL
              LIMIT 1",
         )
