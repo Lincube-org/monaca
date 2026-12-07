@@ -48,7 +48,7 @@ use risaml::{
     MetadataTrustPolicy, NameId, Outbound, PendingAuthnRequest, PendingSnapshot, RelayStateParam,
     ReplayCache, ReplayKey, ReplayPolicy, Saml, SamlInstant, SamlValidationContext, SessionIndex,
     SloEndpoint, Sp, SpConfig, SpValidationPolicy, SsoResponse, SsoSession, StartSlo, StartSso,
-    XmlPolicy,
+    XmlEncryptionPolicy, XmlPolicy,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -309,7 +309,7 @@ pub async fn sp_metadata(
     if !connector.enabled {
         return Err(ApiError::not_found("SAML connector"));
     }
-    let sp = saml_sp(&state, &tenant, &connector.connector_id).await?;
+    let sp = saml_sp(&state, &tenant, &connector.connector_id, false).await?;
     Ok((
         StatusCode::OK,
         [(header::CONTENT_TYPE, "application/samlmetadata+xml")],
@@ -432,7 +432,7 @@ async fn consume_logout_request(
     scan_logout_request(&input.xml)
         .map_err(|detail| ApiError::problem(kinds::INVALID_REQUEST, detail))?;
 
-    let sp = saml_sp(&state, &tenant, &connector_id).await?;
+    let sp = saml_sp(&state, &tenant, &connector_id, false).await?;
     let idp = saml_idp(&connector)?;
     let mut replay = CallerOwnedReplay;
     let validation = SamlValidationContext::new(
@@ -677,7 +677,7 @@ async fn start_logout(
     connector: &SamlConnectorRow,
     binding: &SamlBindingRow,
 ) -> Result<Outbound<LogoutRequest>, ApiError> {
-    let sp = saml_sp(state, tenant, &connector.connector_id).await?;
+    let sp = saml_sp(state, tenant, &connector.connector_id, false).await?;
     let idp = saml_idp(connector)?;
     let name_id = NameId::new(
         binding.name_id.clone(),
@@ -1077,7 +1077,13 @@ pub async fn saml_acs(
         ));
     };
 
-    let sp = saml_sp(&state, &tenant, &connector_id).await?;
+    let sp = saml_sp(
+        &state,
+        &tenant,
+        &connector_id,
+        connector.accept_encrypted_assertions,
+    )
+    .await?;
     let idp = saml_idp(&connector)?;
     let pending_request = pending_request(&pending)?;
     let mut replay = CallerOwnedReplay;
@@ -1252,7 +1258,7 @@ pub(crate) async fn saml_authorize(
         ));
     }
 
-    let sp = saml_sp(state, &tenant, connector_id).await?;
+    let sp = saml_sp(state, &tenant, connector_id, false).await?;
     let idp = saml_idp(&connector)?;
     let state_id = Uuid::now_v7().to_string();
     let relay_state =
@@ -1351,6 +1357,7 @@ async fn saml_sp(
     state: &AppState,
     tenant: &TenantRow,
     connector_id: &str,
+    accept_encrypted: bool,
 ) -> Result<Saml<Sp>, ApiError> {
     // R4-03: the administrator-supplied key pair, sealed with the tenant DEK.
     let credentials = match state.store.active_saml_sp_key(tenant).await? {
@@ -1424,6 +1431,16 @@ fn sp_facade(
             // Skew is applied additively to each bound: widening the lower bound means a negative
             // drift, widening the upper bound a positive one.
             clock_drifts: (-SAML_CLOCK_SKEW_MS, SAML_CLOCK_SKEW_MS),
+            // R4-04: the library refuses to decrypt a key transported to a software RSA key unless
+            // told to, because in its threat model that key lives in an HSM. Ours is sealed with the
+            // tenant DEK, which is where the ADR's reduction lands — so the permission is granted
+            // only for a connector whose operator opted in, never by default.
+            encryption: if accept_encrypted {
+                XmlEncryptionPolicy::default()
+                    .with_insecure_software_rsa_key_transport_decryption_allowed(true)
+            } else {
+                XmlEncryptionPolicy::default()
+            },
             ..XmlPolicy::default()
         })
         .credentials(credentials)
