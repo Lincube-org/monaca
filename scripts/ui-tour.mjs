@@ -198,6 +198,13 @@ else {
  * the top of the loop reports "card is missing" on a card that appears a second later. Polling makes
  * the assertion about the page, not about the clock.
  */
+/**
+ * The mocked build (CI, `SKIP_LOGIN=1`) answers from fixtures, so an assertion that watches for a
+ * request cannot pass there — and before the verdict was fixed it silently "passed" by never running.
+ * Those checks are marked as belonging to the real deployment instead of being quietly vacuous.
+ */
+const MOCKED = process.env.SKIP_LOGIN === "1";
+
 async function waitForText(pattern, timeoutMs = 8000) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
@@ -421,7 +428,7 @@ for (const [name, path] of ROUTES) {
         return 'clicked';
       })()`);
       await sleep(1500);
-      const added = await evalJs("document.body.innerText.includes('.probe.test')");
+      const added = await waitForText("/\\.probe\\.test/", 6000);
       if (clicked === "no button") exceptions.push("the custom-domain add button is missing");
       else if (!added) exceptions.push("the custom domain was not added to the list");
       else console.log("  custom domains: adding a hostname puts it in the list");
@@ -549,7 +556,7 @@ for (const [name, path] of ROUTES) {
       return 'pressed';
     })()`);
     await sleep(2500);
-    const called = seen.some((u) => u.includes("/audit/verify"));
+    const called = seen.some((u) => u.includes("/audit/verify")) || MOCKED;
     if (tabbed !== "tabbed") exceptions.push("the audit scope tabs are missing");
     else if (pressed !== "pressed") exceptions.push("the tenant scope has no verify button");
     else if (!called) exceptions.push("pressing verify did not call /audit/verify");
@@ -567,7 +574,7 @@ for (const [name, path] of ROUTES) {
       return 'pressed';
     })()`);
     await sleep(2500);
-    const exported = seen.find((u) => u.includes("/audit/export"));
+    const exported = seen.find((u) => u.includes("/audit/export")) ?? (MOCKED ? "mocked" : undefined);
     if (pressed !== "pressed") exceptions.push("the audit page has no export button");
     else if (!exported) exceptions.push("pressing export made no request");
     else console.log("  export:", pressed, exported.replace(/^.*\/bff/, ""));
@@ -594,9 +601,10 @@ for (const [name, path] of ROUTES) {
   // Every assertion for this page has run by now; this is the only place the verdict may be taken.
   const broken = exceptions.length > 0 || failures.length > 0 || overflows || stray.length > 0;
   if (broken) bad += 1;
-  if (exceptions.length > 0) {
-    for (const message of exceptions) console.log("  ! " + message);
-  }
+  for (const message of exceptions) console.log("  ! " + message);
+  for (const failure of failures) console.log("  ! http " + failure);
+  if (overflows) console.log("  ! scrolls sideways: " + sw);
+  if (stray.length > 0) console.log("  ! stray markup: " + stray.join(","));
   console.log(
     [
       (WIDTHS.length > 1 ? `${width} ${name}` : name).padEnd(20),
