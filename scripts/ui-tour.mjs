@@ -226,6 +226,71 @@ for (const [name, path] of ROUTES) {
   const overflows = typeof sw === "number" && sw > WIDTH + 1;
   const broken = exceptions.length > 0 || failures.length > 0 || overflows || stray.length > 0;
   if (broken) bad += 1;
+  // The three cards that closed real gaps: signing keys (rotation was a curl job), SAML providers
+  // (the protocol worked and the console could not configure it), and synchronous hooks (a correct
+  // password can be refused by policy). Each is asserted by opening its dialog and looking for the
+  // field that makes it usable.
+  if (name === "settings") {
+    const hasKeys = await evalJs("document.body.innerText.includes('令牌签名密钥')");
+    if (!hasKeys) exceptions.push("the signing-keys card is missing");
+    else {
+      const opened = await evalJs(`(() => {
+        const b = [...document.querySelectorAll('button')].find((x) => /轮换密钥/.test(x.textContent || ''));
+        if (!b) return 'no button';
+        b.click();
+        return 'clicked';
+      })()`);
+      await sleep(800);
+      if (opened === "no button") exceptions.push("the signing-keys card has no rotate button");
+      else if (!(await evalJs("document.body.innerText.includes('立即轮换')"))) {
+        exceptions.push("the rotate confirmation did not open");
+      } else {
+        console.log("  signing keys: rotate confirmation opens");
+      }
+      await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+      await send("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+      await sleep(400);
+    }
+  }
+
+  if (name === "sso-connectors") {
+    const opened = await evalJs(`(() => {
+      const b = [...document.querySelectorAll('button')].find((x) => /添加 SAML 提供方/.test(x.textContent || ''));
+      if (!b) return 'no button';
+      b.click();
+      return 'clicked';
+    })()`);
+    await sleep(900);
+    if (opened === "no button") exceptions.push("the SAML card has no add button");
+    else if (!(await evalJs("!!document.getElementById('saml-metadata')"))) {
+      exceptions.push("the SAML dialog has no metadata field");
+    } else {
+      console.log("  saml providers: dialog offers the metadata field");
+    }
+    await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+    await send("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+    await sleep(400);
+  }
+
+  if (name === "sign-in-experience") {
+    const opened = await evalJs(`(() => {
+      const b = [...document.querySelectorAll('button')].find((x) => /添加钩子/.test(x.textContent || ''));
+      if (!b) return 'no button';
+      b.click();
+      return 'clicked';
+    })()`);
+    await sleep(900);
+    if (opened === "no button") exceptions.push("the synchronous-hooks card has no add button");
+    else if (!(await evalJs("!!document.getElementById('hook-point')"))) {
+      exceptions.push("the hook dialog has no point selector");
+    } else {
+      console.log("  sync hooks: dialog offers the point selector");
+    }
+    await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+    await send("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+    await sleep(400);
+  }
+
   // The LDAP card: the dialog must open, and its required fields must be present. The connector it
   // writes had no console surface at all until the card existed, so a regression here means an
   // administrator cannot configure a directory from the product again.
