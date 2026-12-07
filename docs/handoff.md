@@ -55,6 +55,23 @@ Both workflows are green on `feat/m2-o2-dcr` as of `240571e`; the snapshot with 
 
 **A green run is not evidence that a gate executed.** Every one of these prints a line; read it.
 
+## Claims whose evidence was a script that no longer exists
+
+Five ledger rows record a result from a throw-away script that ran once on the HK box and was never
+committed. The results were real — the rows describe what the script did and what it answered — but
+**none of them can be re-run today**, and a check that cannot be re-run is a memory, not evidence.
+
+| row | behaviour | durable evidence today |
+|---|---|---|
+| R1-07 | a signed request object (RFC 9101) is verified before its parameters are honoured | none |
+| R1-08 | mTLS client authentication with a pinned certificate fingerprint, and `cnf.x5t#S256` in the token | none |
+| R3-01 | SCIM Groups round trip (members, unbound-key refusal) | `scim.sh` covers Users and the filter rule; Groups only by the unit test named in the row |
+| R5-03 | an admin credential narrowed to one resource family (`monaca:admin:clients`) | `resource-scopes.sh` covers audience and scope, not the family narrowing |
+| R11-05 | `/internal/*` certificate-fingerprint pinning | none |
+
+The fix is not a paragraph: each row needs a probe that runs in the sweep. That is the honest
+conversion of "I verified it once" into "it stays verified", and it is why the other twenty-five
+suites are worth more than the claims they replaced.
 ## Known limitations, found by using the product
 
 **A machine identity is paused, never deleted — and that pause only just became reachable.**
