@@ -112,6 +112,31 @@ which is where the fixture, not the server, becomes the limitation: this hand-bu
 `EncryptedData` encrypts the *serialized* assertion, while the SP verifies the signature over the
 **canonicalised** decrypted element.
 
+## R4-04 is closed (2026-12-07)
+
+The encrypted assertion is **accepted**, and it produces a session:
+
+```
+POST the encrypted assertion to the ACS
+→ HTTP/2 302  https://logto.lincube.top/bff/callback?code=…&state=s1
+→ account enc134@enc134.local provisioned just in time
+```
+
+Three things had to be true, and only the first was known when this document was first written:
+
+1. **Our own gate** had to let the response through (`accept_encrypted_assertions` on the connector).
+2. **The library had to be allowed to decrypt it.** risaml refuses a session key transported to a
+   *software* RSA key by default — RUSTSEC-2023-0071's timing risk — and the capability is not even
+   compiled in without the `crypto-legacy-rsa-decryption` cargo feature. Both are now enabled, and
+   both are reached only for a connector whose operator opted in.
+3. **The Response envelope had to be signed**, not only the assertion inside it. With an encrypted
+   assertion the library cannot see an assertion signature until it decrypts, so a policy that
+   requires one refuses an unsigned envelope before that point.
+
+The reduction ADR 0013 records is still real: decryption happens inside the library, so the decrypted
+bytes cannot be re-scanned here. What changed is that the trade-off is now a working feature behind a
+per-connector switch instead of a refused request.
+
 ## What is left
 
 1. Produce an encryption that survives canonicalisation. `xmlsec1` 1.2.41 from Debian could not be
