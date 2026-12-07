@@ -14,7 +14,7 @@ use axum::response::{IntoResponse, Response};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use monaca_audit::{AuditActorType, AuditDecision, AuditEvent, AuditSubject};
-use monaca_types::{EventId, TypedId as _};
+use monaca_types::{AgentId, EventId, GrantId, TypedId as _};
 use uuid::Uuid;
 
 use crate::error::{ApiError, kinds};
@@ -44,8 +44,10 @@ fn trust_json(row: &monaca_store::WorkloadTrustRow) -> Value {
         "issuer": row.issuer,
         "jwks_uri": row.jwks_uri,
         "audience": row.audience,
-        "agent_id": row.agent_id.to_string(),
-        "grant_id": row.grant_id.to_string(),
+        // Typed ids, like every other management route: the create body takes `agt_…`/`grt_…`, and
+        // answering with bare UUIDs made the console show two different spellings of the same thing.
+        "agent_id": AgentId::from_uuid(row.agent_id).to_typed_string(),
+        "grant_id": GrantId::from_uuid(row.grant_id).to_typed_string(),
         "enabled": row.enabled,
         "created_at": ts(row.created_at),
     })
