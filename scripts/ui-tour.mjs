@@ -226,6 +226,32 @@ for (const [name, path] of ROUTES) {
   const overflows = typeof sw === "number" && sw > WIDTH + 1;
   const broken = exceptions.length > 0 || failures.length > 0 || overflows || stray.length > 0;
   if (broken) bad += 1;
+  // The LDAP card: the dialog must open, and its required fields must be present. The connector it
+  // writes had no console surface at all until the card existed, so a regression here means an
+  // administrator cannot configure a directory from the product again.
+  if (name === "settings") {
+    const opened = await evalJs(`(() => {
+      const b = [...document.querySelectorAll('button')].find((x) => /添加目录/.test(x.textContent || ''));
+      if (!b) return 'no button';
+      b.click();
+      return 'clicked';
+    })()`);
+    await sleep(1000);
+    if (opened === "no button") exceptions.push("the LDAP card has no add button");
+    else {
+      const fields = ["ldap-id", "ldap-name", "ldap-url", "ldap-bind", "ldap-secret", "ldap-base", "ldap-domain"];
+      const missing = [];
+      for (const id of fields) {
+        if (!(await evalJs(`!!document.getElementById('${id}')`))) missing.push(id);
+      }
+      if (missing.length > 0) exceptions.push("the LDAP dialog is missing: " + missing.join(", "));
+      else console.log("  ldap dialog: opened all " + fields.length + " required fields");
+      await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+      await send("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+      await sleep(500);
+    }
+  }
+
   // The agent dialog: it must open *and* offer an owner. Both were broken once — the dialog opened
   // with an empty select (members loaded after it) and refused to submit with a message identical to
   // the hint beneath it, so the form looked like it did nothing.
