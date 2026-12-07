@@ -61,7 +61,10 @@ pub async fn get_sp_key(
         // The private half is sealed and never leaves the server; the console only needs to know it
         // exists, which the row itself already answers.
         "has_private_key": true,
-        "created_at": row.created_at.to_rfc3339(),
+        "created_at": row
+            .created_at
+            .format(&time::format_description::well_known::Rfc3339)
+            .unwrap_or_default(),
     })))
 }
 

@@ -1033,7 +1033,7 @@ pub struct SamlSpKeyRow {
     pub cert_pem: String,
     /// When the pair was registered; the console shows it so an operator can tell a key from
     /// last quarter from one uploaded a minute ago.
-    pub created_at: chrono::DateTime<chrono::Utc>,
+    pub created_at: OffsetDateTime,
 }
 
 /// Lightweight active signing-key metadata for multi-instance cache validation.
