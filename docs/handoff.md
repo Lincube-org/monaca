@@ -6,7 +6,7 @@ Written for whoever picks this up next. Every number below is produced by a comm
 
 ```bash
 bash scripts/ledger-count.sh      # rows: 65/77   header: 65/77
-ls scripts/probes/*.{sh,mjs} | wc -l   # 49 probes
+ls scripts/probes/*.{sh,mjs} | wc -l   # 50 probes
 ```
 
 **No row is marked partially implemented.** A row says 「已实现」 only when there is a machine-verifiable
@@ -20,7 +20,7 @@ lists them as questions with a recommendation.
 the running deployment and print PASS/FAIL lines. Two are browser probes (`ui-tour.mjs`,
 `consent-flow.mjs`, `signout.mjs`) because the thing being checked only exists in a browser.
 
-`bash scripts/probes/verify-deploy.sh` runs the twenty-eight suites and prints one verdict with a total it
+`bash scripts/probes/verify-deploy.sh` runs the twenty-nine suites and prints one verdict with a total it
 counts itself — never quote a number that the script can print for you.
 
 The probes are written to fail a *fake* implementation, not a broken one:
@@ -65,7 +65,7 @@ committed. The results were real — the rows describe what the script did and w
 |---|---|---|
 | R1-07 | a signed request object (RFC 9101) is verified before its parameters are honoured | none |
 | R1-08 | mTLS client authentication with a pinned certificate fingerprint, and `cnf.x5t#S256` in the token | none |
-| R3-01 | SCIM Groups round trip (members, unbound-key refusal) | `scim.sh` covers Users and the filter rule; Groups only by the unit test named in the row |
+| R3-01 | SCIM Groups round trip (members, unbound-key refusal) | **`scim-groups.sh`** (8 checks) — which found that `GET /Groups/{id}` answered 405, now fixed |
 | R5-03 | an admin credential narrowed to one resource family (`monaca:admin:clients`) | **`admin-families.sh`** (11 checks) — three ceilings, each reaching its own family and refused the other |
 | R11-05 | `/internal/*` certificate-fingerprint pinning | none |
 
