@@ -39,6 +39,8 @@ import type {
   Grant,
   ApiKey,
   CreatedApiKey,
+  SamlConnector,
+  CreateSamlConnectorRequest,
   SigningKey,
   CreateApiKeyRequest,
   LdapConnector,
@@ -241,6 +243,10 @@ export interface MonacaApi {
   createTenantDomain(body: CreateTenantDomainRequest): Promise<TenantDomain>;
   tenantDomainAction(host: string, action: TenantDomainAction): Promise<TenantDomain>;
   deleteTenantDomain(host: string): Promise<void>;
+  listSamlConnectors(): Promise<Page<SamlConnector>>;
+  createSamlConnector(body: CreateSamlConnectorRequest): Promise<SamlConnector>;
+  deleteSamlConnector(connector: string): Promise<void>;
+
   listSigningKeys(): Promise<Page<SigningKey>>;
   rotateSigningKey(overlapSecs?: number): Promise<SigningKey>;
   retireSigningKey(kid: string): Promise<void>;

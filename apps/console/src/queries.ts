@@ -29,6 +29,8 @@ import type {
   CreateOrgInvitationRequest,
   ApiKey,
   CreatedApiKey,
+  SamlConnector,
+  CreateSamlConnectorRequest,
   SigningKey,
   CreateApiKeyRequest,
   CreateLdapConnectorRequest,
@@ -164,6 +166,42 @@ export function useTenantDomainAction() {
     },
   });
 }
+/**
+ * SAML identity providers.
+ *
+ * Creating one is a paste: the trust anchor is the IdP's metadata document, and everything else
+ * (entity id, ACS, SP metadata URL) is derived from it or from this deployment's host.
+ */
+export function useSamlConnectors(): UseQueryReturnType<Page<SamlConnector>, Error> {
+  return useQuery({
+    queryKey: ["saml-connectors"],
+    queryFn: () => api.listSamlConnectors(),
+    staleTime: STALE.slow,
+  });
+}
+
+export function useCreateSamlConnector() {
+  const client = useQueryClient();
+  return useMutation<SamlConnector, Error, CreateSamlConnectorRequest>({
+    mutationFn: (body) => api.createSamlConnector(body),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: ["saml-connectors"] });
+      invalidateTenantAudit(client);
+    },
+  });
+}
+
+export function useDeleteSamlConnector() {
+  const client = useQueryClient();
+  return useMutation<void, Error, string>({
+    mutationFn: (connector) => api.deleteSamlConnector(connector),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: ["saml-connectors"] });
+      invalidateTenantAudit(client);
+    },
+  });
+}
+
 /**
  * Signing keys.
  *

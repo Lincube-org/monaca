@@ -21,6 +21,7 @@ import type { SsoConnector } from "@/api/types";
 import DataView from "@/components/DataView.vue";
 import type { DataColumn } from "@/components/data-view";
 import PageHeader from "@/components/PageHeader.vue";
+import SamlConnectorsCard from "@/components/SamlConnectorsCard.vue";
 import QueryBoundary from "@/components/QueryBoundary.vue";
 import { t } from "@/i18n";
 import { useCanWrite } from "@/composables/use-can-write";
@@ -234,6 +235,8 @@ const columns: DataColumn[] = [
         </Button>
       </template>
     </PageHeader>
+
+  <SamlConnectorsCard />
 
     <QueryBoundary
       :loading="connectors.isPending.value"

@@ -453,6 +453,46 @@ export interface Webhook {
 export type CreatedWebhook = Webhook & { secret: string };
 
 /**
+ * A SAML 2.0 identity provider (`/v1/saml-connectors`).
+ *
+ * The trust anchor is the IdP metadata the administrator pastes in; the SP URLs are derived from it
+ * and from this deployment's own host, and they are what the IdP has to be pointed at. The console
+ * shows them because "which ACS did I register at the IdP" is the first question when a SAML sign-in
+ * fails.
+ */
+export interface SamlConnector {
+  connector_id: string;
+  display_name: string;
+  /** The IdP's entity id, parsed out of the metadata. */
+  entity_id: string;
+  email_domains: string[];
+  email_attribute: string;
+  role_attribute: string | null;
+  enabled: boolean;
+  /** Where the IdP posts the assertion. */
+  acs_url: string;
+  /** The SP metadata the IdP can import. */
+  sp_metadata_url: string;
+  slo_url: string;
+  /** Whether assertions encrypted to the SP certificate are accepted (R4-04). */
+  accept_encrypted_assertions?: boolean;
+  created_at: string;
+}
+
+/** The body of `POST /v1/saml-connectors`. */
+export interface CreateSamlConnectorRequest {
+  connector_id: string;
+  display_name: string;
+  /** The IdP's metadata XML, exactly as downloaded from it. */
+  metadata_xml: string;
+  email_domains: string[];
+  email_attribute?: string;
+  role_attribute?: string;
+  /** Off unless the operator asks: see ADR 0013. */
+  accept_encrypted_assertions?: boolean;
+}
+
+/**
  * A token signing key (ES256), as `/v1/signing-keys` reports it.
  *
  * Rotation is a three-state dance, and the page shows all three because the states are the

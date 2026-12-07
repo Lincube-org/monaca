@@ -10,6 +10,8 @@ import { ApiError, type MonacaApi } from "./contract";
 import type {
   ApiKey,
   CreatedApiKey,
+  SamlConnector,
+  CreateSamlConnectorRequest,
   SigningKey,
   CreateApiKeyRequest,
   CreateLdapConnectorRequest,
@@ -188,6 +190,8 @@ class MockStore {
    * one — the real server seals it and never lists it, which the page honours by hiding it.
    */
   private webhooks: (Webhook & { secret: string })[] = [];
+  /** SAML providers; empty on a fresh tenant. */
+  private samlConnectors: SamlConnector[] = [];
   /** One active signing key, as a fresh tenant has. */
   private signingKeys: SigningKey[] = [
     {
@@ -2429,6 +2433,43 @@ class MockStore {
    * The mock keeps one seeded connector and refuses to hand back the bind password, exactly as the
    * server does — the page has to work with `has_bind_password` alone.
    */
+  /** SAML providers; the SP URLs are derived the way the server derives them. */
+  listSamlConnectors(): Page<SamlConnector> {
+    return { items: this.samlConnectors.map((row) => ({ ...row })), next: null };
+  }
+
+  async createSamlConnector(body: CreateSamlConnectorRequest): Promise<SamlConnector> {
+    if (!body.metadata_xml.includes("EntityDescriptor")) {
+      throw new ApiError("the IdP metadata is not an EntityDescriptor", { status: 400 });
+    }
+    if (this.samlConnectors.some((row) => row.connector_id === body.connector_id)) {
+      throw new ApiError("a connector with that id already exists", { status: 409 });
+    }
+    const now = new Date().toISOString();
+    const row: SamlConnector = {
+      connector_id: body.connector_id,
+      display_name: body.display_name,
+      entity_id: /entityID="([^"]+)"/.exec(body.metadata_xml)?.[1] ?? "",
+      email_domains: [...body.email_domains],
+      email_attribute: body.email_attribute ?? "email",
+      role_attribute: body.role_attribute ?? null,
+      enabled: true,
+      acs_url: `https://auth.example.test/t/${TENANT}/sso/${body.connector_id}/acs`,
+      sp_metadata_url: `https://auth.example.test/t/${TENANT}/sso/${body.connector_id}/metadata`,
+      slo_url: `https://auth.example.test/t/${TENANT}/sso/${body.connector_id}/slo`,
+      accept_encrypted_assertions: body.accept_encrypted_assertions ?? false,
+      created_at: now,
+    };
+    this.samlConnectors.push(row);
+    return { ...row };
+  }
+
+  async deleteSamlConnector(connector: string): Promise<void> {
+    const index = this.samlConnectors.findIndex((row) => row.connector_id === connector);
+    if (index < 0) throw new ApiError("connector not found", { status: 404 });
+    this.samlConnectors.splice(index, 1);
+  }
+
   /** Signing keys: one active, plus whatever is in its overlap window. */
   listSigningKeys(): Page<SigningKey> {
     return { items: this.signingKeys.map((row) => ({ ...row })), next: null };
@@ -4080,6 +4121,18 @@ export const mockApi: MonacaApi = {
   },
   async deleteTenantDomain(host: string) {
     return store.deleteTenantDomain(host);
+  },
+  async listSamlConnectors() {
+    await delay();
+    return store.listSamlConnectors();
+  },
+  async createSamlConnector(body) {
+    await delay();
+    return store.createSamlConnector(body);
+  },
+  async deleteSamlConnector(connector) {
+    await delay();
+    return store.deleteSamlConnector(connector);
   },
   async listSigningKeys() {
     await delay();
