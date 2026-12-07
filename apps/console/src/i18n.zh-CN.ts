@@ -1102,6 +1102,8 @@ export const zhCN = {
       revoked: "{name} 已撤销",
       failed: "操作未成功",
       invalid: "需要名称和至少一个作用域。",
+      readOnly: "此页只读",
+      whereToChange: "创建与撤销密钥需要完整的管理权限，浏览器会话不持有它——请用具备该权限的凭据操作。",
       scimHint: "SCIM 位于 /t/{tenant}/scim/v2，用这里的密钥认证；管理组需要一个绑定到组织的密钥。",
     },
     ldap: {

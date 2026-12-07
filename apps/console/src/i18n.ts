@@ -1355,6 +1355,8 @@ export const messages = {
       revoked: "{name} revoked",
       failed: "That did not work",
       invalid: "A name and at least one scope are required.",
+      readOnly: "Read-only here",
+      whereToChange: "Creating and revoking a key needs full management access, which a browser session does not carry — use a credential that has it.",
       scimHint: "SCIM lives at /t/{tenant}/scim/v2 and authenticates with one of these keys; group management needs a key bound to an organization.",
     },
     ldap: {
