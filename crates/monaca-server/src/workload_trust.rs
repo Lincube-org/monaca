@@ -13,11 +13,12 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use monaca_types::TypedId as _;
+use monaca_audit::{AuditActorType, AuditDecision, AuditEvent, AuditSubject};
+use monaca_types::{EventId, TypedId as _};
 use uuid::Uuid;
 
 use crate::error::{ApiError, kinds};
-use crate::management::{audit_admin, authorize_admin, authorize_admin_read, ts};
+use crate::management::{AdminPrincipal, authorize_admin, authorize_admin_read, ts};
 use crate::state::AppState;
 
 /// The body of `POST /v1/workload-trust` (ADR-0009 §1).
@@ -126,6 +127,35 @@ pub async fn create_workload_trust(
     Ok((StatusCode::CREATED, Json(trust_json(&row))).into_response())
 }
 
+/// Append the audit entry for a revocation.
+///
+/// Withdrawing a credential path is the change an audit trail exists for, so the row id goes in the
+/// payload and the tenant is the subject — the same shape the custom-domain routes use.
+async fn audit_revocation(
+    state: &Arc<AppState>,
+    tenant: &monaca_store::TenantRow,
+    admin: &AdminPrincipal,
+    id: &str,
+) {
+    let event = AuditEvent {
+        id: EventId::new(),
+        at: state.now(),
+        action: "workload_trust.deleted".into(),
+        actor_chain: vec![admin.actor()],
+        subject: AuditSubject {
+            subject_type: AuditActorType::Tenant,
+            id: Some(tenant.tenant_id().to_typed_string()),
+        },
+        decision: AuditDecision::Allow,
+        grant_id: None,
+        jti: None,
+        payload: json!({ "workload_trust_id": id }),
+    };
+    if let Err(err) = state.audit_tenant(tenant, &event).await {
+        tracing::warn!(%err, "could not append the workload-trust audit event");
+    }
+}
+
 /// `DELETE /v1/workload-trust/{id}` — revoke a trust relationship.
 ///
 /// The store could already remove the row; nothing exposed it, which left a relationship permanent
@@ -152,15 +182,7 @@ pub async fn delete_workload_trust(
             "no such trust relationship",
         ));
     }
-    audit_admin(
-        &state,
-        &tenant,
-        &admin,
-        "workload_trust.deleted",
-        &raw_id,
-        json!({}),
-    )
-    .await;
+    audit_revocation(&state, &tenant, &admin, &raw_id).await;
     Ok(StatusCode::NO_CONTENT)
 }
 
