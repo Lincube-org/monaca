@@ -81,11 +81,13 @@ run "scim" scim.sh
 run "custom domain" custom-domain.sh
 # 20. Synchronous hooks: a correct password can be refused, and an outage follows its fail policy.
 run "sync hooks" hooks.sh
-# 21. The sign-in toggles must bite: what an operator switches off has to be refused.
+# 21. R4-04's positive case: an assertion encrypted to the SP certificate is decrypted and accepted.
+run "saml encrypted assertion" saml-encrypted.sh
+# 22. The sign-in toggles must bite: what an operator switches off has to be refused.
 run "sign-in toggles" sign-in-toggles.sh
-# 22. A mandatory MFA policy stops the sign-in at enrollment instead of issuing a code.
+# 23. A mandatory MFA policy stops the sign-in at enrollment instead of issuing a code.
 run "mfa policy" mfa-policy.sh
-# 23. Rate limiting, last because it throttles the token endpoint every other suite needs.
+# 24. Rate limiting, last because it throttles the token endpoint every other suite needs.
 run "rate limit" rate-limit.sh
 
 echo
