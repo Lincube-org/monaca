@@ -1,0 +1,14 @@
+{
+  "name": "@monaca/e2e-suite",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Opaque-box E2E test suite and local mock harnesses for Monaca",
+  "type": "module",
+  "scripts": {
+    "e2e": "bun run src/cli.ts",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "bun test",
+    "test:mocks": "bun test mocks/mocks.test.ts",
+    "test:self": "bun test src/runner.test.ts"
+  }
+}

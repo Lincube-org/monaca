@@ -63,7 +63,21 @@ const path = await ev("location.pathname");
 path === "/sign-in" || path === "/sign-up"
   ? ok("after idling past the timeout the sign-in page comes back")
   : no("after idling, the console was entered at " + path);
-// Put the tenant back the way it was found, whatever the assertions said.
+// Put the tenant back the way it was found. This has to sign in again first: the whole point of the
+// probe is that the session is now dead, so a restore through the old cookies would itself answer
+// 401 — which is how a previous version left the tenant at ten seconds.
+if (original !== null && /\/sign-in/.test((await ev("location.pathname")) || "")) {
+  await ev(`(() => {
+    const set = (el, v) => { const d = Object.getOwnPropertyDescriptor(el.constructor.prototype, 'value'); d.set.call(el, v); el.dispatchEvent(new Event('input', { bubbles: true })); };
+    const e = document.querySelector('input[autocomplete="username"]');
+    const p = document.querySelector('input[type="password"]');
+    if (e && p) { set(e, 'demo@demo.localhost'); set(p, 'Testpass'); }
+  })()`);
+  await sleep(600);
+  await ev("(() => { const b = [...document.querySelectorAll('button')].find(x => x.type === 'submit'); b && b.click(); })()");
+  for (let i = 0; i < 40; i++) { if ((await ev("location.host")) === "logto.lincube.top") break; await sleep(500); }
+}
+
 if (original !== null) {
   await ev(
     `fetch('/bff/api/sign-in-experience',{credentials:'same-origin',method:'PATCH',headers:{'content-type':'application/json'},body:JSON.stringify({session_idle_timeout_secs:${original}})}).then(r=>r.status)`,
