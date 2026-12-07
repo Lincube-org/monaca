@@ -1439,7 +1439,7 @@ fn sp_facade(
             // only for a connector whose operator opted in, never by default.
             encryption: if accept_encrypted {
                 XmlEncryptionPolicy::default()
-                    .with_insecure_software_rsa_key_transport_decryption_allowed(true)
+                    .with_insecure_software_rsa_key_transport_decryption_allowed()
             } else {
                 XmlEncryptionPolicy::default()
             },
