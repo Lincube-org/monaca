@@ -456,15 +456,18 @@ export type CreatedWebhook = Webhook & { secret: string };
  * A token signing key (ES256), as `/v1/signing-keys` reports it.
  *
  * Rotation is a three-state dance, and the page shows all three because the states are the
- * operation: `active` signs new tokens, `overlap` still verifies but no longer signs (that window is
+ * operation: `active` signs new tokens, `retiring` still verifies but no longer signs (that window is
  * what lets a token issued seconds before the rotation keep working), and `retired` verifies nothing.
+ *
+ * The middle state is spelled `retiring` by the server; guessing `overlap` type-checks fine and then
+ * renders nothing, which is why the union below is the one the API actually emits.
  */
 export interface SigningKey {
   id: string;
   /** The `kid` that appears in every token header. */
   kid: string;
   alg: string;
-  state: "active" | "overlap" | "retired";
+  state: "active" | "retiring" | "retired";
   created_at: string;
   rotated_at: string | null;
   /** When the overlap window closes; null for the active key. */

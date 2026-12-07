@@ -2439,7 +2439,7 @@ class MockStore {
     const overlap = overlapSecs ?? 86_400;
     for (const row of this.signingKeys) {
       if (row.state === "active") {
-        row.state = "overlap";
+        row.state = "retiring";
         row.rotated_at = now.toISOString();
         row.overlap_until = new Date(now.getTime() + overlap * 1000).toISOString();
       }

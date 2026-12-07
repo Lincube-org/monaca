@@ -49,13 +49,13 @@ const confirmRetire = ref<SigningKey | null>(null);
 
 const TONE: Record<SigningKey["state"], "allow" | "warn" | "muted"> = {
   active: "allow",
-  overlap: "warn",
+  retiring: "warn",
   retired: "muted",
 };
 
 const LABEL: Record<SigningKey["state"], MessageKey> = {
   active: "tenant.signingKeys.stateActive",
-  overlap: "tenant.signingKeys.stateOverlap",
+  retiring: "tenant.signingKeys.stateOverlap",
   retired: "tenant.signingKeys.stateRetired",
 };
 
@@ -130,7 +130,7 @@ async function doRetire(): Promise<void> {
               </p>
             </div>
             <Button
-              v-if="canWrite && row.state === 'overlap'"
+              v-if="canWrite && row.state === 'retiring'"
               variant="ghost"
               size="sm"
               class="shrink-0 text-ink-muted hover:text-deny"
