@@ -640,17 +640,6 @@ pub async fn rotate_api_key(
 }
 
 /// `DELETE /v1/api-keys/{key}`.
-#[utoipa::path(
-    delete,
-    path = "/v1/api-keys/{key}",
-    tag = "management",
-    summary = "Revoke an API key",
-    params(("key" = String, Path, description = "The akey_ id")),
-    responses(
-        (status = 204, description = "Revoked; the credential is refused on the next request."),
-        (status = 404, description = "No such key, or it was already revoked.")
-    )
-)]
 /// `POST /v1/api-keys/{key}/purge` — forget a key that is already revoked.
 ///
 /// Revoking keeps the row on purpose: the list is the record of which credentials existed. That makes
@@ -702,6 +691,17 @@ pub async fn purge_api_key(
     Ok(StatusCode::NO_CONTENT)
 }
 
+#[utoipa::path(
+    delete,
+    path = "/v1/api-keys/{key}",
+    tag = "management",
+    summary = "Revoke an API key",
+    params(("key" = String, Path, description = "The akey_ id")),
+    responses(
+        (status = 204, description = "Revoked; the credential is refused on the next request."),
+        (status = 404, description = "No such key, or it was already revoked.")
+    )
+)]
 pub async fn revoke_api_key(
     State(state): State<Arc<AppState>>,
     Path(raw_id): Path<String>,
