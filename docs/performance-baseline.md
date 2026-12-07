@@ -45,10 +45,39 @@ the kind of thing that shows up as "the sign-in page was slow once" and never ge
 cheap mitigations if it recurs: keep the tunnel warm (a synthetic probe every few minutes), and let
 the edge cache the two `.well-known` documents, which change only when signing keys rotate.
 
+## Concurrency — measured later the same day
+
+Twenty threads per path, five seconds each, through the tunnel, with a browser user agent.
+
+| path | workers | ok/s | p50 | p95 | p99 | errors |
+|---|---|---|---|---|---|---|
+| `openid-configuration` | 20 | 247 | 67 ms | 112 ms | 326 ms | 0 |
+| `/v1/accounts` | 20 | 120 | 79 ms | 116 ms | 317 ms | **697 × 429** |
+| `/v1/audit` | 10 | 0 | — | — | — | **891 × 429** |
+| `/oauth2/token` | 6 | 53 | 84 ms | 258 ms | **1117 ms** | 0 |
+
+Three things to read out of that:
+
+1. **The rate limiter is doing its job.** The management API answered 429 once a burst started, which
+   is the behaviour `rate-limit.sh` asserts deliberately — a load test is simply the easiest way to
+   see it from the outside. It is not a capacity finding, and the `audit` row is the same 429 after
+   the budget for the window was already spent by the row above it.
+2. **The token endpoint's tail is long.** p50 84 ms is fine; p99 1117 ms is **13× the median** at six
+   concurrent callers. That is signing plus a database write, and it is the only path here whose tail
+   would be felt by a user refreshing a sign-in.
+3. **Discovery scales without drama** — 247/s with no errors, because it is answered from memory.
+
+## A practical note
+
+`urllib`'s default user agent is answered with **403** by the edge in front of this deployment, while
+`curl` gets 200. Any monitoring or load script written in Python has to send a user agent, or it will
+look like an outage. This cost one wasted run to find.
+
 ## What this baseline does not cover
 
-- **Concurrency.** Every number above is one request at a time. Nothing here says what happens at 50
-  or 500 parallel sign-ins.
+- **Deep concurrency.** Twenty threads on one node is a floor, not a ceiling: nothing here says what
+  happens at 500 parallel sign-ins, and the rate limiter would answer most of them with 429 anyway.
+- **Sustained load.** Five-second bursts, not an hour.
 - **Database under load.** The audit page's p95 (167 ms) is the first hint that a wider query is
   doing work; it is not evidence of a problem at 12 samples.
 - **Cold start.** All of this was measured against a server that had been up for hours.
