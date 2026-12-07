@@ -8,7 +8,6 @@ import { newId } from "@/lib/typed-id";
 
 import { ApiError, type MonacaApi } from "./contract";
 import type {
-  AccountImportResult,
   ApiKey,
   CreatedApiKey,
   Hook,
@@ -17,7 +16,6 @@ import type {
   SamlConnector,
   SamlSpKey,
   PutSamlSpKeyRequest,
-  ExportedAccount,
   CreateSamlConnectorRequest,
   SigningKey,
   CreateApiKeyRequest,
@@ -2491,48 +2489,6 @@ class MockStore {
     this.hooks.splice(index, 1);
   }
 
-  /** Bulk import: parse the CSV the way the server does, and honour dry_run. */
-  async importAccounts(input: { csv: string; dryRun: boolean; idempotencyKey: string }): Promise<AccountImportResult> {
-    if (!input.idempotencyKey && !input.dryRun) {
-      throw new ApiError("an import that applies requires an Idempotency-Key header", { status: 400 });
-    }
-    const lines = input.csv.split(/\r?\n/).filter((line) => line.trim().length > 0);
-    const header = (lines.shift() ?? "").split(",").map((name) => name.trim().toLowerCase());
-    const emailAt = header.indexOf("email");
-    if (emailAt < 0) throw new ApiError("the import document has no email column", { status: 400 });
-    const rows = lines.map((line, index) => {
-      const cells = line.split(",");
-      if (cells.length !== header.length) {
-        throw new ApiError(`record ${index + 2} has ${cells.length} fields but the header has ${header.length}`, {
-          status: 400,
-        });
-      }
-      return { row: index + 1, email: (cells[emailAt] ?? "").trim(), action: "create" };
-    });
-    return {
-      dry_run: input.dryRun,
-      total: rows.length,
-      would_create: rows.length,
-      unchanged: 0,
-      created: input.dryRun ? 0 : rows.length,
-      rows,
-      errors: [],
-      refusal: null,
-      job: input.dryRun ? null : newId("org"),
-      replayed: false,
-    };
-  }
-
-  async exportAccounts(): Promise<ExportedAccount[]> {
-    return this.accounts.map((row) => ({
-      email: row.email,
-      display_name: row.display_name ?? null,
-      username: null,
-      locale: null,
-      state: row.state ?? "active",
-    }));
-  }
-
   /** The SP key pair; a mock tenant has one so the card has something to show. */
   samlSpKey: SamlSpKey | null = {
     id: "spk_seeded",
@@ -4264,14 +4220,6 @@ export const mockApi: MonacaApi = {
   async deleteHook(hook) {
     await delay();
     return store.deleteHook(hook);
-  },
-  async importAccounts(input) {
-    await delay();
-    return store.importAccounts(input);
-  },
-  async exportAccounts() {
-    await delay();
-    return store.exportAccounts();
   },
   async getSamlSpKey() {
     await delay();

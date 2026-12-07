@@ -27,7 +27,6 @@ import type {
   CreateGrantRequest,
   CreateOrganizationRequest,
   CreateOrgInvitationRequest,
-  AccountImportResult,
   ApiKey,
   CreatedApiKey,
   Hook,
@@ -36,7 +35,6 @@ import type {
   SamlConnector,
   SamlSpKey,
   PutSamlSpKeyRequest,
-  ExportedAccount,
   CreateSamlConnectorRequest,
   SigningKey,
   CreateApiKeyRequest,
@@ -217,35 +215,6 @@ export function useDeleteHook() {
       void client.invalidateQueries({ queryKey: ["hooks"] });
       invalidateTenantAudit(client);
     },
-  });
-}
-
-/**
- * Bulk account import.
- *
- * Every call carries an idempotency key, and the key survives retries: a second attempt with the
- * same key is a replay of the first answer, not a second batch. A dry run is the default in the UI
- * because applying a mis-parsed CSV is the expensive mistake.
- */
-export function useImportAccounts() {
-  const client = useQueryClient();
-  return useMutation<
-    AccountImportResult,
-    Error,
-    { csv: string; dryRun: boolean; idempotencyKey: string }
-  >({
-    mutationFn: (input) => api.importAccounts(input),
-    onSuccess: (result) => {
-      if (result.dry_run) return;
-      void client.invalidateQueries({ queryKey: ["accounts"] });
-      invalidateTenantAudit(client);
-    },
-  });
-}
-
-export function useExportAccounts() {
-  return useMutation<ExportedAccount[], Error, void>({
-    mutationFn: () => api.exportAccounts(),
   });
 }
 

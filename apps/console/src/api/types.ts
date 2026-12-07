@@ -513,38 +513,6 @@ export interface SamlConnector {
 }
 
 /**
- * The outcome of a bulk import (`POST /v1/accounts/import`).
- *
- * `dry_run` answers "what would this do" without writing, and it is the only way to look at a batch
- * before it lands: applying needs an `Idempotency-Key`, because a retried upload and a second batch
- * look identical from the server's side.
- */
-export interface AccountImportResult {
-  dry_run: boolean;
-  total: number;
-  would_create: number;
-  unchanged: number;
-  created: number;
-  rows: { row: number; email: string; action: string }[];
-  errors: { row: number; message: string }[];
-  /** Set when the batch was refused as a whole rather than row by row. */
-  refusal: string | null;
-  /** Set on an apply: the job that owns the write. */
-  job: string | null;
-  /** True when the server recognised the idempotency key and replayed the first answer. */
-  replayed: boolean;
-}
-
-/** One row of `GET /v1/accounts/export`. */
-export interface ExportedAccount {
-  email: string;
-  display_name: string | null;
-  username: string | null;
-  locale: string | null;
-  state: string;
-}
-
-/**
  * The SP key pair this deployment signs AuthnRequests with, and that an IdP encrypts assertions to.
  *
  * The private half never leaves the server (`has_private_key` says it exists); the certificate is
