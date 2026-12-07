@@ -57,6 +57,12 @@ Both workflows are green on `feat/m2-o2-dcr` as of `240571e`; the snapshot with 
 
 ## Known limitations, found by using the product
 
+**A machine identity is paused, never deleted — and that pause only just became reachable.**
+`PATCH /v1/orgs/{org}/agents/{agent}` takes `{"state": "active"|"disabled"}`. Until it existed, an
+agent was permanent: the column was there, the grant path already refused a non-`active` agent
+(`agent_grants.rs`), and nothing could ever write it. There is still no `DELETE`, deliberately — an
+agent owns keys, grants and audit history, and removing the row would orphan all three.
+
 **Bulk account import and export are Full-access operations too, so the console has neither.**
 `POST /v1/accounts/import`, `GET /v1/accounts/export` and the job reader all call
 `authorize_admin_full`, while a browser session carries write. A card was built for them, tried
