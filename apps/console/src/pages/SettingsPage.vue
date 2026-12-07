@@ -24,6 +24,7 @@ import { computed, ref, watch } from "vue";
 import { GATEWAY_URL, USE_MOCKS } from "@/api";
 import type { TenantDomainAction } from "@/api/types";
 import { describeError } from "@/api/contract";
+import LdapConnectorsCard from "@/components/LdapConnectorsCard.vue";
 import PageHeader from "@/components/PageHeader.vue";
 import { useTheme } from "@/composables/use-theme";
 import { t, type MessageKey } from "@/i18n";
@@ -370,6 +371,7 @@ const themeOptions: { value: ThemeChoice; label: string; icon: typeof Sun }[] = 
         </div>
       </CardContent>
     </Card>
+    <LdapConnectorsCard />
     <Card>
       <CardHeader>
         <CardTitle>{{ t('tenant.usage') }}</CardTitle>
