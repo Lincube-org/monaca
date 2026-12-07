@@ -81,7 +81,9 @@ run "scim" scim.sh
 run "custom domain" custom-domain.sh
 # 20. The sign-in toggles must bite: what an operator switches off has to be refused.
 run "sign-in toggles" sign-in-toggles.sh
-# 21. Rate limiting, last because it throttles the token endpoint every other suite needs.
+# 21. A mandatory MFA policy stops the sign-in at enrollment instead of issuing a code.
+run "mfa policy" mfa-policy.sh
+# 22. Rate limiting, last because it throttles the token endpoint every other suite needs.
 run "rate limit" rate-limit.sh
 
 echo
