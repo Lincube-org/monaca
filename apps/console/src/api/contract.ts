@@ -43,6 +43,8 @@ import type {
   CreatedHook,
   CreateHookRequest,
   SamlConnector,
+  SamlSpKey,
+  PutSamlSpKeyRequest,
   CreateSamlConnectorRequest,
   SigningKey,
   CreateApiKeyRequest,
@@ -250,6 +252,9 @@ export interface MonacaApi {
   createHook(body: CreateHookRequest): Promise<CreatedHook>;
   updateHook(hook: string, body: Partial<CreateHookRequest>): Promise<Hook>;
   deleteHook(hook: string): Promise<void>;
+
+  getSamlSpKey(): Promise<SamlSpKey | null>;
+  putSamlSpKey(body: PutSamlSpKeyRequest): Promise<void>;
 
   listSamlConnectors(): Promise<Page<SamlConnector>>;
   createSamlConnector(body: CreateSamlConnectorRequest): Promise<SamlConnector>;

@@ -22,6 +22,7 @@ import DataView from "@/components/DataView.vue";
 import type { DataColumn } from "@/components/data-view";
 import PageHeader from "@/components/PageHeader.vue";
 import SamlConnectorsCard from "@/components/SamlConnectorsCard.vue";
+import SamlSpKeyCard from "@/components/SamlSpKeyCard.vue";
 import QueryBoundary from "@/components/QueryBoundary.vue";
 import { t } from "@/i18n";
 import { useCanWrite } from "@/composables/use-can-write";
@@ -236,6 +237,7 @@ const columns: DataColumn[] = [
       </template>
     </PageHeader>
 
+  <SamlSpKeyCard />
   <SamlConnectorsCard />
 
     <QueryBoundary

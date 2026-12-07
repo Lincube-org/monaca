@@ -512,6 +512,26 @@ export interface SamlConnector {
   created_at: string;
 }
 
+/**
+ * The SP key pair this deployment signs AuthnRequests with, and that an IdP encrypts assertions to.
+ *
+ * The private half never leaves the server (`has_private_key` says it exists); the certificate is
+ * what an operator hands to the IdP, so it is returned verbatim.
+ */
+export interface SamlSpKey {
+  id: string;
+  cert_pem: string;
+  has_private_key: boolean;
+  created_at: string;
+}
+
+/** The body of `PUT /v1/saml/sp-key`. */
+export interface PutSamlSpKeyRequest {
+  /** PKCS#8, PEM encoded. */
+  private_key_pem: string;
+  cert_pem: string;
+}
+
 /** The body of `POST /v1/saml-connectors`. */
 export interface CreateSamlConnectorRequest {
   connector_id: string;

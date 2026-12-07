@@ -14,6 +14,8 @@ import type {
   CreatedHook,
   CreateHookRequest,
   SamlConnector,
+  SamlSpKey,
+  PutSamlSpKeyRequest,
   CreateSamlConnectorRequest,
   SigningKey,
   CreateApiKeyRequest,
@@ -2487,6 +2489,33 @@ class MockStore {
     this.hooks.splice(index, 1);
   }
 
+  /** The SP key pair; a mock tenant has one so the card has something to show. */
+  samlSpKey: SamlSpKey | null = {
+    id: "spk_seeded",
+    cert_pem: "-----BEGIN CERTIFICATE-----\nMIIB…seeded…\n-----END CERTIFICATE-----",
+    has_private_key: true,
+    created_at: "2026-11-27T14:32:35Z",
+  };
+
+  getSamlSpKey(): SamlSpKey | null {
+    return this.samlSpKey ? { ...this.samlSpKey } : null;
+  }
+
+  async putSamlSpKey(body: PutSamlSpKeyRequest): Promise<void> {
+    if (!body.private_key_pem.includes("PRIVATE KEY")) {
+      throw new ApiError("private_key_pem must be a PKCS#8 PEM", { status: 400 });
+    }
+    if (!body.cert_pem.includes("CERTIFICATE")) {
+      throw new ApiError("cert_pem must be a PEM certificate", { status: 400 });
+    }
+    this.samlSpKey = {
+      id: newId("key"),
+      cert_pem: body.cert_pem,
+      has_private_key: true,
+      created_at: new Date().toISOString(),
+    };
+  }
+
   /** SAML providers; the SP URLs are derived the way the server derives them. */
   listSamlConnectors(): Page<SamlConnector> {
     return { items: this.samlConnectors.map((row) => ({ ...row })), next: null };
@@ -4191,6 +4220,14 @@ export const mockApi: MonacaApi = {
   async deleteHook(hook) {
     await delay();
     return store.deleteHook(hook);
+  },
+  async getSamlSpKey() {
+    await delay();
+    return store.getSamlSpKey();
+  },
+  async putSamlSpKey(body) {
+    await delay();
+    return store.putSamlSpKey(body);
   },
   async listSamlConnectors() {
     await delay();

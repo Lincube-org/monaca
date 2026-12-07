@@ -33,6 +33,8 @@ import type {
   CreatedHook,
   CreateHookRequest,
   SamlConnector,
+  SamlSpKey,
+  PutSamlSpKeyRequest,
   CreateSamlConnectorRequest,
   SigningKey,
   CreateApiKeyRequest,
@@ -211,6 +213,31 @@ export function useDeleteHook() {
     mutationFn: (hook) => api.deleteHook(hook),
     onSuccess: () => {
       void client.invalidateQueries({ queryKey: ["hooks"] });
+      invalidateTenantAudit(client);
+    },
+  });
+}
+
+/**
+ * The SP key pair.
+ *
+ * Absence is a state, not an error: a tenant that has never uploaded one answers `null` and the card
+ * offers the upload instead of an error branch.
+ */
+export function useSamlSpKey(): UseQueryReturnType<SamlSpKey | null, Error> {
+  return useQuery({
+    queryKey: ["saml-sp-key"],
+    queryFn: () => api.getSamlSpKey(),
+    staleTime: STALE.slow,
+  });
+}
+
+export function usePutSamlSpKey() {
+  const client = useQueryClient();
+  return useMutation<void, Error, PutSamlSpKeyRequest>({
+    mutationFn: (body) => api.putSamlSpKey(body),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: ["saml-sp-key"] });
       invalidateTenantAudit(client);
     },
   });

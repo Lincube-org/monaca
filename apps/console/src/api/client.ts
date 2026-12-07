@@ -44,6 +44,8 @@ import type {
   CreatedHook,
   CreateHookRequest,
   SamlConnector,
+  SamlSpKey,
+  PutSamlSpKeyRequest,
   CreateSamlConnectorRequest,
   SigningKey,
   CreateApiKeyRequest,
@@ -516,6 +518,20 @@ export const httpApi: MonacaApi = {
 
   deleteHook(hook: string): Promise<void> {
     return request<void>(`/hooks/${encodeURIComponent(hook)}`, { method: "DELETE" });
+  },
+
+  async getSamlSpKey(): Promise<SamlSpKey | null> {
+    try {
+      return await request<SamlSpKey>("/saml/sp-key");
+    } catch (error) {
+      // 404 is the ordinary state before an operator uploads anything, not a failure to show.
+      if (error instanceof ApiError && error.status === 404) return null;
+      throw error;
+    }
+  },
+
+  async putSamlSpKey(body: PutSamlSpKeyRequest): Promise<void> {
+    await request<unknown>("/saml/sp-key", { method: "PUT", body: JSON.stringify(body) });
   },
 
   listSamlConnectors(): Promise<Page<SamlConnector>> {
