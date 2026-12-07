@@ -89,11 +89,13 @@ run "sign-in toggles" sign-in-toggles.sh
 run "mfa policy" mfa-policy.sh
 # 24. An admin credential narrowed to one resource family reaches only that family (ADR 0010).
 run "admin families" admin-families.sh
-# 25. The internal surface is two gates: a shared secret, and the pinned certificate when configured.
+# 25. A signed request object is verified before its claims are honoured (RFC 9101).
+run "request object" request-object.sh
+# 26. The internal surface is two gates: a shared secret, and the pinned certificate when configured.
 run "internal gates" internal-mtls.sh
-# 26. Nothing the suites above created is still there — the tenant is as it was found.
+# 27. Nothing the suites above created is still there — the tenant is as it was found.
 run "hygiene" hygiene.sh
-# 27. Rate limiting, last because it throttles the token endpoint every other suite needs.
+# 28. Rate limiting, last because it throttles the token endpoint every other suite needs.
 run "rate limit" rate-limit.sh
 
 echo
