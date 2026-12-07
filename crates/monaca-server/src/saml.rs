@@ -1386,6 +1386,7 @@ async fn saml_sp(
         &slo_url(state, &tenant.slug, connector_id),
         credentials,
         sign,
+        accept_encrypted,
     )
 }
 
@@ -1396,6 +1397,7 @@ fn sp_facade(
     slo_url: &str,
     credentials: Option<(String, String)>,
     sign: bool,
+    accept_encrypted: bool,
 ) -> Result<Saml<Sp>, ApiError> {
     let mut policy = SpValidationPolicy::strict();
     // Sign only when the IdP asked. Signing a request an IdP never required is harmless in theory
@@ -1979,6 +1981,7 @@ yBmB6zxGbMUOJqnBXVciUg==
             "https://sp.example.com/t/acme/sso/okta/slo",
             None,
             false,
+            false,
         )
         .expect("the SP configuration");
         let sp_descriptor = SpDescriptor::from_metadata_xml_for(
@@ -2099,7 +2102,7 @@ yBmB6zxGbMUOJqnBXVciUg==
     const SP_SLO: &str = "https://sp.example.com/t/acme/sso/okta/slo";
 
     fn test_sp() -> Saml<Sp> {
-        sp_facade(SP_METADATA, SP_ACS, SP_SLO, None, false).expect("the SP configuration")
+        sp_facade(SP_METADATA, SP_ACS, SP_SLO, None, false, false).expect("the SP configuration")
     }
 
     fn test_idp_descriptor() -> IdpDescriptor {
