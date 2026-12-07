@@ -37,15 +37,19 @@ for file in $(living); do
   # Numbers can be written as words, and "Five suites" slipped past a digits-only check.
   # Case-insensitive: the runbook wrote "Nine suites" with a capital N, which a lowercase pattern
   # missed even after the digits-only hole was closed.
-  # The leading space matters: "twenty-one suites" contains "one suites", and matching that made the
-  # guard fail on its own documentation. Only a word standing on its own is a claim.
-  words=$(grep -oiE '(^| )(one|two|three|four|five|six|seven|eight|nine|ten) suites' "$file" 2>/dev/null |
+  # Words, and the "twenty-three" form the docs actually use. The leading space matters: a hyphenated
+  # compound must be read as one number, and an unhandled word must not leave `n` unset (with `set -u`
+  # that aborted the whole guard the first time a compound appeared).
+  words=$(grep -oiE '(^| )(twenty-)?(one|two|three|four|five|six|seven|eight|nine|ten) suites' "$file" 2>/dev/null |
     awk '{print tolower($NF)}' | sort -u)
   for word in $words; do
-    case "$word" in
+    n=""
+    case "${word#twenty-}" in
       one) n=1 ;; two) n=2 ;; three) n=3 ;; four) n=4 ;; five) n=5 ;;
       six) n=6 ;; seven) n=7 ;; eight) n=8 ;; nine) n=9 ;; ten) n=10 ;;
     esac
+    case "$word" in twenty-*) n=$((n + 20)) ;; esac
+    [ -z "$n" ] && continue
     [ "$n" = "$suites" ] || bad "$file says \"$word suites\", verify-deploy runs $suites"
   done
   for claim in $(grep -oE 'across [0-9]+ suites|[0-9]+ suites, one verdict' "$file" 2>/dev/null | grep -oE '[0-9]+' | sort -u); do
