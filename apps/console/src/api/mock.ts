@@ -7,7 +7,13 @@ import { unknownPlaceholder } from "@/lib/placeholders";
 import { newId } from "@/lib/typed-id";
 
 import { ApiError, type MonacaApi } from "./contract";
-import type { CreateTenantDomainRequest, TenantDomain, TenantDomainAction } from "./types";
+import type {
+  CreateLdapConnectorRequest,
+  CreateTenantDomainRequest,
+  LdapConnector,
+  TenantDomain,
+  TenantDomainAction,
+} from "./types";
 import {
   DEFAULT_ORG,
   EMAIL_TEMPLATE_DEFAULTS,
@@ -178,6 +184,27 @@ class MockStore {
    * one — the real server seals it and never lists it, which the page honours by hiding it.
    */
   private webhooks: (Webhook & { secret: string })[] = [];
+  /** One seeded directory so the settings section is never empty in the mocked tour. */
+  private ldapConnectors: LdapConnector[] = [
+    {
+      id: "ldc_seeded",
+      connector_id: "corp-ldap",
+      name: "corp-ldap",
+      display_name: "Corporate directory",
+      url: "ldap://127.0.0.1:1389",
+      bind_dn: "cn=service,dc=example,dc=com",
+      base_dn: "ou=people,dc=example,dc=com",
+      user_filter: "(mail={email})",
+      email_attribute: "mail",
+      domain: "example.com",
+      email_domains: ["example.com"],
+      use_start_tls: false,
+      enabled: true,
+      has_bind_password: true,
+      created_at: "2026-12-01T09:00:00Z",
+      updated_at: "2026-12-01T09:00:00Z",
+    },
+  ];
   /** Delivery rows carry their subscription privately; the API shape does not. */
   private webhookDeliveries: (WebhookDelivery & { webhook_id: string })[] = [];
   private members: Member[] = seedMembers(this.accounts);
@@ -2377,6 +2404,64 @@ class MockStore {
 
   async deleteTenantDomain(_host?: string): Promise<void> {}
 
+  /**
+   * LDAP connectors in memory.
+   *
+   * The mock keeps one seeded connector and refuses to hand back the bind password, exactly as the
+   * server does — the page has to work with `has_bind_password` alone.
+   */
+  listLdapConnectors(): Page<LdapConnector> {
+    return { items: this.ldapConnectors.map((row) => ({ ...row })), next: null };
+  }
+
+  async createLdapConnector(body: CreateLdapConnectorRequest): Promise<LdapConnector> {
+    if (!body.bind_password) {
+      throw new ApiError("bind_password is required", { status: 400 });
+    }
+    if (this.ldapConnectors.some((row) => row.connector_id === body.connector_id)) {
+      throw new ApiError("a connector with that id already exists", { status: 409 });
+    }
+    const now = new Date().toISOString();
+    const row: LdapConnector = {
+      id: newId("ldc"),
+      connector_id: body.connector_id,
+      name: body.connector_id,
+      display_name: body.display_name,
+      url: body.url,
+      bind_dn: body.bind_dn,
+      base_dn: body.base_dn,
+      user_filter: body.user_filter,
+      email_attribute: body.email_attribute,
+      domain: body.domain,
+      email_domains: [body.domain],
+      use_start_tls: body.use_start_tls,
+      enabled: body.enabled,
+      has_bind_password: true,
+      created_at: now,
+      updated_at: now,
+    };
+    this.ldapConnectors.push(row);
+    return { ...row };
+  }
+
+  async updateLdapConnector(
+    connector: string,
+    body: Partial<CreateLdapConnectorRequest>,
+  ): Promise<LdapConnector> {
+    const row = this.ldapConnectors.find((item) => item.connector_id === connector);
+    if (!row) throw new ApiError("connector not found", { status: 404 });
+    const { bind_password: _secret, ...fields } = body;
+    Object.assign(row, fields);
+    row.updated_at = new Date().toISOString();
+    return { ...row };
+  }
+
+  async deleteLdapConnector(connector: string): Promise<void> {
+    const index = this.ldapConnectors.findIndex((item) => item.connector_id === connector);
+    if (index < 0) throw new ApiError("connector not found", { status: 404 });
+    this.ldapConnectors.splice(index, 1);
+  }
+
   listWebhooks(): Page<Webhook> {
     return {
       items: this.webhooks.map(({ secret: _secret, ...row }) => ({
@@ -3903,6 +3988,22 @@ export const mockApi: MonacaApi = {
   },
   async deleteTenantDomain(host: string) {
     return store.deleteTenantDomain(host);
+  },
+  async listLdapConnectors() {
+    await delay();
+    return store.listLdapConnectors();
+  },
+  async createLdapConnector(body) {
+    await delay();
+    return store.createLdapConnector(body);
+  },
+  async updateLdapConnector(connector, body) {
+    await delay();
+    return store.updateLdapConnector(connector, body);
+  },
+  async deleteLdapConnector(connector) {
+    await delay();
+    return store.deleteLdapConnector(connector);
   },
   async listWebhooks() {
     await delay();

@@ -27,6 +27,7 @@ import type {
   CreateGrantRequest,
   CreateOrganizationRequest,
   CreateOrgInvitationRequest,
+  CreateLdapConnectorRequest,
   CreateOrgRoleRequest,
   CreateSsoConnectorRequest,
   UpdateConnectorRequest,
@@ -37,6 +38,7 @@ import type {
   DeliveryConnector,
   EmailTemplate,
   Grant,
+  LdapConnector,
   ListAccountsQuery,
   ListAuditQuery,
   ListTenantAuditQuery,
@@ -491,6 +493,28 @@ export const httpApi: MonacaApi = {
   deleteTenantDomain(host: string): Promise<void> {
     return request<void>("/tenant-domains/" + encodeURIComponent(host), { method: "DELETE" });
   },
+  listLdapConnectors(): Promise<Page<LdapConnector>> {
+    return request<Page<LdapConnector>>("/ldap-connectors");
+  },
+
+  createLdapConnector(body: CreateLdapConnectorRequest): Promise<LdapConnector> {
+    return request<LdapConnector>("/ldap-connectors", {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+  },
+
+  updateLdapConnector(connector: string, body: Partial<CreateLdapConnectorRequest>): Promise<LdapConnector> {
+    return request<LdapConnector>(`/ldap-connectors/${encodeURIComponent(connector)}`, {
+      method: "PATCH",
+      body: JSON.stringify(body),
+    });
+  },
+
+  deleteLdapConnector(connector: string): Promise<void> {
+    return request<void>(`/ldap-connectors/${encodeURIComponent(connector)}`, { method: "DELETE" });
+  },
+
   listWebhooks(): Promise<Page<Webhook>> {
     return request<Page<Webhook>>("/webhooks");
   },

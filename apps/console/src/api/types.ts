@@ -452,6 +452,53 @@ export interface Webhook {
 /** A creation response carries the signing key the receiver must verify with. */
 export type CreatedWebhook = Webhook & { secret: string };
 
+/**
+ * An LDAP / AD directory that this tenant signs users in against (ADR-0008).
+ *
+ * The connector does one thing: it binds as the user with the password they typed, at the DN a
+ * search over `base_dn` found. `has_bind_password` is a boolean rather than the secret — the
+ * service password is sealed server-side and is never readable again, which is why editing a
+ * connector leaves it empty when the field is left alone.
+ */
+export interface LdapConnector {
+  /** Row id. */
+  id: string;
+  /** The slug the sign-in route and the audit trail use. */
+  connector_id: string;
+  name: string;
+  display_name: string;
+  url: string;
+  bind_dn: string;
+  base_dn: string;
+  /** An RFC 4515 template whose placeholder receives the whole address, e.g. `(mail={email})`. */
+  user_filter: string;
+  email_attribute: string;
+  /** The email domain this connector owns; sign-ins there fail closed if the directory is down. */
+  domain: string;
+  email_domains: string[];
+  use_start_tls: boolean;
+  enabled: boolean;
+  has_bind_password: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+/** The body of a create; `bind_password` is required there and optional on an edit. */
+export interface CreateLdapConnectorRequest {
+  connector_id: string;
+  display_name: string;
+  url: string;
+  bind_dn: string;
+  /** Omitted on an edit keeps the stored one. */
+  bind_password?: string;
+  base_dn: string;
+  user_filter: string;
+  email_attribute: string;
+  domain: string;
+  use_start_tls: boolean;
+  enabled: boolean;
+}
+
 /** The answer to a rotation; the previous key stops verifying at once. */
 export interface WebhookSecret {
   id: string;

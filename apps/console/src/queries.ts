@@ -27,6 +27,7 @@ import type {
   CreateGrantRequest,
   CreateOrganizationRequest,
   CreateOrgInvitationRequest,
+  CreateLdapConnectorRequest,
   CreateOrgRoleRequest,
   CreateSsoConnectorRequest,
   UpdateConnectorRequest,
@@ -40,6 +41,7 @@ import type {
   MessageTemplate,
   ListAuditQuery,
   ListTenantAuditQuery,
+  LdapConnector,
   Member,
   Organization,
   OrganizationEmailDomain,
@@ -158,6 +160,57 @@ export function useTenantDomainAction() {
     },
   });
 }
+/**
+ * LDAP / AD connectors.
+ *
+ * The list is small and changes rarely, so it is cached like the domain list; every mutation
+ * invalidates the tenant audit trail as well, because a directory connector is a sign-in path.
+ */
+export function useLdapConnectors(): UseQueryReturnType<Page<LdapConnector>, Error> {
+  return useQuery({
+    queryKey: ["ldap-connectors"],
+    queryFn: () => api.listLdapConnectors(),
+    staleTime: STALE.slow,
+  });
+}
+
+export function useCreateLdapConnector() {
+  const client = useQueryClient();
+  return useMutation<LdapConnector, Error, CreateLdapConnectorRequest>({
+    mutationFn: (body) => api.createLdapConnector(body),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: ["ldap-connectors"] });
+      invalidateTenantAudit(client);
+    },
+  });
+}
+
+export function useUpdateLdapConnector() {
+  const client = useQueryClient();
+  return useMutation<
+    LdapConnector,
+    Error,
+    { connector: string; body: Partial<CreateLdapConnectorRequest> }
+  >({
+    mutationFn: ({ connector, body }) => api.updateLdapConnector(connector, body),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: ["ldap-connectors"] });
+      invalidateTenantAudit(client);
+    },
+  });
+}
+
+export function useDeleteLdapConnector() {
+  const client = useQueryClient();
+  return useMutation<void, Error, string>({
+    mutationFn: (connector) => api.deleteLdapConnector(connector),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: ["ldap-connectors"] });
+      invalidateTenantAudit(client);
+    },
+  });
+}
+
 export function useUsage(): UseQueryReturnType<Usage, Error> {
   return useQuery({
     queryKey: queryKeys.usage(),

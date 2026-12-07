@@ -33,6 +33,9 @@ export const ID_PREFIXES = [
   "mfd",
   "whk",
   "dlv",
+  // Directory connectors: the server's rows are plain UUIDs, but the console renders one in a table
+  // and the mocked tour needs a stable, obviously-fake id for it.
+  "ldc",
 ] as const;
 
 export type IdPrefix = (typeof ID_PREFIXES)[number];

@@ -26,6 +26,7 @@ import type {
   CreateGrantRequest,
   CreateOrganizationRequest,
   CreateOrgInvitationRequest,
+  CreateLdapConnectorRequest,
   CreateOrgRoleRequest,
   CreateSsoConnectorRequest,
   UpdateConnectorRequest,
@@ -36,6 +37,7 @@ import type {
   DeliveryConnector,
   EmailTemplate,
   Grant,
+  LdapConnector,
   ListAccountsQuery,
   ListAuditQuery,
   ListTenantAuditQuery,
@@ -235,6 +237,11 @@ export interface MonacaApi {
   createTenantDomain(body: CreateTenantDomainRequest): Promise<TenantDomain>;
   tenantDomainAction(host: string, action: TenantDomainAction): Promise<TenantDomain>;
   deleteTenantDomain(host: string): Promise<void>;
+  listLdapConnectors(): Promise<Page<LdapConnector>>;
+  createLdapConnector(body: CreateLdapConnectorRequest): Promise<LdapConnector>;
+  updateLdapConnector(connector: string, body: Partial<CreateLdapConnectorRequest>): Promise<LdapConnector>;
+  deleteLdapConnector(connector: string): Promise<void>;
+
   listWebhooks(): Promise<Page<Webhook>>;
   createWebhook(body: CreateWebhookRequest): Promise<CreatedWebhook>;
   updateWebhook(webhookId: string, body: UpdateWebhookRequest): Promise<Webhook>;
