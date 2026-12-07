@@ -558,9 +558,8 @@ pub async fn delete_domain(
 ) -> Result<StatusCode, ApiError> {
     let (tenant, admin) = authorize_admin(&state, &headers).await?;
     let host = checked_host(&host)?;
-    let Some(domain) = state.store.tenant_domain(tenant.tenant_id(), &host).await? else {
-        return Err(ApiError::not_found("custom domain"));
-    };
+    // A missing row is already a 404 through the store's error type.
+    let domain = state.store.tenant_domain(tenant.tenant_id(), &host).await?;
     if domain.state == "active" || domain.state == "verified" {
         return Err(ApiError::problem(
             kinds::STATE_CONFLICT,
