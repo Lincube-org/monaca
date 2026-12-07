@@ -83,18 +83,33 @@ COUNT=$(curl -s -H "authorization: Bearer $AT" "$B/v1/accounts?query=$TAG" |
   python3 -c 'import json,sys;print(len(json.load(sys.stdin)["items"]))' 2>/dev/null)
 [ "$SAME" = "same" ] && [ "$COUNT" = "3" ] && ok "the same key replays the job without duplicating" || no "replay: $SAME, $COUNT accounts"
 
-# 4. The export can be fed straight back: no creations, everything unchanged.
+# 4. The export can be fed back: no creations, everything unchanged.
+#
+#    Only `active` rows may be imported — the importer refuses the whole document otherwise, on
+#    purpose: re-importing an export must not resurrect an account someone deprovisioned. A tenant
+#    with a disabled account therefore has an export that is *not* directly re-importable, so the
+#    active rows are selected here and the refusal is asserted separately below.
 curl -s -H "authorization: Bearer $AT" "$B/v1/accounts/export" > /tmp/bi_export.json
 python3 - <<'PY'
 import json
 data = json.load(open('/tmp/bi_export.json'))
-open('/tmp/bi_back.json', 'w').write(json.dumps({"accounts": data["accounts"]}))
+active = [row for row in data['accounts'] if (row.get('state') or 'active') == 'active']
+open('/tmp/bi_back.json', 'w').write(json.dumps({"accounts": active}))
+open('/tmp/bi_disabled.json', 'w').write(json.dumps({"accounts": [
+    {"email": "disabled-row@demo.localhost", "display_name": "disabled", "state": "disabled"}]}))
 PY
 curl -s -o /tmp/bi_rt.json -X POST "$B/v1/accounts/import?dry_run=true" \
   -H "authorization: Bearer $AT" -H 'content-type: application/json' --data-binary @/tmp/bi_back.json
 V=$(python3 -c "import json;d=json.load(open('/tmp/bi_rt.json'));print(f\"{d['would_create']} {d['unchanged']}\")" 2>/dev/null)
 echo "$V" | awk '{exit !($1 == 0 && $2 > 0)}' &&
   ok "a re-imported export creates nothing and changes nothing" || no "round trip: $V"
+
+# 4b. A disabled row is refused by name, so a deprovisioned account cannot come back this way.
+C=$(curl -s -o /tmp/bi_dis.json -w "%{http_code}" -X POST "$B/v1/accounts/import?dry_run=true" \
+  -H "authorization: Bearer $AT" -H 'content-type: application/json' --data-binary @/tmp/bi_disabled.json)
+CODE=$(python3 -c "import json;d=json.load(open('/tmp/bi_dis.json'));print(d['errors'][0]['code'] if d.get('errors') else 'none')" 2>/dev/null)
+[ "$C" = "200" ] && [ "$CODE" = "unsupported_state" ] &&
+  ok "a disabled row is reported as unsupported_state, so a deprovisioned account cannot come back" || no "disabled row -> $C $CODE"
 
 # 5. The stored report is readable.
 JOB=$(python3 -c "import json;print(json.load(open('/tmp/bi_apply.json')).get('job') or '')" 2>/dev/null)
