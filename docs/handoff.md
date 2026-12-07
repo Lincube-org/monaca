@@ -6,7 +6,7 @@ Written for whoever picks this up next. Every number below is produced by a comm
 
 ```bash
 bash scripts/ledger-count.sh      # rows: 65/77   header: 65/77
-ls scripts/probes/*.{sh,mjs} | wc -l   # 41 probes
+ls scripts/probes/*.{sh,mjs} | wc -l   # 42 probes
 ```
 
 **No row is marked partially implemented.** A row says 「已实现」 only when there is a machine-verifiable
