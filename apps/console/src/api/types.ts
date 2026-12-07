@@ -518,6 +518,35 @@ export interface SamlConnector {
  * The private half never leaves the server (`has_private_key` says it exists); the certificate is
  * what an operator hands to the IdP, so it is returned verbatim.
  */
+/**
+ * A tenant-defined attribute on accounts (`/v1/custom-fields`).
+ *
+ * Values live on each account and travel in the `monaca:attributes` claim, so a field is both a
+ * form on the user page and data a downstream resource can read. `kind` is immutable: changing it
+ * would reinterpret every stored value.
+ */
+export interface CustomFieldDefinition {
+  key: string;
+  kind: "text" | "number" | "boolean";
+  description: string;
+  /** Whether the account document must contain this key. */
+  required: boolean;
+  max_length: number | null;
+  allowed_values: unknown[] | null;
+  created_at: string;
+  updated_at: string;
+}
+
+/** The body of `POST /v1/custom-fields`. */
+export interface CreateCustomFieldRequest {
+  key: string;
+  kind: "text" | "number" | "boolean";
+  description?: string;
+  required?: boolean;
+  max_length?: number;
+  allowed_values?: unknown[];
+}
+
 export interface SamlSpKey {
   id: string;
   cert_pem: string;

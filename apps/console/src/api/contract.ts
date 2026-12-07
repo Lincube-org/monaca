@@ -1,5 +1,7 @@
 import type {
   AccountWithRoles,
+  CustomFieldDefinition,
+  CreateCustomFieldRequest,
   CreateTenantDomainRequest,
   TenantDomain,
   TenantDomainAction,
@@ -252,6 +254,10 @@ export interface MonacaApi {
   createHook(body: CreateHookRequest): Promise<CreatedHook>;
   updateHook(hook: string, body: Partial<CreateHookRequest>): Promise<Hook>;
   deleteHook(hook: string): Promise<void>;
+
+  listCustomFields(): Promise<Page<CustomFieldDefinition>>;
+  createCustomField(body: CreateCustomFieldRequest): Promise<CustomFieldDefinition>;
+  deleteCustomField(key: string): Promise<void>;
 
   getSamlSpKey(): Promise<SamlSpKey | null>;
   putSamlSpKey(body: PutSamlSpKeyRequest): Promise<void>;

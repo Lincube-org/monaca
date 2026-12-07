@@ -28,6 +28,8 @@ import type {
   CreateOrganizationRequest,
   CreateOrgInvitationRequest,
   ApiKey,
+  CustomFieldDefinition,
+  CreateCustomFieldRequest,
   CreatedApiKey,
   Hook,
   CreatedHook,
@@ -213,6 +215,43 @@ export function useDeleteHook() {
     mutationFn: (hook) => api.deleteHook(hook),
     onSuccess: () => {
       void client.invalidateQueries({ queryKey: ["hooks"] });
+      invalidateTenantAudit(client);
+    },
+  });
+}
+
+/**
+ * Custom field definitions.
+ *
+ * A definition is schema for every account in the tenant, so the list is cached and every mutation
+ * invalidates the audit trail: adding a required field immediately affects what an account write may
+ * omit.
+ */
+export function useCustomFields(): UseQueryReturnType<Page<CustomFieldDefinition>, Error> {
+  return useQuery({
+    queryKey: ["custom-fields"],
+    queryFn: () => api.listCustomFields(),
+    staleTime: STALE.slow,
+  });
+}
+
+export function useCreateCustomField() {
+  const client = useQueryClient();
+  return useMutation<CustomFieldDefinition, Error, CreateCustomFieldRequest>({
+    mutationFn: (body) => api.createCustomField(body),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: ["custom-fields"] });
+      invalidateTenantAudit(client);
+    },
+  });
+}
+
+export function useDeleteCustomField() {
+  const client = useQueryClient();
+  return useMutation<void, Error, string>({
+    mutationFn: (key) => api.deleteCustomField(key),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: ["custom-fields"] });
       invalidateTenantAudit(client);
     },
   });

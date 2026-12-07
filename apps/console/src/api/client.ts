@@ -1,6 +1,8 @@
 import { ApiError, type MonacaApi } from "./contract";
 import type {
   AccountWithRoles,
+  CustomFieldDefinition,
+  CreateCustomFieldRequest,
   AccountDeletion,
   AccountDetail,
   AccountSession,
@@ -518,6 +520,21 @@ export const httpApi: MonacaApi = {
 
   deleteHook(hook: string): Promise<void> {
     return request<void>(`/hooks/${encodeURIComponent(hook)}`, { method: "DELETE" });
+  },
+
+  listCustomFields(): Promise<Page<CustomFieldDefinition>> {
+    return request<Page<CustomFieldDefinition>>("/custom-fields");
+  },
+
+  createCustomField(body: CreateCustomFieldRequest): Promise<CustomFieldDefinition> {
+    return request<CustomFieldDefinition>("/custom-fields", {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+  },
+
+  deleteCustomField(key: string): Promise<void> {
+    return request<void>(`/custom-fields/${encodeURIComponent(key)}`, { method: "DELETE" });
   },
 
   async getSamlSpKey(): Promise<SamlSpKey | null> {

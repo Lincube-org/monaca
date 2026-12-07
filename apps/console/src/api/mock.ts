@@ -9,6 +9,8 @@ import { newId } from "@/lib/typed-id";
 import { ApiError, type MonacaApi } from "./contract";
 import type {
   ApiKey,
+  CustomFieldDefinition,
+  CreateCustomFieldRequest,
   CreatedApiKey,
   Hook,
   CreatedHook,
@@ -195,6 +197,19 @@ class MockStore {
    * one — the real server seals it and never lists it, which the page honours by hiding it.
    */
   private webhooks: (Webhook & { secret: string })[] = [];
+  /** Custom field definitions. */
+  private customFields: CustomFieldDefinition[] = [
+    {
+      key: "cost_center",
+      kind: "text",
+      description: "Charged department",
+      required: false,
+      max_length: 32,
+      allowed_values: null,
+      created_at: "2026-12-01T09:00:00Z",
+      updated_at: "2026-12-01T09:00:00Z",
+    },
+  ];
   /** Synchronous hooks; empty on a fresh tenant. */
   private hooks: CreatedHook[] = [];
   /** SAML providers; empty on a fresh tenant. */
@@ -2489,6 +2504,42 @@ class MockStore {
     this.hooks.splice(index, 1);
   }
 
+  /** Custom field definitions; the seed has one so the card is never blank. */
+  listCustomFields(): Page<CustomFieldDefinition> {
+    return { items: this.customFields.map((row) => ({ ...row })), next: null };
+  }
+
+  async createCustomField(body: CreateCustomFieldRequest): Promise<CustomFieldDefinition> {
+    if (!/^[a-z][a-z0-9_]*$/.test(body.key)) {
+      throw new ApiError("the key must be lowercase letters, digits and underscores", { status: 400 });
+    }
+    if (!["text", "number", "boolean"].includes(body.kind)) {
+      throw new ApiError("kind must be text, number or boolean", { status: 400 });
+    }
+    if (this.customFields.some((row) => row.key === body.key)) {
+      throw new ApiError("a field with that key already exists", { status: 409 });
+    }
+    const now = new Date().toISOString();
+    const row: CustomFieldDefinition = {
+      key: body.key,
+      kind: body.kind,
+      description: body.description ?? "",
+      required: body.required ?? false,
+      max_length: body.max_length ?? null,
+      allowed_values: body.allowed_values ?? null,
+      created_at: now,
+      updated_at: now,
+    };
+    this.customFields.push(row);
+    return { ...row };
+  }
+
+  async deleteCustomField(key: string): Promise<void> {
+    const index = this.customFields.findIndex((row) => row.key === key);
+    if (index < 0) throw new ApiError("field not found", { status: 404 });
+    this.customFields.splice(index, 1);
+  }
+
   /** The SP key pair; a mock tenant has one so the card has something to show. */
   samlSpKey: SamlSpKey | null = {
     id: "spk_seeded",
@@ -4220,6 +4271,18 @@ export const mockApi: MonacaApi = {
   async deleteHook(hook) {
     await delay();
     return store.deleteHook(hook);
+  },
+  async listCustomFields() {
+    await delay();
+    return store.listCustomFields();
+  },
+  async createCustomField(body) {
+    await delay();
+    return store.createCustomField(body);
+  },
+  async deleteCustomField(key) {
+    await delay();
+    return store.deleteCustomField(key);
   },
   async getSamlSpKey() {
     await delay();
