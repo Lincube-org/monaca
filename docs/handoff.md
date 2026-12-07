@@ -57,6 +57,16 @@ Both workflows are green on `feat/m2-o2-dcr` as of `240571e`; the snapshot with 
 
 ## Known limitations, found by using the product
 
+**The console cannot mint machine credentials, by design.** `POST /v1/api-keys` requires *full*
+management access; a browser session carries *write*. That is the guard that stops a partially
+privileged session from creating a key whose scope ceiling exceeds its own, so the console lists the
+keys (scopes, ceiling, last use) and says who can change them, rather than offering buttons that
+answer 403. Creating one is a job for a credential that already has full access.
+
+A related piece of housekeeping: `DELETE /v1/api-keys/{id}` **revokes** rather than removes, so every
+probe run leaves a row behind. The demo tenant had accumulated 22 of them; they are gone now, and a
+future probe should reuse one fixed name and expect the list to grow rather than assuming a delete.
+
 0. **The domains *page* this file used to describe as missing was never missing.** The console had a
    complete custom-domain section inside **Settings** all along — list, TXT challenge, verify,
    revoke. A standalone page was written for it, built, deployed, and then thrown away when the
