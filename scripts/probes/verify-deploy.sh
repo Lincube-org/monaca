@@ -79,7 +79,9 @@ run "ldap sign-in" ldap-signin.sh
 run "scim" scim.sh
 # 19. A custom hostname: the challenge, the real DNS lookup, and the states that refuse to skip it.
 run "custom domain" custom-domain.sh
-# 20. Rate limiting, last because it throttles the token endpoint every other suite needs.
+# 20. The sign-in toggles must bite: what an operator switches off has to be refused.
+run "sign-in toggles" sign-in-toggles.sh
+# 21. Rate limiting, last because it throttles the token endpoint every other suite needs.
 run "rate limit" rate-limit.sh
 
 echo
