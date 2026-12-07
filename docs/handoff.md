@@ -63,16 +63,17 @@ committed. The results were real — the rows describe what the script did and w
 
 | row | behaviour | durable evidence today |
 |---|---|---|
-| R1-07 | a signed request object (RFC 9101) is verified before its parameters are honoured | none |
+| R1-07 | a signed request object (RFC 9101) is verified before its parameters are honoured | **`request-object.sh`** (5 checks) — the unsigned object names an unregistered redirect URI and is never sent there |
 | R1-08 | mTLS client authentication with a pinned certificate fingerprint, and `cnf.x5t#S256` in the token | **`mtls-client.sh`** (7 checks) |
 | R3-01 | SCIM Groups round trip (members, unbound-key refusal) | **`scim-groups.sh`** (8 checks) — which found that `GET /Groups/{id}` answered 405, now fixed |
 | R5-03 | an admin credential narrowed to one resource family (`monaca:admin:clients`) | **`admin-families.sh`** (11 checks) — three ceilings, each reaching its own family and refused the other |
-| R11-05 | `/internal/*` certificate-fingerprint pinning | none |
+| R11-05 | `/internal/*` certificate-fingerprint pinning | **`internal-mtls.sh`** (5 checks) plus five unit tests on the decision itself |
 
-The fix is not a paragraph: each row needs a probe that runs in the sweep. R5-03 was converted on
-2026-12-07 and is listed above as it now stands; the other four still need the same treatment. That is the honest
-conversion of "I verified it once" into "it stays verified", and it is why the other twenty-five
-suites are worth more than the claims they replaced.
+**All five were converted on 2026-12-07.** Each row above now names a probe that runs in every sweep,
+and the conversion was not clerical: it found that `GET /Groups/{id}` answered 405, that a JWKS was
+ignored when it was sent on create, and that a group member without an email makes an export
+impossible to re-import. Claims that are re-run keep finding things; claims that are remembered do
+not.
 ## Known limitations, found by using the product
 
 **A machine identity is paused, never deleted — and that pause only just became reachable.**
