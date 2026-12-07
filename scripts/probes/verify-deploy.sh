@@ -87,9 +87,11 @@ run "saml encrypted assertion" saml-encrypted.sh
 run "sign-in toggles" sign-in-toggles.sh
 # 23. A mandatory MFA policy stops the sign-in at enrollment instead of issuing a code.
 run "mfa policy" mfa-policy.sh
-# 24. Nothing the suites above created is still there — the tenant is as it was found.
+# 24. An admin credential narrowed to one resource family reaches only that family (ADR 0010).
+run "admin families" admin-families.sh
+# 25. Nothing the suites above created is still there — the tenant is as it was found.
 run "hygiene" hygiene.sh
-# 25. Rate limiting, last because it throttles the token endpoint every other suite needs.
+# 26. Rate limiting, last because it throttles the token endpoint every other suite needs.
 run "rate limit" rate-limit.sh
 
 echo
