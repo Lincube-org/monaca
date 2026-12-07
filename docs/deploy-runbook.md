@@ -115,7 +115,7 @@ fails the sweep instead of taking the database down.
 cd /opt/monaca && bash /opt/monaca-verify/verify-deploy.sh
 ```
 
-Twenty-four suites, one verdict — `DEPLOY VERIFIED: N checks across 24 suites`, where N and the suite
+Twenty-five suites, one verdict — `DEPLOY VERIFIED: N checks across 25 suites`, where N and the suite
 count are summed from the suites at run time, never written here. They cover the console's data path,
 a newcomer from created to allowed, a password reset whose code is read out of the delivered mail, the
 authorization-code flow and its refusals, an invitation reaching the invited address, what the public
