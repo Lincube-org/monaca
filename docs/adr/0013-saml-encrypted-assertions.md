@@ -1,6 +1,7 @@
 # ADR 0013 — Encrypted SAML assertions
 
-Status: **accepted** (R4-04) — verified 2026-12-07 by `scripts/probes/saml-encrypted.sh`
+Status: **accepted** (R4-04) — verified 2026-12-07 by `scripts/probes/saml-encrypted.sh` (9 checks,
+including the wrong-key negative)
 
 ## Problem
 
@@ -82,8 +83,8 @@ downgrade in disguise.
 
 **State of the plan:** case 1 is `saml-encrypted.sh` (8 checks, in the deploy sweep); case 3 and 4 are
 the phase-one refusals exercised by `saml-signin.sh`; case 5 is every other suite, all of which sign in
-with plaintext assertions; **case 2 is not written yet** — an assertion encrypted to the *wrong* key
-should be refused, and nothing currently proves it.
+with plaintext assertions; case 2 is the probe's second half — the same assertion encrypted to a key
+the SP does not hold is refused, and no account appears for it.
 ## Amendment: decryption happens inside the library
 
 The decision above says phase two re-runs `scan_xml` on the decrypted bytes. That is not possible

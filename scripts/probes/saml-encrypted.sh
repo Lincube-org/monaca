@@ -43,6 +43,9 @@ mkdir -p "$W"
 # 1. Two key pairs: what the SP decrypts with, and what the IdP signs with.
 openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$W/sp.key" >/dev/null 2>&1
 openssl req -x509 -new -key "$W/sp.key" -sha256 -days 2 -subj "/CN=synthetic-sp" -out "$W/sp.crt" >/dev/null 2>&1
+# A third pair that the SP does not know: encrypting to it must be refused, not decrypted by luck.
+openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$W/wrong.key" >/dev/null 2>&1
+openssl req -x509 -new -key "$W/wrong.key" -sha256 -days 2 -subj "/CN=wrong-key" -out "$W/wrong.crt" >/dev/null 2>&1
 openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$W/idp.key" >/dev/null 2>&1
 openssl req -x509 -new -key "$W/idp.key" -sha256 -days 2 -subj "/CN=synthetic-idp" -out "$W/idp.crt" >/dev/null 2>&1
 [ -s "$W/sp.crt" ] && [ -s "$W/idp.crt" ] && ok "two self-signed key pairs exist" || no "key generation failed"
@@ -204,6 +207,60 @@ if "302" in status and "code=" in target:
     okay.append("the encrypted assertion is decrypted and exchanged for a code")
 else:
     bad.append("ACS -> " + status + " " + open(W + "/out.html").read()[:160])
+
+# --- the negative: an assertion encrypted to a key the SP does not hold -----------------------
+# A fresh flow, because the first one has already been consumed.
+iid2 = re.search(r"interaction=([^&]+)", location([authz])).group(1)
+sso2 = location([A + "/t/demo/sso/" + CONNECTOR + "/authorize?interaction=" + iid2])
+query2 = urllib.parse.parse_qs(urllib.parse.urlparse(sso2).query)
+request2 = zlib.decompress(base64.b64decode(query2["SAMLRequest"][0]), -15).decode()
+relay2 = query2["RelayState"][0]
+request_id2 = re.search(r'ID="([^"]+)"', request2).group(1)
+acs2 = re.search(r'AssertionConsumerServiceURL="([^"]+)"', request2).group(1)
+
+wrong_cert = cx509.load_pem_x509_certificate(open(W + "/wrong.crt", "rb").read())
+key2, iv2 = os.urandom(32), os.urandom(16)
+pad2 = 16 - (len(body) % 16)
+enc2 = Cipher(algorithms.AES(key2), modes.CBC(iv2)).encryptor()
+ct2 = iv2 + enc2.update(body + bytes([pad2]) * pad2) + enc2.finalize()
+wrapped2 = wrong_cert.public_key().encrypt(key2, padding.OAEP(mgf=padding.MGF1(hashes.SHA1()),
+                                                             algorithm=hashes.SHA1(), label=None))
+encrypted2 = ('<xenc:EncryptedData xmlns:xenc="http://www.w3.org/2001/04/xmlenc#" Type="http://www.w3.org/2001/04/xmlenc#Element">'
+  '<xenc:EncryptionMethod Algorithm="http://www.w3.org/2001/04/xmlenc#aes256-cbc"/>'
+  '<ds:KeyInfo xmlns:ds="http://www.w3.org/2000/09/xmldsig#"><xenc:EncryptedKey>'
+  '<xenc:EncryptionMethod Algorithm="http://www.w3.org/2001/04/xmlenc#rsa-oaep-mgf1p"/>'
+  f'<xenc:CipherData><xenc:CipherValue>{b64(wrapped2)}</xenc:CipherValue></xenc:CipherData>'
+  f'</xenc:EncryptedKey></ds:KeyInfo><xenc:CipherData><xenc:CipherValue>{b64(ct2)}'
+  '</xenc:CipherValue></xenc:CipherData></xenc:EncryptedData>')
+rid2 = "_" + str(uuid.uuid4())
+response2 = (f'<samlp:Response xmlns:samlp="urn:oasis:names:tc:SAML:2.0:protocol" xmlns:saml="urn:oasis:names:tc:SAML:2.0:assertion"'
+  f' ID="{rid2}" Version="2.0" IssueInstant="{stamp(now)}" Destination="{acs2}" InResponseTo="{request_id2}">'
+  f'<saml:Issuer>{ENTITY}</saml:Issuer>'
+  f'<saml:EncryptedAssertion>{encrypted2}</saml:EncryptedAssertion>'
+  '<samlp:Status><samlp:StatusCode Value="urn:oasis:names:tc:SAML:2.0:status:Success"/></samlp:Status></samlp:Response>')
+env2 = ('<ds:Signature xmlns:ds="http://www.w3.org/2000/09/xmldsig#"><ds:SignedInfo>'
+  '<ds:CanonicalizationMethod Algorithm="http://www.w3.org/2001/10/xml-exc-c14n#"/>'
+  '<ds:SignatureMethod Algorithm="http://www.w3.org/2001/04/xmldsig-more#rsa-sha256"/>'
+  f'<ds:Reference URI="#{rid2}"><ds:Transforms>'
+  '<ds:Transform Algorithm="http://www.w3.org/2000/09/xmldsig#enveloped-signature"/>'
+  '<ds:Transform Algorithm="http://www.w3.org/2001/10/xml-exc-c14n#"/></ds:Transforms>'
+  '<ds:DigestMethod Algorithm="http://www.w3.org/2001/04/xmlenc#sha256"/><ds:DigestValue/></ds:Reference>'
+  '</ds:SignedInfo><ds:SignatureValue/><ds:KeyInfo><ds:X509Data><ds:X509Certificate/></ds:X509Data></ds:KeyInfo></ds:Signature>')
+open(W + "/resp2.xml", "w").write(response2.replace(marker, env2 + marker))
+subprocess.run(["xmlsec1", "--sign", "--privkey-pem", W + "/idp.key," + W + "/idp.crt",
+                "--id-attr:ID", "Response", "--output", W + "/resp2_signed.xml", W + "/resp2.xml"],
+               capture_output=True, text=True)
+payload2 = base64.b64encode(open(W + "/resp2_signed.xml", "rb").read()).decode()
+post2 = subprocess.run(["curl", "-s", "-o", W + "/out2.html", "-D", "-", "-m", "20", "-X", "POST", acs2,
+                        "-H", "content-type: application/x-www-form-urlencoded",
+                        "--data-urlencode", "SAMLResponse=" + payload2, "--data-urlencode", "RelayState=" + relay2],
+                       capture_output=True, text=True).stdout
+status2 = post2.splitlines()[0] if post2 else ""
+target2 = next((l.split(": ", 1)[1].strip() for l in post2.splitlines() if l.lower().startswith("location:")), "")
+if "code=" in target2:
+    bad.append("an assertion encrypted to another key was accepted")
+else:
+    okay.append("an assertion encrypted to a key the SP does not hold is refused")
 
 for line in okay:
     print("PASS " + line)
