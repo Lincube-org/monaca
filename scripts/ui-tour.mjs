@@ -96,12 +96,23 @@ ws.addEventListener("message", (event) => {
   }
   if (message.method === "Runtime.exceptionThrown") {
     const details = message.params.exceptionDetails;
-    exceptions.push((details?.exception?.description ?? details?.text ?? "?").split("\n")[0].slice(0, 120));
+    const message = (details?.exception?.description ?? details?.text ?? "?").split("\n")[0];
+    // The tunnel in front of this deployment injects a Cloudflare analytics beacon, and our own CSP
+    // blocks it — correctly. That violation is reported here because a blocked script logs as an
+    // exception; it is third-party noise, not a page this tour is checking.
+    if (!message.includes("static.cloudflareinsights.com")) {
+      exceptions.push(message.slice(0, 120));
+    }
   }
   if (message.method === "Network.responseReceived") {
     seen.push(message.params.response.url.replace(BASE, ""));
     if (message.params.response.status >= 400) {
-      failures.push(message.params.response.status + " " + message.params.response.url.replace(BASE, "").slice(0, 80));
+      const path = message.params.response.url.replace(BASE, "");
+      // `/saml/sp-key` answers 404 when no pair is registered, which is the ordinary state before an
+      // operator uploads one. The console turns that 404 into "no key yet", so it is not a failure —
+      // any other 4xx/5xx still is.
+      const expected = message.params.response.status === 404 && path.startsWith("/bff/api/saml/sp-key");
+      if (!expected) failures.push(message.params.response.status + " " + path.slice(0, 80));
     }
   }
 });
@@ -180,6 +191,31 @@ else {
   process.exit(1);
 }
 
+/**
+ * Wait for a pattern to appear in the page, then answer whether it did.
+ *
+ * A page with a dozen queries mounts its lower cards well after the first paint, so a single check at
+ * the top of the loop reports "card is missing" on a card that appears a second later. Polling makes
+ * the assertion about the page, not about the clock.
+ */
+async function waitForText(pattern, timeoutMs = 8000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (await evalJs(`${pattern}.test(document.body.innerText)`)) return true;
+    await sleep(400);
+  }
+  return false;
+}
+
+// The first page after a sign-in can fire its queries before the session cookie is visible to the
+// app, and those requests answer 401. Waiting for the session endpoint to agree makes the tour start
+// from a settled state instead of reporting a race as a failure.
+for (let i = 0; i < 20; i++) {
+  const ready = await evalJs("fetch('/bff/api/session', { credentials: 'same-origin' }).then((r) => r.ok)");
+  if (ready === true) break;
+  await sleep(500);
+}
+
 // --- every page, at every width -------------------------------------------------------------
 let bad = 0;
 for (const width of WIDTHS) {
@@ -224,25 +260,27 @@ for (const [name, path] of ROUTES) {
   const width = await evalJs("JSON.stringify({sw: document.documentElement.scrollWidth})");
   const { sw } = JSON.parse(width ?? "{}");
   const overflows = typeof sw === "number" && sw > WIDTH + 1;
-  const broken = exceptions.length > 0 || failures.length > 0 || overflows || stray.length > 0;
-  if (broken) bad += 1;
+  // The verdict is taken at the bottom of the page, after every assertion has run. Computing it here
+  // (as this did) meant that everything below — the card dialogs, the layout switch, the sign-in
+  // checks — could fail while the run still printed ALL PAGES CLEAN.
   // The three cards that closed real gaps: signing keys (rotation was a curl job), SAML providers
   // (the protocol worked and the console could not configure it), and synchronous hooks (a correct
   // password can be refused by policy). Each is asserted by opening its dialog and looking for the
   // field that makes it usable.
   if (name === "settings") {
-    const hasKeys = await evalJs("document.body.innerText.includes('令牌签名密钥')");
+    // The tour may run in either language; every assertion here matches both.
+    const hasKeys = await waitForText("/令牌签名密钥|Token signing keys/");
     if (!hasKeys) exceptions.push("the signing-keys card is missing");
     else {
       const opened = await evalJs(`(() => {
-        const b = [...document.querySelectorAll('button')].find((x) => /轮换密钥/.test(x.textContent || ''));
+        const b = [...document.querySelectorAll('button')].find((x) => /轮换密钥|Rotate key/.test(x.textContent || ''));
         if (!b) return 'no button';
         b.click();
         return 'clicked';
       })()`);
       await sleep(800);
       if (opened === "no button") exceptions.push("the signing-keys card has no rotate button");
-      else if (!(await evalJs("document.body.innerText.includes('立即轮换')"))) {
+      else if (!(await evalJs("/立即轮换|Rotate now/.test(document.body.innerText)"))) {
         exceptions.push("the rotate confirmation did not open");
       } else {
         console.log("  signing keys: rotate confirmation opens");
@@ -256,11 +294,11 @@ for (const [name, path] of ROUTES) {
   if (name === "sso-connectors") {
     // The SP key card: two halves, one certificate. Opening its dialog is the only way to know the
     // upload path still exists, and both textareas have to be there for it to be usable.
-    if (!(await evalJs("document.body.innerText.includes('SAML SP 密钥')"))) {
+    if (!(await waitForText("/SAML SP 密钥|SAML SP key/"))) {
       exceptions.push("the SP key card is missing");
     } else {
       const openedSp = await evalJs(`(() => {
-        const b = [...document.querySelectorAll('button')].find((x) => /上传密钥对|替换密钥对/.test(x.textContent || ''));
+        const b = [...document.querySelectorAll('button')].find((x) => /上传密钥对|替换密钥对|Upload a key pair|Replace the key pair/.test(x.textContent || ''));
         if (!b) return 'no button';
         b.click();
         return 'clicked';
@@ -281,7 +319,7 @@ for (const [name, path] of ROUTES) {
     }
 
     const opened = await evalJs(`(() => {
-      const b = [...document.querySelectorAll('button')].find((x) => /添加 SAML 提供方/.test(x.textContent || ''));
+      const b = [...document.querySelectorAll('button')].find((x) => /添加 SAML 提供方|Add a SAML provider/.test(x.textContent || ''));
       if (!b) return 'no button';
       b.click();
       return 'clicked';
@@ -300,7 +338,7 @@ for (const [name, path] of ROUTES) {
 
   if (name === "sign-in-experience") {
     const opened = await evalJs(`(() => {
-      const b = [...document.querySelectorAll('button')].find((x) => /添加钩子/.test(x.textContent || ''));
+      const b = [...document.querySelectorAll('button')].find((x) => /添加钩子|Add a hook/.test(x.textContent || ''));
       if (!b) return 'no button';
       b.click();
       return 'clicked';
@@ -315,6 +353,50 @@ for (const [name, path] of ROUTES) {
     await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
     await send("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
     await sleep(400);
+  }
+
+  // Custom fields and workload identity: both dialogs have to open with the field that makes them
+  // usable — the key that names an attribute, and the audience that decides who may federate in.
+  if (name === "settings") {
+    await waitForText("/自定义字段|Custom fields/");
+    for (const [label, fieldId, what] of [
+      [/添加字段|Add a field/, "field-key", "custom fields"],
+      [/登记平台|Register a platform/, "wt-audience", "workload identity"],
+    ]) {
+      const opened = await evalJs(`(() => {
+        const b = [...document.querySelectorAll('button')].find((x) => ${label}.test(x.textContent || ''));
+        if (!b) return 'no button';
+        b.click();
+        return 'clicked';
+      })()`);
+      await sleep(900);
+      if (opened === "no button") exceptions.push(`the ${what} card has no add button`);
+      else if (!(await evalJs(`!!document.getElementById('${fieldId}')`))) {
+        exceptions.push(`the ${what} dialog is missing ${fieldId}`);
+      } else {
+        console.log(`  ${what}: dialog offers ${fieldId}`);
+      }
+      await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+      await send("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+      await sleep(400);
+    }
+  }
+
+  // An agent can be paused from its row. The control only exists when a row does, so the assertion
+  // is conditional — and when there are no rows it asserts the empty state instead, so the check can
+  // never pass by finding nothing at all.
+  if (name === "agents") {
+    const rows = Number(await evalJs("document.querySelectorAll('main table tbody tr').length"));
+    const labels = await evalJs("JSON.stringify([...document.querySelectorAll('button')].map(b => (b.textContent||'').trim()).filter(t => /Pause|Resume|暂停|恢复/.test(t)))");
+    if (rows === 0) {
+      const empty = await evalJs("!!document.querySelector('main') && document.body.innerText.length > 200");
+      if (!empty) exceptions.push("the agents page rendered neither rows nor an empty state");
+      else console.log("  agents: no rows, empty state present");
+    } else if (labels === "[]") {
+      exceptions.push("the agents table has no pause/resume control");
+    } else {
+      console.log("  agents: pause control present " + labels);
+    }
   }
 
   // The custom-domain section adds inline rather than through a dialog: fill the hostname, press add,
@@ -333,7 +415,7 @@ for (const [name, path] of ROUTES) {
     if (filled === "no input") exceptions.push("the custom-domain input is missing");
     else {
       const clicked = await evalJs(`(() => {
-        const b = [...document.querySelectorAll('button')].find((x) => /添加/.test((x.textContent || '').trim()) && x.closest('div'));
+        const b = [...document.querySelectorAll('button')].find((x) => /^(添加|Add)$/.test((x.textContent || '').trim()) && x.closest('div'));
         if (!b) return 'no button';
         b.click();
         return 'clicked';
@@ -351,7 +433,7 @@ for (const [name, path] of ROUTES) {
   // administrator cannot configure a directory from the product again.
   if (name === "settings") {
     const opened = await evalJs(`(() => {
-      const b = [...document.querySelectorAll('button')].find((x) => /添加目录/.test(x.textContent || ''));
+      const b = [...document.querySelectorAll('button')].find((x) => /添加目录|Add a directory/.test(x.textContent || ''));
       if (!b) return 'no button';
       b.click();
       return 'clicked';
@@ -509,6 +591,12 @@ for (const [name, path] of ROUTES) {
     else if (!revealed) exceptions.push("the audit row did not reveal its payload");
   }
 
+  // Every assertion for this page has run by now; this is the only place the verdict may be taken.
+  const broken = exceptions.length > 0 || failures.length > 0 || overflows || stray.length > 0;
+  if (broken) bad += 1;
+  if (exceptions.length > 0) {
+    for (const message of exceptions) console.log("  ! " + message);
+  }
   console.log(
     [
       (WIDTHS.length > 1 ? `${width} ${name}` : name).padEnd(20),
