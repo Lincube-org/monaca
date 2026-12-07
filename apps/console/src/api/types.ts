@@ -453,6 +453,26 @@ export interface Webhook {
 export type CreatedWebhook = Webhook & { secret: string };
 
 /**
+ * A token signing key (ES256), as `/v1/signing-keys` reports it.
+ *
+ * Rotation is a three-state dance, and the page shows all three because the states are the
+ * operation: `active` signs new tokens, `overlap` still verifies but no longer signs (that window is
+ * what lets a token issued seconds before the rotation keep working), and `retired` verifies nothing.
+ */
+export interface SigningKey {
+  id: string;
+  /** The `kid` that appears in every token header. */
+  kid: string;
+  alg: string;
+  state: "active" | "overlap" | "retired";
+  created_at: string;
+  rotated_at: string | null;
+  /** When the overlap window closes; null for the active key. */
+  overlap_until: string | null;
+  retired_at: string | null;
+}
+
+/**
  * A machine credential for the management API (`/v1/api-keys`).
  *
  * These are what a SCIM client or an automation script authenticates with. The secret is shown once

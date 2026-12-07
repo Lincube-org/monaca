@@ -40,6 +40,7 @@ import type {
   Grant,
   ApiKey,
   CreatedApiKey,
+  SigningKey,
   CreateApiKeyRequest,
   LdapConnector,
   ListAccountsQuery,
@@ -496,6 +497,21 @@ export const httpApi: MonacaApi = {
   deleteTenantDomain(host: string): Promise<void> {
     return request<void>("/tenant-domains/" + encodeURIComponent(host), { method: "DELETE" });
   },
+  listSigningKeys(): Promise<Page<SigningKey>> {
+    return request<Page<SigningKey>>("/signing-keys");
+  },
+
+  rotateSigningKey(overlapSecs?: number): Promise<SigningKey> {
+    return request<SigningKey>("/signing-keys/rotate", {
+      method: "POST",
+      body: JSON.stringify(overlapSecs === undefined ? {} : { overlap_secs: overlapSecs }),
+    });
+  },
+
+  retireSigningKey(kid: string): Promise<void> {
+    return request<void>(`/signing-keys/${encodeURIComponent(kid)}/retire`, { method: "POST" });
+  },
+
   listApiKeys(): Promise<Page<ApiKey>> {
     return request<Page<ApiKey>>("/api-keys");
   },

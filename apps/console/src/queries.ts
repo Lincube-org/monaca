@@ -29,6 +29,7 @@ import type {
   CreateOrgInvitationRequest,
   ApiKey,
   CreatedApiKey,
+  SigningKey,
   CreateApiKeyRequest,
   CreateLdapConnectorRequest,
   CreateOrgRoleRequest,
@@ -163,6 +164,42 @@ export function useTenantDomainAction() {
     },
   });
 }
+/**
+ * Signing keys.
+ *
+ * Rotation is the one operation here, and it is not reversible: the previous key moves into its
+ * overlap window and stops signing. The card confirms before calling it.
+ */
+export function useSigningKeys(): UseQueryReturnType<Page<SigningKey>, Error> {
+  return useQuery({
+    queryKey: ["signing-keys"],
+    queryFn: () => api.listSigningKeys(),
+    staleTime: STALE.slow,
+  });
+}
+
+export function useRotateSigningKey() {
+  const client = useQueryClient();
+  return useMutation<SigningKey, Error, number | undefined>({
+    mutationFn: (overlapSecs) => api.rotateSigningKey(overlapSecs),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: ["signing-keys"] });
+      invalidateTenantAudit(client);
+    },
+  });
+}
+
+export function useRetireSigningKey() {
+  const client = useQueryClient();
+  return useMutation<void, Error, string>({
+    mutationFn: (kid) => api.retireSigningKey(kid),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: ["signing-keys"] });
+      invalidateTenantAudit(client);
+    },
+  });
+}
+
 /**
  * Machine credentials.
  *

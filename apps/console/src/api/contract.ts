@@ -39,6 +39,7 @@ import type {
   Grant,
   ApiKey,
   CreatedApiKey,
+  SigningKey,
   CreateApiKeyRequest,
   LdapConnector,
   ListAccountsQuery,
@@ -240,6 +241,10 @@ export interface MonacaApi {
   createTenantDomain(body: CreateTenantDomainRequest): Promise<TenantDomain>;
   tenantDomainAction(host: string, action: TenantDomainAction): Promise<TenantDomain>;
   deleteTenantDomain(host: string): Promise<void>;
+  listSigningKeys(): Promise<Page<SigningKey>>;
+  rotateSigningKey(overlapSecs?: number): Promise<SigningKey>;
+  retireSigningKey(kid: string): Promise<void>;
+
   listApiKeys(): Promise<Page<ApiKey>>;
   createApiKey(body: CreateApiKeyRequest): Promise<CreatedApiKey>;
   revokeApiKey(key: string): Promise<void>;

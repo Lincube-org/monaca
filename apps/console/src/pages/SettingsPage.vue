@@ -25,6 +25,7 @@ import { GATEWAY_URL, USE_MOCKS } from "@/api";
 import type { TenantDomainAction } from "@/api/types";
 import { describeError } from "@/api/contract";
 import ApiKeysCard from "@/components/ApiKeysCard.vue";
+import SigningKeysCard from "@/components/SigningKeysCard.vue";
 import LdapConnectorsCard from "@/components/LdapConnectorsCard.vue";
 import PageHeader from "@/components/PageHeader.vue";
 import { useTheme } from "@/composables/use-theme";
@@ -373,6 +374,7 @@ const themeOptions: { value: ThemeChoice; label: string; icon: typeof Sun }[] = 
       </CardContent>
     </Card>
     <LdapConnectorsCard />
+    <SigningKeysCard />
     <ApiKeysCard />
     <Card>
       <CardHeader>

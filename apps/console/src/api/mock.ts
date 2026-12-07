@@ -10,6 +10,7 @@ import { ApiError, type MonacaApi } from "./contract";
 import type {
   ApiKey,
   CreatedApiKey,
+  SigningKey,
   CreateApiKeyRequest,
   CreateLdapConnectorRequest,
   CreateTenantDomainRequest,
@@ -187,6 +188,19 @@ class MockStore {
    * one — the real server seals it and never lists it, which the page honours by hiding it.
    */
   private webhooks: (Webhook & { secret: string })[] = [];
+  /** One active signing key, as a fresh tenant has. */
+  private signingKeys: SigningKey[] = [
+    {
+      id: "key_seeded",
+      kid: "key_seeded",
+      alg: "ES256",
+      state: "active",
+      created_at: "2026-11-27T14:32:35Z",
+      rotated_at: null,
+      overlap_until: null,
+      retired_at: null,
+    },
+  ];
   /** Machine credentials; a creation returns the secret once and the list never does. */
   private apiKeys: CreatedApiKey[] = [];
   /** One seeded directory so the settings section is never empty in the mocked tour. */
@@ -2415,6 +2429,44 @@ class MockStore {
    * The mock keeps one seeded connector and refuses to hand back the bind password, exactly as the
    * server does — the page has to work with `has_bind_password` alone.
    */
+  /** Signing keys: one active, plus whatever is in its overlap window. */
+  listSigningKeys(): Page<SigningKey> {
+    return { items: this.signingKeys.map((row) => ({ ...row })), next: null };
+  }
+
+  async rotateSigningKey(overlapSecs?: number): Promise<SigningKey> {
+    const now = new Date();
+    const overlap = overlapSecs ?? 86_400;
+    for (const row of this.signingKeys) {
+      if (row.state === "active") {
+        row.state = "overlap";
+        row.rotated_at = now.toISOString();
+        row.overlap_until = new Date(now.getTime() + overlap * 1000).toISOString();
+      }
+    }
+    const kid = newId("key");
+    const fresh: SigningKey = {
+      id: kid,
+      kid,
+      alg: "ES256",
+      state: "active",
+      created_at: now.toISOString(),
+      rotated_at: null,
+      overlap_until: null,
+      retired_at: null,
+    };
+    this.signingKeys.unshift(fresh);
+    return { ...fresh };
+  }
+
+  async retireSigningKey(kid: string): Promise<void> {
+    const row = this.signingKeys.find((item) => item.kid === kid);
+    if (!row) throw new ApiError("key not found", { status: 404 });
+    if (row.state === "active") throw new ApiError("the active key cannot be retired", { status: 409 });
+    row.state = "retired";
+    row.retired_at = new Date().toISOString();
+  }
+
   /** Machine credentials kept in memory; the secret is returned once, as the server does. */
   listApiKeys(): Page<ApiKey> {
     return { items: this.apiKeys.map(({ key: _secret, ...row }) => ({ ...row })), next: null };
@@ -4028,6 +4080,18 @@ export const mockApi: MonacaApi = {
   },
   async deleteTenantDomain(host: string) {
     return store.deleteTenantDomain(host);
+  },
+  async listSigningKeys() {
+    await delay();
+    return store.listSigningKeys();
+  },
+  async rotateSigningKey(overlapSecs) {
+    await delay();
+    return store.rotateSigningKey(overlapSecs);
+  },
+  async retireSigningKey(kid) {
+    await delay();
+    return store.retireSigningKey(kid);
   },
   async listApiKeys() {
     await delay();
