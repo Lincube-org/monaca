@@ -57,6 +57,13 @@ Both workflows are green on `feat/m2-o2-dcr` as of `240571e`; the snapshot with 
 
 ## Known limitations, found by using the product
 
+0. **The domains *page* this file used to describe as missing was never missing.** The console had a
+   complete custom-domain section inside **Settings** all along — list, TXT challenge, verify,
+   revoke. A standalone page was written for it, built, deployed, and then thrown away when the
+   section was found by scrolling. The lesson is in the shape of the mistake: a feature can be absent
+   from the navigation and present in a page, so search the message keys (`tenant.domains.*`) before
+   concluding it has no UI.
+
 Three things the console cannot do today. None is a bug in the sense of "the code is wrong"; all
 three are gaps a next owner should know about before promising them to a customer.
 
