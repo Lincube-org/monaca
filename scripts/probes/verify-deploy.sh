@@ -79,11 +79,13 @@ run "ldap sign-in" ldap-signin.sh
 run "scim" scim.sh
 # 19. A custom hostname: the challenge, the real DNS lookup, and the states that refuse to skip it.
 run "custom domain" custom-domain.sh
-# 20. The sign-in toggles must bite: what an operator switches off has to be refused.
+# 20. Synchronous hooks: a correct password can be refused, and an outage follows its fail policy.
+run "sync hooks" hooks.sh
+# 21. The sign-in toggles must bite: what an operator switches off has to be refused.
 run "sign-in toggles" sign-in-toggles.sh
-# 21. A mandatory MFA policy stops the sign-in at enrollment instead of issuing a code.
+# 22. A mandatory MFA policy stops the sign-in at enrollment instead of issuing a code.
 run "mfa policy" mfa-policy.sh
-# 22. Rate limiting, last because it throttles the token endpoint every other suite needs.
+# 23. Rate limiting, last because it throttles the token endpoint every other suite needs.
 run "rate limit" rate-limit.sh
 
 echo

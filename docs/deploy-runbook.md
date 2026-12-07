@@ -115,7 +115,7 @@ fails the sweep instead of taking the database down.
 cd /opt/monaca && bash /opt/monaca-verify/verify-deploy.sh
 ```
 
-Twenty-two suites, one verdict — `DEPLOY VERIFIED: N checks across 22 suites`, where N and the suite
+Twenty-three suites, one verdict — `DEPLOY VERIFIED: N checks across 23 suites`, where N and the suite
 count are summed from the suites at run time, never written here. They cover the console's data path,
 a newcomer from created to allowed, a password reset whose code is read out of the delivered mail, the
 authorization-code flow and its refusals, an invitation reaching the invited address, what the public
@@ -126,7 +126,7 @@ an API key that cannot exceed its access and stops working on rotation, an accou
 refuses to absorb itself and leaves an audit event, and a bulk import whose dry run changes nothing,
 whose replay does not duplicate, and whose export can be re-imported as a no-op — an OIDC single-sign-on round trip against a stub provider, an LDAP bind that fails closed when its
 directory is down, a SCIM user's whole life, a custom hostname that cannot be activated without its DNS
-record, the sign-in toggles that must actually refuse what they switch off, a mandatory MFA policy that stops
+record, a synchronous hook that can refuse a correct password, the sign-in toggles that must actually refuse what they switch off, a mandatory MFA policy that stops
 at enrollment, and, last, a rate limit that closes, says when to come back, and leaves once the
 override is removed.
 
