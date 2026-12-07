@@ -954,7 +954,11 @@ const SURFACE: &[(&str, &[&str], &str)] = &[
         &["get", "post"],
         "Custom tenant hostnames",
     ),
-    ("/v1/tenant-domains/{host}", &["get"], "One custom hostname"),
+    (
+        "/v1/tenant-domains/{host}",
+        &["get", "delete"],
+        "One custom hostname",
+    ),
     (
         "/v1/tenant-domains/{host}/verify",
         &["post"],
@@ -1543,7 +1547,10 @@ pub fn management_routes() -> Router<Arc<AppState>> {
             "/v1/tenant-domains",
             get(crate::domains::list_domains).post(crate::domains::create_domain),
         )
-        .route("/v1/tenant-domains/{host}", get(crate::domains::get_domain))
+        .route(
+            "/v1/tenant-domains/{host}",
+            get(crate::domains::get_domain).delete(crate::domains::delete_domain),
+        )
         .route(
             "/v1/tenant-domains/{host}/verify",
             post(crate::domains::verify_domain),

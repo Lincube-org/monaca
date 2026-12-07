@@ -535,6 +535,57 @@ pub async fn revoke_domain(
     Ok(Json(domain_view(&domain)))
 }
 
+/// Remove a binding that is not serving.
+///
+/// The console has called this since the domain section shipped; without the route it answered 405,
+/// so a hostname added with a typo could never be taken back and the list only grew.
+#[utoipa::path(
+    delete,
+    path = "/v1/tenant-domains/{host}",
+    tag = "management",
+    summary = "Delete a custom hostname that is not in service",
+    params(("host" = String, Path, description = "The hostname.")),
+    responses(
+        (status = 204, description = "The binding is gone."),
+        (status = 404, description = "No such hostname for this tenant."),
+        (status = 409, description = "The binding is active or verified; revoke it first.")
+    )
+)]
+pub async fn delete_domain(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(host): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    let (tenant, admin) = authorize_admin(&state, &headers).await?;
+    let host = checked_host(&host)?;
+    let Some(domain) = state.store.tenant_domain(tenant.tenant_id(), &host).await? else {
+        return Err(ApiError::not_found("custom domain"));
+    };
+    if domain.state == "active" || domain.state == "verified" {
+        return Err(ApiError::problem(
+            kinds::STATE_CONFLICT,
+            format!(
+                "`{host}` is {}; revoke it before deleting so the transition is audited",
+                domain.state
+            ),
+        ));
+    }
+    if !state.store.delete_tenant_domain(tenant.tenant_id(), &host).await? {
+        return Err(ApiError::not_found("custom domain"));
+    }
+    state.refresh_domain_routes().await?;
+    audit_admin(
+        &state,
+        &tenant,
+        &admin,
+        "tenant_domain.deleted",
+        &host,
+        json!({ "state": domain.state }),
+    )
+    .await;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 /// Start a fresh claim for a revoked binding. The nonce changes, so the old record is inert.
 #[utoipa::path(
     post,

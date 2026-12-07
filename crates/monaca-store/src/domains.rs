@@ -219,6 +219,23 @@ impl Store {
         })
     }
 
+    /// Delete a binding that is not in service.
+    ///
+    /// Only `pending` and `revoked` rows may go: an `active` hostname is serving sign-in, and a
+    /// `verified` one is a step away from serving, so removing either has to go through `revoke`
+    /// first — that is the transition that stops traffic and writes the audit event.
+    pub async fn delete_tenant_domain(&self, tenant: TenantId, host: &str) -> Result<bool, StoreError> {
+        let deleted = sqlx::query(
+            "DELETE FROM tenant_domains
+             WHERE tenant_id = $1 AND host = $2 AND state IN ('pending', 'revoked')",
+        )
+        .bind(tenant.as_uuid())
+        .bind(host)
+        .execute(&self.control)
+        .await?;
+        Ok(deleted.rows_affected() > 0)
+    }
+
     /// `revoked -> pending` with a fresh nonce, so the old published record can never re-claim it.
     pub async fn renew_tenant_domain(
         &self,
