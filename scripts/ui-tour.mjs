@@ -254,6 +254,32 @@ for (const [name, path] of ROUTES) {
   }
 
   if (name === "sso-connectors") {
+    // The SP key card: two halves, one certificate. Opening its dialog is the only way to know the
+    // upload path still exists, and both textareas have to be there for it to be usable.
+    if (!(await evalJs("document.body.innerText.includes('SAML SP 密钥')"))) {
+      exceptions.push("the SP key card is missing");
+    } else {
+      const openedSp = await evalJs(`(() => {
+        const b = [...document.querySelectorAll('button')].find((x) => /上传密钥对|替换密钥对/.test(x.textContent || ''));
+        if (!b) return 'no button';
+        b.click();
+        return 'clicked';
+      })()`);
+      await sleep(900);
+      if (openedSp === "no button") exceptions.push("the SP key card has no upload button");
+      else {
+        const missing = [];
+        for (const fieldId of ["sp-cert", "sp-private"]) {
+          if (!(await evalJs(`!!document.getElementById('${fieldId}')`))) missing.push(fieldId);
+        }
+        if (missing.length > 0) exceptions.push("the SP key dialog is missing: " + missing.join(", "));
+        else console.log("  sp key: dialog offers both halves");
+      }
+      await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+      await send("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+      await sleep(400);
+    }
+
     const opened = await evalJs(`(() => {
       const b = [...document.querySelectorAll('button')].find((x) => /添加 SAML 提供方/.test(x.textContent || ''));
       if (!b) return 'no button';
