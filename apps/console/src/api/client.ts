@@ -3,6 +3,8 @@ import type {
   AccountWithRoles,
   CustomFieldDefinition,
   CreateCustomFieldRequest,
+  WorkloadTrust,
+  CreateWorkloadTrustRequest,
   AccountDeletion,
   AccountDetail,
   AccountSession,
@@ -520,6 +522,18 @@ export const httpApi: MonacaApi = {
 
   deleteHook(hook: string): Promise<void> {
     return request<void>(`/hooks/${encodeURIComponent(hook)}`, { method: "DELETE" });
+  },
+
+  listWorkloadTrust(): Promise<Page<WorkloadTrust>> {
+    return request<Page<WorkloadTrust>>("/workload-trust");
+  },
+
+  createWorkloadTrust(body: CreateWorkloadTrustRequest): Promise<WorkloadTrust> {
+    return request<WorkloadTrust>("/workload-trust", { method: "POST", body: JSON.stringify(body) });
+  },
+
+  deleteWorkloadTrust(id: string): Promise<void> {
+    return request<void>(`/workload-trust/${encodeURIComponent(id)}`, { method: "DELETE" });
   },
 
   listCustomFields(): Promise<Page<CustomFieldDefinition>> {

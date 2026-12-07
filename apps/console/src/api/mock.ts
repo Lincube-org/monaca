@@ -11,6 +11,8 @@ import type {
   ApiKey,
   CustomFieldDefinition,
   CreateCustomFieldRequest,
+  WorkloadTrust,
+  CreateWorkloadTrustRequest,
   CreatedApiKey,
   Hook,
   CreatedHook,
@@ -197,6 +199,8 @@ class MockStore {
    * one — the real server seals it and never lists it, which the page honours by hiding it.
    */
   private webhooks: (Webhook & { secret: string })[] = [];
+  /** Workload identity trust relationships. */
+  private workloadTrust: WorkloadTrust[] = [];
   /** Custom field definitions. */
   private customFields: CustomFieldDefinition[] = [
     {
@@ -2504,6 +2508,38 @@ class MockStore {
     this.hooks.splice(index, 1);
   }
 
+  /** Workload identity trust relationships; empty on a fresh tenant. */
+  listWorkloadTrust(): Page<WorkloadTrust> {
+    return { items: this.workloadTrust.map((row) => ({ ...row })), next: null };
+  }
+
+  async createWorkloadTrust(body: CreateWorkloadTrustRequest): Promise<WorkloadTrust> {
+    if (!/^https:\/\//.test(body.issuer) || !/^https:\/\//.test(body.jwks_uri)) {
+      throw new ApiError("the issuer and JWKS URI must be https", { status: 400 });
+    }
+    if (this.workloadTrust.some((row) => row.issuer === body.issuer && row.audience === body.audience)) {
+      throw new ApiError("that (issuer, audience) pair is already trusted", { status: 409 });
+    }
+    const row: WorkloadTrust = {
+      id: newId("whk"),
+      issuer: body.issuer,
+      jwks_uri: body.jwks_uri,
+      audience: body.audience,
+      agent_id: body.agent_id,
+      grant_id: body.grant_id,
+      enabled: body.enabled ?? true,
+      created_at: new Date().toISOString(),
+    };
+    this.workloadTrust.push(row);
+    return { ...row };
+  }
+
+  async deleteWorkloadTrust(id: string): Promise<void> {
+    const index = this.workloadTrust.findIndex((row) => row.id === id);
+    if (index < 0) throw new ApiError("no such trust relationship", { status: 404 });
+    this.workloadTrust.splice(index, 1);
+  }
+
   /** Custom field definitions; the seed has one so the card is never blank. */
   listCustomFields(): Page<CustomFieldDefinition> {
     return { items: this.customFields.map((row) => ({ ...row })), next: null };
@@ -4271,6 +4307,18 @@ export const mockApi: MonacaApi = {
   async deleteHook(hook) {
     await delay();
     return store.deleteHook(hook);
+  },
+  async listWorkloadTrust() {
+    await delay();
+    return store.listWorkloadTrust();
+  },
+  async createWorkloadTrust(body) {
+    await delay();
+    return store.createWorkloadTrust(body);
+  },
+  async deleteWorkloadTrust(id) {
+    await delay();
+    return store.deleteWorkloadTrust(id);
   },
   async listCustomFields() {
     await delay();

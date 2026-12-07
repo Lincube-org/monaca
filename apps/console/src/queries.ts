@@ -30,6 +30,8 @@ import type {
   ApiKey,
   CustomFieldDefinition,
   CreateCustomFieldRequest,
+  WorkloadTrust,
+  CreateWorkloadTrustRequest,
   CreatedApiKey,
   Hook,
   CreatedHook,
@@ -215,6 +217,42 @@ export function useDeleteHook() {
     mutationFn: (hook) => api.deleteHook(hook),
     onSuccess: () => {
       void client.invalidateQueries({ queryKey: ["hooks"] });
+      invalidateTenantAudit(client);
+    },
+  });
+}
+
+/**
+ * Workload identity trust relationships.
+ *
+ * Registering one widens who may become an agent, and revoking one closes it, so both invalidate the
+ * audit trail: the pair of events is the record of that widening.
+ */
+export function useWorkloadTrust(): UseQueryReturnType<Page<WorkloadTrust>, Error> {
+  return useQuery({
+    queryKey: ["workload-trust"],
+    queryFn: () => api.listWorkloadTrust(),
+    staleTime: STALE.slow,
+  });
+}
+
+export function useCreateWorkloadTrust() {
+  const client = useQueryClient();
+  return useMutation<WorkloadTrust, Error, CreateWorkloadTrustRequest>({
+    mutationFn: (body) => api.createWorkloadTrust(body),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: ["workload-trust"] });
+      invalidateTenantAudit(client);
+    },
+  });
+}
+
+export function useDeleteWorkloadTrust() {
+  const client = useQueryClient();
+  return useMutation<void, Error, string>({
+    mutationFn: (id) => api.deleteWorkloadTrust(id),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: ["workload-trust"] });
       invalidateTenantAudit(client);
     },
   });

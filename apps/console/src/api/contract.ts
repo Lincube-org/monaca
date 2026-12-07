@@ -2,6 +2,8 @@ import type {
   AccountWithRoles,
   CustomFieldDefinition,
   CreateCustomFieldRequest,
+  WorkloadTrust,
+  CreateWorkloadTrustRequest,
   CreateTenantDomainRequest,
   TenantDomain,
   TenantDomainAction,
@@ -254,6 +256,10 @@ export interface MonacaApi {
   createHook(body: CreateHookRequest): Promise<CreatedHook>;
   updateHook(hook: string, body: Partial<CreateHookRequest>): Promise<Hook>;
   deleteHook(hook: string): Promise<void>;
+
+  listWorkloadTrust(): Promise<Page<WorkloadTrust>>;
+  createWorkloadTrust(body: CreateWorkloadTrustRequest): Promise<WorkloadTrust>;
+  deleteWorkloadTrust(id: string): Promise<void>;
 
   listCustomFields(): Promise<Page<CustomFieldDefinition>>;
   createCustomField(body: CreateCustomFieldRequest): Promise<CustomFieldDefinition>;

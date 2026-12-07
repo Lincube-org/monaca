@@ -547,6 +547,36 @@ export interface CreateCustomFieldRequest {
   allowed_values?: unknown[];
 }
 
+/**
+ * A workload identity trust relationship (ADR 0009).
+ *
+ * It says: a token whose `iss` is this issuer and whose `aud` is this audience may become this
+ * agent, carrying this grant's permissions. Everything is pinned — the JWKS URI included — because a
+ * token's own `jku` is never fetched; that would make the token endpoint an SSRF primitive with a
+ * signed wrapper around it.
+ */
+export interface WorkloadTrust {
+  id: string;
+  issuer: string;
+  jwks_uri: string;
+  audience: string;
+  agent_id: string;
+  grant_id: string;
+  enabled: boolean;
+  created_at: string;
+}
+
+/** The body of `POST /v1/workload-trust`. */
+export interface CreateWorkloadTrustRequest {
+  issuer: string;
+  jwks_uri: string;
+  audience: string;
+  agent_id: string;
+  grant_id: string;
+  /** Omitted means enabled; an operator stages a relationship disabled. */
+  enabled?: boolean;
+}
+
 export interface SamlSpKey {
   id: string;
   cert_pem: string;

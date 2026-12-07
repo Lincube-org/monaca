@@ -26,6 +26,7 @@ import type { TenantDomainAction } from "@/api/types";
 import { describeError } from "@/api/contract";
 import ApiKeysCard from "@/components/ApiKeysCard.vue";
 import CustomFieldsCard from "@/components/CustomFieldsCard.vue";
+import WorkloadTrustCard from "@/components/WorkloadTrustCard.vue";
 import SigningKeysCard from "@/components/SigningKeysCard.vue";
 import LdapConnectorsCard from "@/components/LdapConnectorsCard.vue";
 import PageHeader from "@/components/PageHeader.vue";
@@ -374,6 +375,7 @@ const themeOptions: { value: ThemeChoice; label: string; icon: typeof Sun }[] = 
         </div>
       </CardContent>
     </Card>
+    <WorkloadTrustCard />
     <CustomFieldsCard />
     <LdapConnectorsCard />
     <SigningKeysCard />
