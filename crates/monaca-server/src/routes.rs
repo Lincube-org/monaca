@@ -829,7 +829,11 @@ const SURFACE: &[(&str, &[&str], &str)] = &[
         "Remove a member role",
     ),
     ("/v1/orgs/{org}/agents", &["get", "post"], "Agents"),
-    ("/v1/orgs/{org}/agents/{agent}", &["get"], "One agent with its keys"),
+    (
+        "/v1/orgs/{org}/agents/{agent}",
+        &["get", "patch"],
+        "One agent with its keys, and the switch that pauses it",
+    ),
     (
         "/v1/orgs/{org}/agents/{agent}/keys",
         &["post"],
@@ -1681,7 +1685,7 @@ pub fn management_routes() -> Router<Arc<AppState>> {
         )
         .route(
             "/v1/orgs/{org}/agents/{agent}",
-            get(crate::management::get_agent),
+            get(crate::management::get_agent).patch(crate::management::update_agent),
         )
         .route(
             "/v1/orgs/{org}/agents/{agent}/keys",

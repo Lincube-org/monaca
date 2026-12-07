@@ -3108,6 +3108,77 @@ pub async fn get_agent(
     Ok(Json(agent_json(&org, &row, &keys)))
 }
 
+/// The body of `PATCH /v1/orgs/{org}/agents/{agent}`.
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+pub struct UpdateAgentBody {
+    /// `active` or `disabled`. Disabling stops every grant minted through this agent.
+    pub state: String,
+}
+
+/// `PATCH /v1/orgs/{org}/agents/{agent}` — pause or resume a machine identity.
+///
+/// There is no `DELETE`: an agent owns keys, grants and audit history, and deleting it would orphan
+/// all three. `disabled` is the revocation state, and the grant path already refuses to mint a token
+/// for an agent that is not `active` — so this is the switch the model was missing.
+#[utoipa::path(patch, path = "/v1/orgs/{org}/agents/{agent}", tag = "management",
+    summary = "Enable or disable an agent",
+    params(("org" = String, Path, description = "Organization slug."),
+           ("agent" = String, Path, description = "The agent id.")),
+    request_body = UpdateAgentBody,
+    responses(
+        (status = 200, description = "The agent with its keys."),
+        (status = 400, description = "The state is not active or disabled."),
+        (status = 404, description = "No such agent in this organization.")
+    ))]
+pub async fn update_agent(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path((org, agent)): Path<(String, String)>,
+    Json(body): Json<UpdateAgentBody>,
+) -> Result<Json<Value>, ApiError> {
+    let (tenant, admin) = authorize_admin(&state, &headers).await?;
+    if body.state != "active" && body.state != "disabled" {
+        return Err(ApiError::problem(
+            kinds::INVALID_REQUEST,
+            "state must be active or disabled",
+        ));
+    }
+    let org = state.store.org_by_slug(&tenant, &org).await?;
+    let ctx = org.ctx(&tenant);
+    let agent_id = AgentId::parse(&agent)
+        .map_err(|_| ApiError::problem(kinds::INVALID_REQUEST, "not an agent id"))?;
+
+    let mut tx = state.store.begin_org(&ctx).await?;
+    if !state.store.set_agent_state(&mut *tx, agent_id.uuid(), &body.state).await? {
+        tx.rollback().await?;
+        return Err(ApiError::not_found("agent"));
+    }
+    let Some(row) = state.store.agent(&mut *tx, agent_id).await? else {
+        tx.rollback().await?;
+        return Err(ApiError::not_found("agent"));
+    };
+    let keys = state.store.agent_keys(&mut *tx, agent_id).await?;
+    tx.commit().await?;
+    let event = AuditEvent {
+        id: EventId::new(),
+        at: state.now(),
+        action: "agent.state_changed".into(),
+        actor_chain: vec![admin.actor()],
+        subject: AuditSubject {
+            subject_type: AuditActorType::Agent,
+            id: Some(agent_id.to_typed_string()),
+        },
+        decision: AuditDecision::Allow,
+        grant_id: None,
+        jti: None,
+        payload: json!({ "org": org.slug, "state": body.state }),
+    };
+    if let Err(err) = state.audit_org(&ctx, &event).await {
+        tracing::warn!(%err, "could not append the agent.state_changed audit event");
+    }
+    Ok(Json(agent_json(&org, &row, &keys)))
+}
+
 /// `POST /v1/orgs/{org}/agents`.
 pub async fn create_agent(
     State(state): State<Arc<AppState>>,

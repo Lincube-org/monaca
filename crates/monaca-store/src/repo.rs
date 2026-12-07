@@ -7674,6 +7674,26 @@ impl Store {
     }
 
     /// Agents in the org, oldest first.
+    /// Move an agent between `active` and `disabled`.
+    ///
+    /// Disabling is the revocation path for a machine identity: every grant minted through it is
+    /// checked against `state == "active"` before a token is issued, so this one column decides
+    /// whether the agent can act at all. Nothing could write it, which made an agent permanent.
+    pub async fn set_agent_state(
+        &self,
+        conn: &mut PgConnection,
+        id: Uuid,
+        state: &str,
+    ) -> Result<bool, StoreError> {
+        let affected = sqlx::query("UPDATE agents SET state = $2 WHERE id = $1")
+            .bind(id)
+            .bind(state)
+            .execute(conn)
+            .await?
+            .rows_affected();
+        Ok(affected > 0)
+    }
+
     pub async fn agents(&self, conn: &mut PgConnection) -> Result<Vec<AgentRow>, StoreError> {
         Ok(sqlx::query_as::<_, AgentRow>(
             "SELECT id, name, description, owner_account_id, state, created_at
