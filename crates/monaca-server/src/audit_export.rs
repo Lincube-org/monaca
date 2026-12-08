@@ -32,7 +32,7 @@ use sha2::{Digest, Sha256};
 
 use crate::AppState;
 use crate::error::{ApiError, kinds};
-use crate::management::authorize_admin_read;
+use crate::management::{ManagementAccess, ManagementFamily, authorize_admin_family};
 
 /// How many records one export may contain.
 ///
@@ -56,7 +56,13 @@ pub async fn export_tenant_audit(
     headers: HeaderMap,
     Query(query): Query<ExportQuery>,
 ) -> Result<Response, ApiError> {
-    let (tenant, _) = authorize_admin_read(&state, &headers).await?;
+    let (tenant, _) = authorize_admin_family(
+        &state,
+        &headers,
+        ManagementAccess::Read,
+        ManagementFamily::Audit,
+    )
+    .await?;
     let mut tx = state.store.begin_tenant(&tenant).await?;
     let rendered = render_export(&state, &mut *tx, "tenant", &tenant.slug, 1, &query).await;
     // Rolled back, not committed: an export must not be able to look like a write, and a read that
@@ -72,7 +78,13 @@ pub async fn export_org_audit(
     Path(org): Path<String>,
     Query(query): Query<ExportQuery>,
 ) -> Result<Response, ApiError> {
-    let (tenant, _) = authorize_admin_read(&state, &headers).await?;
+    let (tenant, _) = authorize_admin_family(
+        &state,
+        &headers,
+        ManagementAccess::Read,
+        ManagementFamily::Audit,
+    )
+    .await?;
     let org = state.store.org_by_slug(&tenant, &org).await?;
     let ctx = org.ctx(&tenant);
     let mut tx = state.store.begin_org(&ctx).await?;

@@ -508,6 +508,10 @@ pub enum ManagementFamily {
     Clients,
     /// Organizations, members and invitations.
     Orgs,
+    /// Agent registration and the grants that let an agent act for a person.
+    Agents,
+    /// The audit trail: reads, exports and checkpoints.
+    Audit,
     /// Outbound hooks: webhooks and the synchronous sign-in hooks.
     Hooks,
     /// The credentials themselves — listing, minting, rotating and revoking API keys.
@@ -527,6 +531,8 @@ impl ManagementFamily {
         match self {
             Self::Clients => "clients",
             Self::Orgs => "orgs",
+            Self::Agents => "agents",
+            Self::Audit => "audit",
             Self::Hooks => "hooks",
             Self::ApiKeys => "api-keys",
             Self::Scim => "scim",

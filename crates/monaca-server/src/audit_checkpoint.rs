@@ -23,7 +23,7 @@ use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
 use crate::error::{ApiError, kinds};
-use crate::management::authorize_admin;
+use crate::management::{ManagementAccess, ManagementFamily, authorize_admin_family};
 use crate::state::AppState;
 
 /// The JWS `typ` that distinguishes a checkpoint from any other token this server signs.
@@ -97,7 +97,13 @@ pub async fn create_org_checkpoint(
     headers: HeaderMap,
     Path(org): Path<String>,
 ) -> Result<Response, ApiError> {
-    let (tenant, _) = authorize_admin(&state, &headers).await?;
+    let (tenant, _) = authorize_admin_family(
+        &state,
+        &headers,
+        ManagementAccess::Write,
+        ManagementFamily::Audit,
+    )
+    .await?;
     let org = state.store.org_by_slug(&tenant, &org).await?;
     let ctx = org.ctx(&tenant);
     let mut tx = state.store.begin_org(&ctx).await?;
