@@ -1066,6 +1066,14 @@ pub async fn saml_acs(
             "encrypted assertions are recognised but not yet accepted by this SP",
         ));
     }
+    // The browser that started the flow must be the one that finishes it. A posted assertion can be
+    // relayed by anyone who has the URL; the cookie is what makes it the same browser.
+    if saml_state_cookie(&headers).as_deref() != Some(relay_state.as_str()) {
+        return Err(ApiError::problem(
+            kinds::INVALID_REQUEST,
+            "the RelayState does not belong to this browser",
+        ));
+    }
     let Some(pending) = state
         .store
         .take_saml_state(&tenant, relay_state, &connector_id)
@@ -1303,7 +1311,43 @@ pub(crate) async fn saml_authorize(
         .outbound
         .redirect_url()
         .map_err(ApiError::internal)?;
-    Ok(crate::social::found(url))
+    let mut response = crate::social::found(url);
+    // Same reason as the OIDC connectors: the RelayState proves the request existed, not that this
+    // browser asked for it. The response comes back as a cross-site POST, so the cookie has to be
+    // SameSite=None to be sent at all — which in turn requires Secure, so a plain-http development
+    // deployment keeps Lax and still binds the flows it can.
+    let cookie = if crate::session::secure_origin(&state.config) {
+        format!(
+            "{SAML_STATE_COOKIE}={state_id}; Path=/t/{}/sso; HttpOnly; SameSite=None; Secure; Max-Age={SAML_STATE_TTL_SECS}",
+            tenant.slug
+        )
+    } else {
+        format!(
+            "{SAML_STATE_COOKIE}={state_id}; Path=/t/{}/sso; HttpOnly; SameSite=Lax; Max-Age={SAML_STATE_TTL_SECS}",
+            tenant.slug
+        )
+    };
+    if let Ok(value) = HeaderValue::from_str(&cookie) {
+        response.headers_mut().insert(header::SET_COOKIE, value);
+    }
+    Ok(response)
+}
+
+/// The cookie that ties a SAML round-trip to the browser that started it.
+const SAML_STATE_COOKIE: &str = "monaca_saml_state";
+
+/// The SAML-state cookie from the request, if present.
+fn saml_state_cookie(headers: &HeaderMap) -> Option<String> {
+    let raw = headers.get(header::COOKIE)?.to_str().ok()?;
+    for pair in raw.split(';') {
+        let Some((name, value)) = pair.trim().split_once('=') else {
+            continue;
+        };
+        if name == SAML_STATE_COOKIE {
+            return Some(value.trim().to_owned());
+        }
+    }
+    None
 }
 
 /// The public routing lookup, shared with the OIDC connectors.

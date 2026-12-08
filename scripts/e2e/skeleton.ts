@@ -17102,10 +17102,17 @@ async function samlFlow(base: string): Promise<StepResult> {
     return `<EntityDescriptor xmlns="urn:oasis:names:tc:SAML:2.0:metadata" entityID="${idpEntity}"><IDPSSODescriptor protocolSupportEnumeration="urn:oasis:names:tc:SAML:2.0:protocol"${signed}>${key}${sso}</IDPSSODescriptor></EntityDescriptor>`;
   };
 
+  // The SP mints a state cookie at authorize so the ACS only accepts the assertion in the browser
+  // that asked for it. A real IdP round-trip is a cross-site POST that carries it; this test has to
+  // as well, or every ACS assertion below would be testing a relayed one.
+  let samlCookie = "";
   const acs = (field: Record<string, string>): Promise<HttpResult> =>
     call(`${base}/t/${slug}/sso/okta/acs`, {
       method: "POST",
-      headers: { "content-type": "application/x-www-form-urlencoded" },
+      headers: {
+        "content-type": "application/x-www-form-urlencoded",
+        ...(samlCookie === "" ? {} : { cookie: samlCookie }),
+      },
       body: new URLSearchParams(field).toString(),
     });
 
@@ -17278,6 +17285,7 @@ async function samlFlow(base: string): Promise<StepResult> {
       `${base}/t/${slug}/sso/okta/authorize?${new URLSearchParams({ interaction })}`,
       { redirect: "manual" },
     );
+    samlCookie = (authorize.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
     const redirect = new URL(authorize.headers.get("location") ?? "https://missing.invalid");
     const relay = redirect.searchParams.get("RelayState") ?? "";
     checks.push([
