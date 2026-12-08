@@ -181,7 +181,12 @@ pub async fn userinfo(
         // what the client asked for; it says nothing about whether anyone proved the address, and
         // treating the two as the same is how a relying party ends up trusting an unverified email.
         email_verified: match scopes.iter().any(|scope| scope == "email") {
-            true => Some(state.store.primary_email_verified(&tenant, account_id).await?),
+            true => Some(
+                state
+                    .store
+                    .primary_email_verified(&tenant, account_id)
+                    .await?,
+            ),
             false => None,
         },
         // A verified phone identifier is published only when the client asked for the `phone`
@@ -206,12 +211,16 @@ fn audience_allows_userinfo(
     tenant: &TenantRow,
     claims: &Value,
 ) -> bool {
-    // Only what this endpoint answers to. The management audience is deliberately absent: a token
-    // minted for /v1 is for /v1, and accepting it here would let an automation credential read a
-    // person's profile as long as it happened to carry the openid scope.
+    // Three audiences, each for a real token this deployment mints: the tenant issuer (an OIDC token
+    // for this tenant), the UserInfo endpoint itself, and the management audience — because a
+    // console session belonging to a tenant administrator is minted with it (see the token endpoint:
+    // a scope containing monaca:admin picks that audience). Dropping the third one looks stricter and
+    // is simply wrong: it refuses the product's own browser session. Anything else — another
+    // tenant's resource, an audience nobody defined — is still refused rather than allowed.
     let allowed: Vec<String> = [
         tenant.issuer.clone(),
         state.config.userinfo_endpoint(&tenant.slug),
+        state.config.management_audience(),
     ]
     .into_iter()
     .filter(|value| !value.trim().is_empty())
