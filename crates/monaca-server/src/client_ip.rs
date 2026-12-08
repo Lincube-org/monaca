@@ -184,7 +184,8 @@ pub async fn strip_untrusted_cert_header(
         .extensions()
         .get::<ConnectInfo<SocketAddr>>()
         .map(|info| info.0.ip());
-    let trusted = peer.is_some_and(|peer| may_vouch_for_certificate(&state.config.trusted_proxies, peer));
+    let trusted =
+        peer.is_some_and(|peer| may_vouch_for_certificate(&state.config.trusted_proxies, peer));
     if !trusted {
         request.headers_mut().remove(CLIENT_CERT_HEADER);
     }
@@ -210,8 +211,14 @@ mod trust_tests {
     #[test]
     fn only_the_configured_network_may_vouch() {
         let proxies = vec![proxy("10.1.0.0/16")];
-        assert!(may_vouch_for_certificate(&proxies, "10.1.2.3".parse().unwrap()));
-        assert!(!may_vouch_for_certificate(&proxies, "10.2.2.3".parse().unwrap()));
+        assert!(may_vouch_for_certificate(
+            &proxies,
+            "10.1.2.3".parse().unwrap()
+        ));
+        assert!(!may_vouch_for_certificate(
+            &proxies,
+            "10.2.2.3".parse().unwrap()
+        ));
     }
 
     #[test]
