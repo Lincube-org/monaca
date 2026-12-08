@@ -5333,7 +5333,10 @@ async fn token_exchange_grant(
             "the grant was revoked",
         ));
     }
-    if grant.expires_at.is_some_and(|expires| expires <= state.now()) {
+    if grant
+        .expires_at
+        .is_some_and(|expires| expires <= state.now())
+    {
         return Err(ApiError::token(
             TokenErrorCode::InvalidGrant,
             "the grant has expired",
