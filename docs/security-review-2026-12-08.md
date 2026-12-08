@@ -1,0 +1,51 @@
+# Security review — status as of 2026-12-09
+
+The review of `feat/m2-o2-dcr` (now `main`) listed 15 findings. This file is the running
+answer to it: what is fixed, what is partial, what is untouched, and how to check each one.
+
+Nothing here is a claim that the platform is ready. Two of the P1 items are explicitly partial, and
+the P2 list has not been started.
+
+## A note on the first three fixes
+
+P0-1 and P0-2 were not only code defects — the probes that "verified" them **asserted the vulnerable
+behaviour as correct**. `mtls-client.sh` sent `x-client-cert-sha256` and reported success, which is
+the forgery the review describes. Those probes were rewritten to assert the refusal instead.
+
+## P0
+
+| # | finding | state | evidence |
+|---|---|---|---|
+| 1 | mTLS trusts a forgeable header | **fixed** | gateway deletes `x-client-cert-sha256` (`apps/gateway/src/proxy.ts`); server drops it unless the peer is a trusted proxy (`crates/monaca-server/src/client_ip.rs`, `routes.rs`). With no proxy configured, mTLS client auth is inert, not forgeable. `scripts/probes/mtls-client.sh` asserts the forgery is refused. |
+| 2 | mTLS-bound token not verified at the resource | **fixed** | `crates/monaca-server/src/oauth.rs` checks `cnf.x5t#S256` at UserInfo; a malformed claim is refused rather than skipped. |
+| 3 | production switches are not fail-closed | **fixed** | `crates/monaca-server/src/config.rs`: `MONACA_ENV` is an enum whose unknown spellings are refused before the listener binds; production requires https (loopback exempt), forbids superuser tenant pools, forbids disabling org-role enforcement, forbids `MONACA_ALLOW_PRIVATE_OUTBOUND`. Gateway refuses `MONACA_DEV_PROXY` in production. |
+
+## P1
+
+| # | finding | state | evidence / remaining |
+|---|---|---|---|
+| 3 | a revoked grant can still exchange | **fixed** | `token_exchange_grant` resolves the grant and refuses revoked/expired; the child keeps `grant_id`. |
+| 4 | UserInfo does not check `aud` | **fixed** | accepts the tenant issuer, the UserInfo endpoint and the management audience — the third because a console session belonging to a tenant administrator is minted with it. Everything else is refused. |
+| 5 | `email_verified` always true | **fixed** | computed from `account_identifiers.verified_at` for the address being published (`primary_email_verified`). **Still open:** the id_token does not carry `email_verified` while discovery advertises it. |
+| 6 | API-key scope ceiling covers only two families | **partial** | families enforced: clients, orgs, scim, hooks, api-keys, audit, agents, domains. Not yet: connectors, roles, custom fields, message templates, resources, groups, email connectors. |
+| 7 | SSO/SAML callbacks are not browser-bound | **partial** | OIDC SSO and the SAML ACS both mint and check a state cookie; the acceptance walk-through carries it. **Still open:** PKCE for the OIDC federation (needs a verifier column on `sso_states`). |
+| 8 | business writes succeed when the audit append fails | **partial** | three handlers now write the row and the event in one transaction: account create, webhook create, client create. The rest of the management surface still commits first and logs a warning. **This is the largest remaining item.** |
+| 9 | client-metadata DNS rebinding / webhook SSRF | **partial** | `crates/monaca-server/src/outbound.rs` resolves once, refuses non-public addresses and pins the connection; the client-metadata fetch uses it. The webhook screen was attempted and **reverted** (rounds 12–13) because the acceptance harness points webhooks at a loopback mock; it returns when the harness can configure that explicitly. |
+| 10 | `MONACA_ENV` unknown values fall back to dev | **fixed** | folded into P0-3. |
+
+## P2 (untouched)
+
+11. The MCP demo module does not consume the revocation stream.
+12. Webhook, sync-hook, back-channel and generic SSO URLs share no outbound policy.
+13. Hook enrichment can inject security-meaningful claims (`grant_id` is not reserved).
+14. The BFF session store is a single-process map.
+15. The generic OIDC connector does not validate issuer/audience/id_token.
+
+## How to check this file
+
+- P0/P1 items 3–5: `grep` the named file for the comment that explains the rule; each one states
+  why the code is shaped that way.
+- The families: `grep ManagementFamily crates/monaca-server/src/management.rs`.
+- The transactional paths: `grep -n "_audited" crates/monaca-store/src/repo.rs`.
+- Deployment and browser checks: `scripts/probes/verify-deploy.sh` (30 suites) and
+  `scripts/probes/browser-suite.sh` (5 probes).
