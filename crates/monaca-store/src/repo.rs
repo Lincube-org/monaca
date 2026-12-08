@@ -1519,7 +1519,7 @@ impl Store {
         let mut tx = pool.begin().await?;
         let row = self
             .create_account_tx(
-                &mut tx,
+                &mut *tx,
                 tenant,
                 account_id,
                 email,
@@ -1564,7 +1564,7 @@ impl Store {
         .fetch_optional(&mut *tx)
         .await?;
         if allowed.is_none() {
-            tx.rollback().await?;
+            // No rollback here: the caller owns the transaction, and dropping it rolls back.
             return Err(StoreError::QuotaExceeded);
         }
 
@@ -1660,7 +1660,7 @@ impl Store {
                 locale,
             )
             .await?;
-        self.audit_append(&mut tx, "tenant", event).await?;
+        self.audit_append(&mut *tx, "tenant", event).await?;
         tx.commit().await?;
         Ok(row)
     }
