@@ -186,7 +186,6 @@ pub async fn userinfo(
     Ok(Json(body.to_json()).into_response())
 }
 
-
 /// Whether the token's `aud` names something this endpoint answers to.
 ///
 /// The audience is the resource the token is for. This deployment mints three shapes: the tenant
