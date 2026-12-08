@@ -8,18 +8,35 @@
 
 import { InteractionError, type SignInResult } from "./interaction";
 
+/**
+ * Every provider the server can hold a connector for.
+ *
+ * Kept in step with the console and with `provider_preset` on the server: the sign-in page renders
+ * whatever connectors exist, so a missing member here breaks nothing at runtime — it just lets the
+ * type system disagree with the product, which is how a provider silently becomes unselectable.
+ */
+export type SocialProvider =
+  | "generic"
+  | "github"
+  | "google"
+  | "feishu"
+  | "wecom"
+  | "dingtalk"
+  | "wechat_qr"
+  | "wechat_mp";
+
 export interface SocialConnector {
   connector_id: string;
   display_name: string;
-  /** `generic` | `github` | `google`; the page uses it only for presentation. */
-  provider?: "generic" | "github" | "google";
+  /** The page uses it only for presentation. */
+  provider?: SocialProvider;
 }
 
 /** A pending "this provider identity wants to link to the account that owns the email" prompt. */
 export interface SocialLinkDetails {
   connector_id: string;
   display_name: string;
-  provider: "generic" | "github" | "google";
+  provider: SocialProvider;
   email: string;
   expires_at: string;
 }
