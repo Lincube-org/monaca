@@ -469,7 +469,11 @@ impl Config {
         // Every one of these is a switch that turns an isolation or transport guarantee off. A
         // deployment may have them in dev; reaching production with one set is how a tenant ends up
         // reading another tenant's rows.
-        if !self.public_base_url.starts_with("https://") {
+        // https in production, except on loopback: a localhost deployment in prod mode is how the
+        // e2e harness exercises these very checks, and a loopback origin is not reachable from
+        // anywhere a real tenant could be.
+        if !self.public_base_url.starts_with("https://") && !is_loopback_origin(&self.public_base_url)
+        {
             problems.push(format!(
                 "MONACA_PUBLIC_BASE_URL must be https in production, not {}",
                 self.public_base_url
@@ -560,6 +564,22 @@ impl Config {
 
         reject("bootstrap", problems)
     }
+}
+
+/// Whether a public base URL points at this machine.
+///
+/// Only the host is inspected: an https URL needs no exemption, and a loopback origin cannot be the
+/// front door of a deployment real users reach.
+fn is_loopback_origin(url: &str) -> bool {
+    let without_scheme = url.split_once("://").map_or(url, |(_, rest)| rest);
+    let host = without_scheme
+        .split(['/', '?', '#'])
+        .next()
+        .unwrap_or("")
+        .rsplit_once(':')
+        .map_or(without_scheme.split(['/', '?', '#']).next().unwrap_or(""), |(host, _)| host);
+    let host = host.trim_start_matches('[').trim_end_matches(']');
+    matches!(host, "localhost" | "127.0.0.1" | "::1") || host.ends_with(".localhost")
 }
 
 /// Whether a boolean environment switch is on.
