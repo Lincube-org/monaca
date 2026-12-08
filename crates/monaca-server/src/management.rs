@@ -508,6 +508,13 @@ pub enum ManagementFamily {
     Clients,
     /// Organizations, members and invitations.
     Orgs,
+    /// SCIM provisioning: users and groups.
+    ///
+    /// An identity provider's provisioning credential is the one that should be narrowest — it is
+    /// long-lived, lives in another vendor's configuration, and only ever needs to write users and
+    /// groups. Before this family existed, SCIM demanded the full management tier and then ignored
+    /// what the key's own scopes said.
+    Scim,
 }
 
 impl ManagementFamily {
@@ -516,6 +523,7 @@ impl ManagementFamily {
         match self {
             Self::Clients => "clients",
             Self::Orgs => "orgs",
+            Self::Scim => "scim",
         }
     }
 }
@@ -533,21 +541,34 @@ pub async fn authorize_admin_family(
     family: ManagementFamily,
 ) -> Result<(TenantRow, AdminPrincipal), ApiError> {
     let (tenant, principal) = authorize_management(state, headers, access, false).await?;
+    require_family(&principal, family)?;
+    Ok((tenant, principal))
+}
+
+/// Whether this principal reaches the given resource family.
+///
+/// Split out from authorize_admin_family because SCIM authorizes through principal_from_key
+/// directly (it answers SCIM's own error shape) and still has to honour the same ceiling.
+/// One rule, two callers.
+pub fn require_family(
+    principal: &AdminPrincipal,
+    family: ManagementFamily,
+) -> Result<(), ApiError> {
     // A key with no ceiling is a user token, whose authority comes from live roles; roles are
     // tier-wide, so there is no family to check. A key that was granted `monaca:admin` is
     // likewise broad.
     let Some(ceiling) = principal.scope_ceiling.as_deref() else {
-        return Ok((tenant, principal));
+        return Ok(());
     };
     let broad = ceiling
         .iter()
         .any(|scope| scope == "monaca:admin" || scope == "monaca:admin:*");
     if broad {
-        return Ok((tenant, principal));
+        return Ok(());
     }
     let wanted = format!("monaca:admin:{}", family.as_str());
     if ceiling.iter().any(|scope| scope == &wanted) {
-        return Ok((tenant, principal));
+        return Ok(());
     }
     Err(ApiError::problem(
         kinds::INSUFFICIENT_SCOPE,

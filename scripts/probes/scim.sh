@@ -43,6 +43,20 @@ C=$(curl -s -o /tmp/scim_key.json -w '%{http_code}' -X POST "$B/v1/api-keys" \
 KEY=$(python3 -c 'import json;print(json.load(open("/tmp/scim_key.json"))["key"])' 2>/dev/null)
 KEY_ID=$(python3 -c 'import json;print(json.load(open("/tmp/scim_key.json"))["id"])' 2>/dev/null)
 
+# 0. A key that reaches another family does not reach this one.
+#
+#    Provisioning credentials are the narrowest a deployment issues: long-lived, kept in another
+#    vendor's configuration, and only ever needing to write users and groups. Before the scim family
+#    existed, SCIM demanded the full tier and then ignored what the key's own scopes said.
+C=$(curl -s -o /tmp/scim_narrow.json -w '%{http_code}' -X POST "$B/v1/api-keys" \
+  -H "authorization: Bearer $AT" -H 'content-type: application/json' \
+  -d '{"name":"scim-narrow-probe","scopes":["monaca:admin:clients"],"access":"full"}')
+NARROW=$(python3 -c 'import json;print(json.load(open("/tmp/scim_narrow.json"))["key"])' 2>/dev/null)
+NARROW_ID=$(python3 -c 'import json;print(json.load(open("/tmp/scim_narrow.json"))["id"])' 2>/dev/null)
+C=$(curl -s -o /tmp/scim_narrow_read.json -w '%{http_code}' -H "authorization: Bearer $NARROW" "$B/t/demo/scim/v2/Users")
+[ "$C" = "403" ] && ok "a key that only reaches clients cannot read SCIM users (403)" || no "narrow key -> $C"
+curl -s -o /dev/null -X DELETE "$B/v1/api-keys/$NARROW_ID" -H "authorization: Bearer $AT" 2>/dev/null || true
+
 # 1. Discovery.
 ALL=""
 for path in ServiceProviderConfig ResourceTypes Schemas; do

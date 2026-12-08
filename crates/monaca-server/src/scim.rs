@@ -609,13 +609,14 @@ pub async fn create_user(
     Path(slug): Path<String>,
     Json(body): Json<Value>,
 ) -> Result<Response, ApiError> {
-    let (tenant, _admin) = crate::api_keys::principal_from_key(
+    let (tenant, admin) = crate::api_keys::principal_from_key(
         &state,
         &headers,
         crate::management::ManagementAccess::Full,
         false,
     )
     .await?;
+    crate::management::require_family(&admin, crate::management::ManagementFamily::Scim)?;
     // The key's tenant and the path's tenant must be the same fact stated twice. A mismatch is a
     // configuration error on the client side, and answering 401 is what ADR-0007 §2 requires.
     if tenant.slug != slug {
@@ -776,6 +777,7 @@ async fn scim_binding(
         false,
     )
     .await?;
+    crate::management::require_family(&admin, crate::management::ManagementFamily::Scim)?;
     if tenant.slug != slug {
         return Err(ApiError::problem(
             crate::error::kinds::UNAUTHORIZED,

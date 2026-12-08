@@ -356,6 +356,7 @@ fn is_universal_scope(scope: &str) -> bool {
             // may name one without the owner having to grant it explicitly as a role permission.
             | "monaca:admin:clients"
             | "monaca:admin:orgs"
+            | "monaca:admin:scim"
     )
 }
 
