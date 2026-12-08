@@ -679,7 +679,7 @@ pub async fn confirm_deletion(
     .await?;
     if !state
         .store
-        .delete_account(&tenant, account.account_id())
+        .delete_account(&tenant, account.account_id(), None)
         .await?
     {
         return Err(ApiError::not_found("account"));

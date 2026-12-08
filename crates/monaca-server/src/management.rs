@@ -1267,10 +1267,8 @@ pub async fn delete_account(
         ));
     }
 
-    if !state.store.delete_account(&tenant, account_id).await? {
-        return Err(ApiError::not_found("account"));
-    }
-
+    // The event is written on the transaction that deletes the row: recorded as deleted while
+    // still present, or deleted without a record, are both states this refuses to produce.
     let event = AuditEvent {
         id: EventId::new(),
         at: state.now(),
@@ -1290,9 +1288,10 @@ pub async fn delete_account(
             "refresh_tokens": refresh_tokens,
         }),
     };
-    if let Err(err) = state.audit_tenant(&tenant, &event).await {
-        tracing::warn!(%err, "could not append account.deleted audit event");
+    if !state.store.delete_account(&tenant, account_id, Some(&event)).await? {
+        return Err(ApiError::not_found("account"));
     }
+    state.audit_after_commit(&tenant, &event).await;
 
     Ok(Json(json!({
         "deleted": true,

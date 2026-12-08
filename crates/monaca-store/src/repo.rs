@@ -4242,10 +4242,16 @@ impl Store {
     /// delegations cascade) and its membership; the last step deletes the tenant row, which cascades
     /// the identifiers, credentials, backup codes, social identities, trusted devices and tokens.
     /// Audit rows are never removed: the chains are history, not account data.
+    /// Disable an account, purge it from the organisations, then delete the row.
+    ///
+    /// The event is appended on the **final** transaction — the one that deletes the row — so a
+    /// deletion cannot be recorded as having happened when the account is still there, and cannot
+    /// happen without being recorded. The earlier steps run on other schemas and cannot join it.
     pub async fn delete_account(
         &self,
         tenant: &TenantRow,
         account_id: AccountId,
+        event: Option<&monaca_audit::AuditEvent>,
     ) -> Result<bool, StoreError> {
         let pool = self.tenant_pool(&tenant.db_name).await?;
         {
@@ -4310,6 +4316,9 @@ impl Store {
             )
             .execute(&mut *tx)
             .await?;
+            if let Some(event) = event {
+                self.audit_append(&mut *tx, "tenant", event).await?;
+            }
         }
         tx.commit().await?;
         Ok(deleted.rows_affected() > 0)
