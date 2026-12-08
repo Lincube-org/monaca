@@ -11094,6 +11094,8 @@ async function ssoFlow(base: string, adminToken: string): Promise<StepResult> {
   let detail = "";
   const provider = startMockProvider();
 
+  // Assigned once the authorize redirect is seen; the failure message reports whether it arrived.
+  let ssoCookie = "";
   const fail = (why: string): StepResult => ({
     step: "31",
     title: "enterprise SSO",
@@ -11144,7 +11146,7 @@ async function ssoFlow(base: string, adminToken: string): Promise<StepResult> {
     }
     // The flow mints a state cookie so the callback is only usable in the browser that started it.
     // A browser carries it automatically; this test has to, or it is testing a forged callback.
-    const ssoCookie = (ssoStart.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
+    ssoCookie = (ssoStart.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
     const atProvider = await call(new URL(ssoStart.headers.get("location") ?? "", base).toString(), {
       redirect: "manual",
       ...(ssoCookie === "" ? {} : { headers: { cookie: ssoCookie } }),
