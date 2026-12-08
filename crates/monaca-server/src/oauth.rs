@@ -77,11 +77,20 @@ pub async fn userinfo(
     // RFC 8705 §3: a certificate-bound token is usable only from the connection that holds the
     // certificate. The header was written by the terminator and sanitised before this handler, so a
     // missing or different fingerprint means this is not that connection.
-    if let Some(expected) = claims
-        .get("cnf")
-        .and_then(|cnf| cnf.get("x5t#S256"))
-        .and_then(Value::as_str)
-    {
+    // A claim that is present but not a string is not "no binding": it is a token we cannot
+    // interpret, and skipping the check would turn a malformed claim into a bypass.
+    let bound_certificate = match claims.get("cnf").and_then(|cnf| cnf.get("x5t#S256")) {
+        None => None,
+        Some(Value::String(value)) if !value.trim().is_empty() => Some(value.clone()),
+        Some(_) => {
+            return Err(ApiError::bearer(
+                401,
+                "invalid_token",
+                "the token's certificate binding is malformed",
+            ));
+        }
+    };
+    if let Some(expected) = bound_certificate {
         let presented = headers
             .get("x-client-cert-sha256")
             .and_then(|value| value.to_str().ok())
@@ -197,11 +206,16 @@ fn audience_allows_userinfo(
     tenant: &TenantRow,
     claims: &Value,
 ) -> bool {
-    let allowed = [
+    // Only what this endpoint answers to. The management audience is deliberately absent: a token
+    // minted for /v1 is for /v1, and accepting it here would let an automation credential read a
+    // person's profile as long as it happened to carry the openid scope.
+    let allowed: Vec<String> = [
         tenant.issuer.clone(),
-        state.config.management_audience(),
         state.config.userinfo_endpoint(&tenant.slug),
-    ];
+    ]
+    .into_iter()
+    .filter(|value| !value.trim().is_empty())
+    .collect();
     match claims.get("aud") {
         Some(Value::String(audience)) => allowed.iter().any(|value| value == audience),
         Some(Value::Array(audiences)) => audiences
