@@ -5775,6 +5775,46 @@ impl Store {
     ) -> Result<ClientRow, StoreError> {
         let pool = self.tenant_pool(&tenant.db_name).await?;
         let mut tx = pool.begin().await?;
+        let row = self
+            .insert_client_tx(
+                &mut tx,
+                tenant,
+                client_id,
+                name,
+                kind,
+                secret_phc,
+                token_auth_method,
+                scopes,
+                redirect_uris,
+                post_logout_redirect_uris,
+                cors_allowed_origins,
+                is_third_party,
+                custom_css,
+            )
+            .await?;
+        tx.commit().await?;
+        Ok(row)
+    }
+
+    /// The insert on a caller's transaction; the caller owns the commit.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn insert_client_tx(
+        &self,
+        tx: &mut PgConnection,
+        tenant: &TenantRow,
+        client_id: &str,
+        name: &str,
+        kind: &str,
+        secret_phc: Option<&str>,
+        token_auth_method: &str,
+        scopes: &[String],
+        redirect_uris: &[String],
+        post_logout_redirect_uris: &[String],
+        cors_allowed_origins: &[String],
+        is_third_party: bool,
+        custom_css: Option<&str>,
+    ) -> Result<ClientRow, StoreError> {        let pool = self.tenant_pool(&tenant.db_name).await?;
+        let mut tx = pool.begin().await?;
         let quota: (Option<i64>,) = sqlx::query_as(
             "SELECT max_clients FROM tenant.usage_counters WHERE singleton FOR UPDATE",
         )
@@ -5785,7 +5825,7 @@ impl Store {
                 .fetch_one(&mut *tx)
                 .await?;
             if used >= max_clients {
-                tx.rollback().await?;
+                // The caller owns the transaction; dropping it rolls back.
                 return Err(StoreError::QuotaExceeded);
             }
         }
@@ -5823,6 +5863,52 @@ impl Store {
             .await?;
         }
 
+        tx.commit().await?;
+        Ok(row)
+    }
+
+    /// Register a client and append its audit event in one transaction.
+    ///
+    /// The certificate pin and the back-channel URI are written by their own setters after this
+    /// returns: both are idempotent updates keyed by the row id, and folding them in would mean
+    /// teaching this function two more column shapes for one caller.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn insert_client_audited(
+        &self,
+        tenant: &TenantRow,
+        client_id: &str,
+        name: &str,
+        kind: &str,
+        secret_phc: Option<&str>,
+        token_auth_method: &str,
+        scopes: &[String],
+        redirect_uris: &[String],
+        post_logout_redirect_uris: &[String],
+        cors_allowed_origins: &[String],
+        is_third_party: bool,
+        custom_css: Option<&str>,
+        event: &monaca_audit::AuditEvent,
+    ) -> Result<ClientRow, StoreError> {
+        let pool = self.tenant_pool(&tenant.db_name).await?;
+        let mut tx = pool.begin().await?;
+        let row = self
+            .insert_client_tx(
+                &mut tx,
+                tenant,
+                client_id,
+                name,
+                kind,
+                secret_phc,
+                token_auth_method,
+                scopes,
+                redirect_uris,
+                post_logout_redirect_uris,
+                cors_allowed_origins,
+                is_third_party,
+                custom_css,
+            )
+            .await?;
+        self.audit_append(&mut *tx, "tenant", event).await?;
         tx.commit().await?;
         Ok(row)
     }

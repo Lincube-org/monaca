@@ -214,9 +214,30 @@ pub async fn create_client(
         None => None,
     };
 
+    // The row and its event are one transaction; the pin and the back-channel URI follow as
+    // idempotent updates keyed by the row id.
+    let event = AuditEvent {
+        id: EventId::new(),
+        at: state.now(),
+        action: "client.created".into(),
+        actor_chain: vec![admin.actor()],
+        subject: AuditSubject {
+            subject_type: AuditActorType::Tenant,
+            id: None,
+        },
+        decision: AuditDecision::Allow,
+        grant_id: None,
+        jti: None,
+        payload: json!({
+            "client_id": client_id,
+            "name": name,
+            "kind": body.kind,
+            "is_third_party": body.is_third_party,
+        }),
+    };
     let row = state
         .store
-        .insert_client(
+        .insert_client_audited(
             &tenant,
             client_id,
             name,
@@ -229,6 +250,7 @@ pub async fn create_client(
             &cors_allowed_origins,
             body.is_third_party,
             custom_css.as_deref(),
+            &event,
         )
         .await?;
 
@@ -257,28 +279,7 @@ pub async fn create_client(
             .await?;
     }
 
-    let event = AuditEvent {
-        id: EventId::new(),
-        at: state.now(),
-        action: "client.created".into(),
-        actor_chain: vec![admin.actor()],
-        subject: AuditSubject {
-            subject_type: AuditActorType::Tenant,
-            id: None,
-        },
-        decision: AuditDecision::Allow,
-        grant_id: None,
-        jti: None,
-        payload: json!({
-            "client_id": row.client_id,
-            "name": row.name,
-            "kind": row.kind,
-            "is_third_party": row.is_third_party,
-        }),
-    };
-    if let Err(err) = state.audit_tenant(&tenant, &event).await {
-        tracing::warn!(%err, "could not append client.created audit event");
-    }
+    state.audit_after_commit(&tenant, &event).await;
 
     let view = client_json(
         &row,
