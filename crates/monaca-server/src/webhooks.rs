@@ -150,6 +150,7 @@ pub async fn create_webhook(
 ) -> Result<Response, ApiError> {
     let (tenant, admin) = authorize_admin(&state, &headers).await?;
     let url = check_endpoint(&body.url)?;
+    check_endpoint_reachable(url).await?;
     let events = check_events(&body.events)?;
 
     let secret = new_secret();
@@ -481,6 +482,18 @@ fn check_endpoint(raw: &str) -> Result<&str, ApiError> {
     Ok(url)
 }
 
+/// Refuse an endpoint that resolves somewhere a tenant may not point this server.
+///
+/// The shape check above is not enough: a name that resolves to loopback, a private range or a
+/// cloud metadata address turns a webhook into an internal probe, and the administrator typing it
+/// deserves the refusal at that moment rather than a dead letter later.
+async fn check_endpoint_reachable(url: &str) -> Result<(), ApiError> {
+    match crate::outbound::guard(url, 443).await {
+        Ok(_) => Ok(()),
+        Err(refusal) => Err(ApiError::problem(kinds::INVALID_REQUEST, refusal.detail())),
+    }
+}
+
 /// Trim and de-duplicate a subscription set, and refuse anything outside the catalog.
 fn check_events(raw: &[String]) -> Result<Vec<String>, ApiError> {
     let mut events: Vec<String> = Vec::new();
@@ -636,6 +649,18 @@ async fn deliver(
     let mut success = false;
     let mut attempts = 0;
 
+    // One policy for every outbound URL: resolve once, refuse anything that is not public, and pin
+    // the connection to what was checked. A tenant can edit a webhook long after it was created, so
+    // the address is screened at delivery as well as at write time.
+    let screened = match crate::outbound::guard(&url, 443).await {
+        Ok(guarded) => crate::outbound::client(&guarded, std::time::Duration::from_secs(10)).ok(),
+        Err(refusal) => {
+            error = Some(refusal.detail().to_owned());
+            None
+        }
+    };
+
+    if let Some(http) = screened {
     for attempt in 0..MAX_ATTEMPTS {
         attempts += 1;
         let response = http
@@ -669,6 +694,7 @@ async fn deliver(
             let delay = RETRY_DELAYS_MS[attempt as usize];
             tokio::time::sleep(Duration::from_millis(delay)).await;
         }
+    }
     }
 
     if success {
