@@ -483,7 +483,10 @@ impl Config {
             );
         }
         if let Some(value) = env("MONACA_ORG_ROLE_ENFORCEMENT")
-            && !matches!(value.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes" | "on")
+            && !matches!(
+                value.trim().to_ascii_lowercase().as_str(),
+                "1" | "true" | "yes" | "on"
+            )
         {
             problems.push(
                 "MONACA_ORG_ROLE_ENFORCEMENT must not be disabled in production: organisation \
