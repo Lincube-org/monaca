@@ -2771,6 +2771,21 @@ impl Store {
         secret_enc: &[u8],
     ) -> Result<Option<WebhookRow>, StoreError> {
         let pool = self.tenant_pool(&tenant.db_name).await?;
+        let mut tx = pool.begin().await?;
+        let row = self
+            .set_webhook_secret_tx(&mut tx, id, secret_enc)
+            .await?;
+        tx.commit().await?;
+        Ok(row)
+    }
+
+    /// Rotate a webhook's secret on a caller's transaction.
+    pub async fn set_webhook_secret_tx(
+        &self,
+        tx: &mut PgConnection,
+        id: WebhookId,
+        secret_enc: &[u8],
+    ) -> Result<Option<WebhookRow>, StoreError> {
         Ok(sqlx::query_as::<_, WebhookRow>(
             "UPDATE tenant.webhooks SET secret_enc = $2, updated_at = now()
              WHERE id = $1
@@ -2778,8 +2793,31 @@ impl Store {
         )
         .bind(id.uuid())
         .bind(secret_enc)
-        .fetch_optional(&pool)
+        .fetch_optional(&mut *tx)
         .await?)
+    }
+
+    /// Rotate a webhook's secret and append the rotation event in one transaction.
+    ///
+    /// A rotated secret that nobody recorded is indistinguishable from a leak: the operator cannot
+    /// say when the old one stopped being valid.
+    pub async fn rotate_webhook_secret_audited(
+        &self,
+        tenant: &TenantRow,
+        id: WebhookId,
+        secret_enc: &[u8],
+        event: &monaca_audit::AuditEvent,
+    ) -> Result<Option<WebhookRow>, StoreError> {
+        let pool = self.tenant_pool(&tenant.db_name).await?;
+        let mut tx = pool.begin().await?;
+        let row = self
+            .set_webhook_secret_tx(&mut tx, id, secret_enc)
+            .await?;
+        if row.is_some() {
+            self.audit_append(&mut *tx, "tenant", event).await?;
+        }
+        tx.commit().await?;
+        Ok(row)
     }
 
     /// Delete a webhook and its delivery history; false when it did not exist.

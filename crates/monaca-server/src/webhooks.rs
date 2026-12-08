@@ -275,12 +275,8 @@ pub async fn rotate_webhook_secret(
     let secret = new_secret();
     let sealed =
         seal(&state.tenant_dek(&tenant)?, secret.as_bytes()).map_err(ApiError::internal)?;
-    let row = state
-        .store
-        .set_webhook_secret(&tenant, id, &sealed)
-        .await?
-        .ok_or_else(|| ApiError::not_found("webhook"))?;
-
+    // The rotation and its event share a transaction: the operator has to be able to say when the
+    // old secret stopped being valid.
     let event = AuditEvent {
         id: EventId::new(),
         at: state.now(),
@@ -295,9 +291,12 @@ pub async fn rotate_webhook_secret(
         jti: None,
         payload: json!({ "webhook_id": id.to_typed_string() }),
     };
-    if let Err(err) = state.audit_tenant(&tenant, &event).await {
-        tracing::warn!(%err, "could not append webhook.secret_rotated audit event");
-    }
+    let row = state
+        .store
+        .rotate_webhook_secret_audited(&tenant, id, &sealed, &event)
+        .await?
+        .ok_or_else(|| ApiError::not_found("webhook"))?;
+    state.audit_after_commit(&tenant, &event).await;
 
     Ok(Json(
         json!({ "id": id.to_typed_string(), "secret": secret }),
