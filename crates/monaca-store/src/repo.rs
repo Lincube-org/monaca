@@ -1517,6 +1517,41 @@ impl Store {
     ) -> Result<AccountRow, StoreError> {
         let pool = self.tenant_pool(&tenant.db_name).await?;
         let mut tx = pool.begin().await?;
+        let row = self
+            .create_account_tx(
+                &mut tx,
+                tenant,
+                account_id,
+                email,
+                display_name,
+                password_phc,
+                is_tenant_admin,
+                username,
+                username_display,
+                locale,
+            )
+            .await?;
+        tx.commit().await?;
+        Ok(row)
+    }
+
+    /// The same inserts on a caller's transaction.
+    ///
+    /// Split out so a caller can commit the account and its audit event together: an account that
+    /// exists without the event that created it is exactly the state P1-8 describes.
+    pub async fn create_account_tx(
+        &self,
+        tx: &mut PgConnection,
+        _tenant: &TenantRow,
+        account_id: AccountId,
+        email: &str,
+        display_name: &str,
+        password_phc: Option<&str>,
+        is_tenant_admin: bool,
+        username: Option<&str>,
+        username_display: Option<&str>,
+        locale: Option<&str>,
+    ) -> Result<AccountRow, StoreError> {
 
         // The quota check and the increment are one row-level update, so concurrent creations on
         // different instances serialize on the counter instead of each counting a stale snapshot.
@@ -1587,6 +1622,45 @@ impl Store {
             .await?;
         }
 
+
+    }
+
+    /// Create an account and append its audit event in the same transaction.
+    ///
+    /// Either the row and the event both land, or neither does. That is the whole point: the
+    /// previous shape committed the account and then logged a warning if the audit append failed,
+    /// which is an account nobody can account for.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn create_account_audited(
+        &self,
+        tenant: &TenantRow,
+        account_id: AccountId,
+        email: &str,
+        display_name: &str,
+        password_phc: Option<&str>,
+        is_tenant_admin: bool,
+        username: Option<&str>,
+        username_display: Option<&str>,
+        locale: Option<&str>,
+        event: &monaca_audit::AuditEvent,
+    ) -> Result<AccountRow, StoreError> {
+        let pool = self.tenant_pool(&tenant.db_name).await?;
+        let mut tx = pool.begin().await?;
+        let row = self
+            .create_account_tx(
+                &mut tx,
+                tenant,
+                account_id,
+                email,
+                display_name,
+                password_phc,
+                is_tenant_admin,
+                username,
+                username_display,
+                locale,
+            )
+            .await?;
+        self.audit_append(&mut tx, "tenant", event).await?;
         tx.commit().await?;
         Ok(row)
     }
