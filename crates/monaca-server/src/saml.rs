@@ -1068,7 +1068,7 @@ pub async fn saml_acs(
     }
     // The browser that started the flow must be the one that finishes it. A posted assertion can be
     // relayed by anyone who has the URL; the cookie is what makes it the same browser.
-    if saml_state_cookie(&headers).as_deref() != Some(relay_state.as_str()) {
+    if saml_state_cookie(&headers).as_deref() != Some(relay_state) {
         return Err(ApiError::problem(
             kinds::INVALID_REQUEST,
             "the RelayState does not belong to this browser",
