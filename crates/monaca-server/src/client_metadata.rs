@@ -81,33 +81,10 @@ pub fn host_of(url: &str) -> Option<String> {
 
 /// Whether an address may be contacted at all.
 ///
-/// Every range listed here is one that a server must not be talked into reaching: they are the
-/// building blocks of an SSRF probe. Written out rather than taken from `is_private`, which is
-/// still unstable and does not cover the v4-mapped v6 forms.
+/// The rule lives in crate::outbound now, so the client-metadata fetch, the webhooks and every
+/// other tenant-controlled URL share one answer to "is this address somewhere we may reach".
 pub fn is_public_address(address: IpAddr) -> bool {
-    match address {
-        IpAddr::V4(v4) => {
-            let octets = v4.octets();
-            !(v4.is_loopback()
-                || v4.is_unspecified()
-                || v4.is_broadcast()
-                || v4.is_link_local()
-                || octets[0] == 10
-                || (octets[0] == 172 && (16..=31).contains(&octets[1]))
-                || (octets[0] == 192 && octets[1] == 168)
-                || (octets[0] == 100 && (64..=127).contains(&octets[1]))
-                || octets[0] >= 224)
-        }
-        IpAddr::V6(v6) => {
-            if let Some(v4) = v6.to_ipv4_mapped() {
-                return is_public_address(IpAddr::V4(v4));
-            }
-            !(v6.is_loopback()
-                || v6.is_unspecified()
-                || (v6.segments()[0] & 0xfe00) == 0xfc00
-                || (v6.segments()[0] & 0xffc0) == 0xfe80)
-        }
-    }
+    crate::outbound::is_public_address(address)
 }
 
 /// Check a fetched document against the rules that do not need a network.
@@ -144,22 +121,15 @@ pub async fn fetch(url: &str) -> Result<ClientMetadata, Refusal> {
     if !is_url_shaped(url) {
         return Err(Refusal::NotHttps);
     }
-    let host = host_of(url).ok_or(Refusal::NotHttps)?;
-    let addresses: Vec<std::net::SocketAddr> = tokio::net::lookup_host((host.as_str(), 443))
+    // The shared outbound policy resolves the name once and pins the client to what it checked, so a
+    // resolver that answers publicly here and privately at connect time gets nowhere.
+    let guarded = crate::outbound::guard(url, 443)
         .await
-        .map_err(|_| Refusal::Malformed)?
-        .collect();
-    if addresses.is_empty()
-        || !addresses
-            .iter()
-            .all(|address| is_public_address(address.ip()))
-    {
-        return Err(Refusal::NonPublicAddress);
-    }
-    let client = reqwest::Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
-        .timeout(std::time::Duration::from_secs(5))
-        .build()
+        .map_err(|refusal| match refusal {
+            crate::outbound::OutboundRefusal::NonPublic => Refusal::NonPublicAddress,
+            _ => Refusal::Malformed,
+        })?;
+    let client = crate::outbound::client(&guarded, std::time::Duration::from_secs(5))
         .map_err(|_| Refusal::Malformed)?;
     let response = client
         .get(url)
