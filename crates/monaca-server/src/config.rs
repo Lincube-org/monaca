@@ -32,6 +32,12 @@ const DEV_APP_DB_PASSWORD: &str = "monaca_app_dev";
 pub struct Config {
     /// The single public origin; source of every `iss`.
     pub public_base_url: String,
+    /// Whether tenant-supplied URLs may resolve to a private address.
+    ///
+    /// Off everywhere it matters: a webhook that reaches loopback is an internal probe. The dev and
+    /// e2e deployments genuinely point webhooks at a mock on 127.0.0.1, so the switch exists — and
+    /// production refuses to start with it on.
+    pub allow_private_outbound: bool,
     /// The raw MONACA_ENV value, validated rather than interpreted.
     ///
     /// Anything other than the recognised spellings is a configuration error, not a quiet fall back
@@ -229,6 +235,7 @@ impl Config {
         // Recognised spellings only. An unknown value is rejected by validate(), which runs before
         // the listener binds; deciding "not production" here would silently drop every check below.
         let production = matches!(environment.as_str(), "prod" | "production");
+        let allow_private_outbound = env_flag("MONACA_ALLOW_PRIVATE_OUTBOUND");
 
         let dev_kek = env("MONACA_DEV_KEK");
         let dev_kek_supplied = dev_kek.is_some();
@@ -274,6 +281,7 @@ impl Config {
 
         Self {
             public_base_url,
+            allow_private_outbound,
             // Cloned: the mock-base switches below still read it to decide whether a mock origin is
             // even allowed, which is a dev/ci-only convenience.
             environment: environment.clone(),
@@ -480,6 +488,13 @@ impl Config {
                 self.public_base_url
             ));
         }
+        if self.allow_private_outbound {
+            problems.push(
+                "MONACA_ALLOW_PRIVATE_OUTBOUND must not be set in production: a tenant-supplied URL \
+                 could reach loopback, a private range or a cloud metadata address"
+                    .to_owned(),
+            );
+        }
         if env_flag("MONACA_ALLOW_SUPERUSER_TENANT_POOLS") {
             problems.push(
                 "MONACA_ALLOW_SUPERUSER_TENANT_POOLS must not be set in production: tenant pools \
@@ -646,6 +661,7 @@ mod tests {
     fn dev_config() -> Config {
         Config {
             public_base_url: "http://localhost:8080".into(),
+            allow_private_outbound: false,
             environment: "dev".into(),
             auth_ui_url: String::new(),
             internal_secret: DEV_INTERNAL_SECRET.into(),

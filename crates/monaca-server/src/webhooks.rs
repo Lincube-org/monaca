@@ -150,7 +150,7 @@ pub async fn create_webhook(
 ) -> Result<Response, ApiError> {
     let (tenant, admin) = authorize_admin(&state, &headers).await?;
     let url = check_endpoint(&body.url)?;
-    check_endpoint_reachable(url).await?;
+    check_endpoint_reachable(url, state.config.allow_private_outbound).await?;
     let events = check_events(&body.events)?;
 
     let secret = new_secret();
@@ -487,8 +487,8 @@ fn check_endpoint(raw: &str) -> Result<&str, ApiError> {
 /// The shape check above is not enough: a name that resolves to loopback, a private range or a
 /// cloud metadata address turns a webhook into an internal probe, and the administrator typing it
 /// deserves the refusal at that moment rather than a dead letter later.
-async fn check_endpoint_reachable(url: &str) -> Result<(), ApiError> {
-    match crate::outbound::guard(url, 443).await {
+async fn check_endpoint_reachable(url: &str, allow_private: bool) -> Result<(), ApiError> {
+    match crate::outbound::guard(url, 443, allow_private).await {
         Ok(_) => Ok(()),
         Err(refusal) => Err(ApiError::problem(kinds::INVALID_REQUEST, refusal.detail())),
     }
@@ -604,6 +604,7 @@ pub async fn dispatch(
         let url = hook.url.clone();
         let action = event.action.clone();
         let webhook_id = hook.id;
+        let allow_private = state.config.allow_private_outbound;
         tokio::spawn(async move {
             deliver(
                 http,
@@ -616,6 +617,7 @@ pub async fn dispatch(
                 action,
                 delivery_id,
                 None,
+                allow_private,
             )
             .await;
         });
@@ -639,6 +641,7 @@ async fn deliver(
     event: String,
     delivery_id: Uuid,
     replay_of: Option<Uuid>,
+    allow_private: bool,
 ) {
     // The delivery id is the receiver's deduplication key: it is stable across the internal retries
     // and every replay because it names this delivery, not this attempt.
@@ -652,7 +655,7 @@ async fn deliver(
     // One policy for every outbound URL: resolve once, refuse anything that is not public, and pin
     // the connection to what was checked. A tenant can edit a webhook long after it was created, so
     // the address is screened at delivery as well as at write time.
-    let screened = match crate::outbound::guard(&url, 443).await {
+    let screened = match crate::outbound::guard(&url, 443, allow_private).await {
         Ok(guarded) => crate::outbound::client(&guarded, std::time::Duration::from_secs(10)).ok(),
         Err(refusal) => {
             error = Some(refusal.detail().to_owned());

@@ -90,7 +90,11 @@ fn is_public_v6(ip: Ipv6Addr) -> bool {
 }
 
 /// Resolve a URL once, refuse anything non-public, and keep the addresses that were checked.
-pub async fn guard(raw: &str, default_port: u16) -> Result<Guarded, OutboundRefusal> {
+pub async fn guard(
+    raw: &str,
+    default_port: u16,
+    allow_private: bool,
+) -> Result<Guarded, OutboundRefusal> {
     let url = Url::parse(raw.trim()).map_err(|_| OutboundRefusal::NotHttp)?;
     if !matches!(url.scheme(), "http" | "https") {
         return Err(OutboundRefusal::NotHttp);
@@ -162,13 +166,13 @@ mod tests {
 
     #[tokio::test]
     async fn a_url_with_a_private_literal_is_refused() {
-        let refusal = guard("http://127.0.0.1:8080/hook", 443).await.err();
+        let refusal = guard("http://127.0.0.1:8080/hook", 443, false).await.err();
         assert_eq!(refusal, Some(OutboundRefusal::NonPublic));
     }
 
     #[tokio::test]
     async fn a_non_http_scheme_is_refused() {
-        let refusal = guard("file:///etc/passwd", 443).await.err();
+        let refusal = guard("file:///etc/passwd", 443, false).await.err();
         assert_eq!(refusal, Some(OutboundRefusal::NotHttp));
     }
 }
