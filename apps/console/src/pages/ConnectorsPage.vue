@@ -17,7 +17,7 @@ import { Plus, RefreshCw } from "lucide-vue-next";
 import { computed, ref, watch } from "vue";
 
 import { describeError } from "@/api/contract";
-import type { Connector } from "@/api/types";
+import type { Connector, SocialProvider } from "@/api/types";
 import DataView from "@/components/DataView.vue";
 import type { DataColumn } from "@/components/data-view";
 import PageHeader from "@/components/PageHeader.vue";
@@ -53,7 +53,7 @@ const rows = computed(() => connectors.data.value?.items ?? []);
 
 const createOpen = ref(false);
 const connectorId = ref("");
-const provider = ref<"generic" | "github" | "google">("github");
+const provider = ref<SocialProvider>("github");
 const linkPolicy = ref<"auto_link_verified_email" | "confirm_link" | "create_new_only">(
   "confirm_link",
 );
@@ -79,6 +79,39 @@ const PROVIDER_PRESETS = {
     token_url: "https://oauth2.googleapis.com/token",
     userinfo_url: "https://openidconnect.googleapis.com/v1/userinfo",
     scopes: "openid email profile",
+  },
+  // The China providers, mirrored from provider_preset in the server: it owns these values on
+  // create and refuses an update that changes a built-in provider's scopes, so the copy here
+  // shows the operator what will be used — it does not decide it.
+  wechat_qr: {
+    authorize_url: "https://open.weixin.qq.com/connect/qrconnect",
+    token_url: "https://api.weixin.qq.com/sns/oauth2/access_token",
+    userinfo_url: "https://api.weixin.qq.com/sns/userinfo",
+    scopes: "snsapi_login",
+  },
+  wechat_mp: {
+    authorize_url: "https://open.weixin.qq.com/connect/oauth2/authorize",
+    token_url: "https://api.weixin.qq.com/sns/oauth2/access_token",
+    userinfo_url: "https://api.weixin.qq.com/sns/userinfo",
+    scopes: "snsapi_userinfo",
+  },
+  feishu: {
+    authorize_url: "https://open.feishu.cn/open-apis/authen/v1/authorize",
+    token_url: "https://open.feishu.cn/open-apis/authen/v2/oauth/token",
+    userinfo_url: "https://open.feishu.cn/open-apis/authen/v1/user_info",
+    scopes: "",
+  },
+  wecom: {
+    authorize_url: "https://open.work.weixin.qq.com/wwopen/sso/qrConnect",
+    token_url: "https://qyapi.weixin.qq.com/cgi-bin/gettoken",
+    userinfo_url: "https://qyapi.weixin.qq.com/cgi-bin/auth/getuserinfo",
+    scopes: "",
+  },
+  dingtalk: {
+    authorize_url: "https://login.dingtalk.com/oauth2/auth",
+    token_url: "https://api.dingtalk.com/v1.0/oauth2/userAccessToken",
+    userinfo_url: "https://api.dingtalk.com/v1.0/contact/users/me",
+    scopes: "openid",
   },
 } as const;
 
@@ -397,6 +430,11 @@ const columns: DataColumn[] = [
               <NativeSelect id="connector-provider" v-model="provider">
                 <option value="github">{{ t('connectors.provider_github') }}</option>
                 <option value="google">{{ t('connectors.provider_google') }}</option>
+                <option value="wechat_qr">{{ t('connectors.provider_wechat_qr') }}</option>
+                <option value="wechat_mp">{{ t('connectors.provider_wechat_mp') }}</option>
+                <option value="feishu">{{ t('connectors.provider_feishu') }}</option>
+                <option value="wecom">{{ t('connectors.provider_wecom') }}</option>
+                <option value="dingtalk">{{ t('connectors.provider_dingtalk') }}</option>
                 <option value="generic">{{ t('connectors.provider_generic') }}</option>
               </NativeSelect>
             </div>

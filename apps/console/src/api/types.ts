@@ -248,7 +248,22 @@ export interface ApiResource {
  * The client secret is sealed at rest and never part of this object; the endpoints and the client
  * id are what the sign-in flow needs, and the sign-in page shows only the id and the display name.
  */
-export type SocialProvider = "generic" | "github" | "google";
+/**
+ * The providers this console can offer.
+ *
+ * Five of these — the two WeChat flows, Feishu, WeCom and DingTalk — were implemented on the server
+ * long before they appeared here, so an administrator could not configure them at all. The server
+ * owns their endpoints and scopes; the console only has to name them.
+ */
+export type SocialProvider =
+  | "generic"
+  | "github"
+  | "google"
+  | "feishu"
+  | "wecom"
+  | "dingtalk"
+  | "wechat_qr"
+  | "wechat_mp";
 
 /** How a verified provider email may attach to an existing Monaca account. */
 export type SocialLinkPolicy =

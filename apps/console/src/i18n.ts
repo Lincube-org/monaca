@@ -938,6 +938,11 @@ export const messages = {
     providerField: "Provider",
     provider_generic: "Generic OAuth2",
     provider_github: "GitHub",
+    provider_wechat_qr: "WeChat — QR sign-in",
+    provider_wechat_mp: "WeChat — official account",
+    provider_feishu: "Feishu / Lark",
+    provider_wecom: "WeCom",
+    provider_dingtalk: "DingTalk",
     provider_google: "Google",
     providerPresetHint:
       "The server owns this provider's endpoints, scopes and field mapping; only the client credentials are yours.",
