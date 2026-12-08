@@ -274,7 +274,9 @@ impl Config {
 
         Self {
             public_base_url,
-            environment,
+            // Cloned: the mock-base switches below still read it to decide whether a mock origin is
+            // even allowed, which is a dev/ci-only convenience.
+            environment: environment.clone(),
             auth_ui_url: env("MONACA_AUTH_UI_URL")
                 .unwrap_or_else(|| "http://localhost:5174".to_owned()),
             internal_client_cert_sha256: env("MONACA_INTERNAL_CLIENT_CERT_SHA256")
