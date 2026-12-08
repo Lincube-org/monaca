@@ -390,9 +390,13 @@ pub async fn list_api_keys(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
 ) -> Result<Json<Value>, ApiError> {
-    let (tenant, _principal) =
-        authorize_admin_family(&state, &headers, ManagementAccess::Read, ManagementFamily::ApiKeys)
-        .await?;
+    let (tenant, _principal) = authorize_admin_family(
+        &state,
+        &headers,
+        ManagementAccess::Read,
+        ManagementFamily::ApiKeys,
+    )
+    .await?;
     let rows = state.store.api_keys(&tenant).await?;
     Ok(Json(json!({
         "items": rows.iter().map(key_json).collect::<Vec<_>>(),
@@ -416,9 +420,13 @@ pub async fn get_api_key(
     Path(raw_id): Path<String>,
     headers: HeaderMap,
 ) -> Result<Json<Value>, ApiError> {
-    let (tenant, _principal) =
-        authorize_admin_family(&state, &headers, ManagementAccess::Read, ManagementFamily::ApiKeys)
-        .await?;
+    let (tenant, _principal) = authorize_admin_family(
+        &state,
+        &headers,
+        ManagementAccess::Read,
+        ManagementFamily::ApiKeys,
+    )
+    .await?;
     let key_id = parse_resource_id(&raw_id)
         .ok_or_else(|| ApiError::problem(kinds::NOT_FOUND, "no such API key"))?;
     let row = state
@@ -448,9 +456,13 @@ pub async fn create_api_key(
     headers: HeaderMap,
     Json(body): Json<CreateApiKeyBody>,
 ) -> Result<(StatusCode, Json<Value>), ApiError> {
-    let (tenant, principal) =
-        authorize_admin_family(&state, &headers, ManagementAccess::Full, ManagementFamily::ApiKeys)
-        .await?;
+    let (tenant, principal) = authorize_admin_family(
+        &state,
+        &headers,
+        ManagementAccess::Full,
+        ManagementFamily::ApiKeys,
+    )
+    .await?;
 
     let name = body.name.trim();
     if name.is_empty() || name.chars().count() > 100 {
@@ -601,9 +613,13 @@ pub async fn rotate_api_key(
     Path(raw_id): Path<String>,
     headers: HeaderMap,
 ) -> Result<Json<Value>, ApiError> {
-    let (tenant, principal) =
-        authorize_admin_family(&state, &headers, ManagementAccess::Full, ManagementFamily::ApiKeys)
-        .await?;
+    let (tenant, principal) = authorize_admin_family(
+        &state,
+        &headers,
+        ManagementAccess::Full,
+        ManagementFamily::ApiKeys,
+    )
+    .await?;
     let key_id = parse_resource_id(&raw_id)
         .ok_or_else(|| ApiError::problem(kinds::NOT_FOUND, "no such API key"))?;
 
@@ -670,9 +686,13 @@ pub async fn purge_api_key(
     Path(raw_id): Path<String>,
     headers: HeaderMap,
 ) -> Result<StatusCode, ApiError> {
-    let (tenant, principal) =
-        authorize_admin_family(&state, &headers, ManagementAccess::Full, ManagementFamily::ApiKeys)
-        .await?;
+    let (tenant, principal) = authorize_admin_family(
+        &state,
+        &headers,
+        ManagementAccess::Full,
+        ManagementFamily::ApiKeys,
+    )
+    .await?;
     let key_id = parse_resource_id(&raw_id)
         .ok_or_else(|| ApiError::problem(kinds::NOT_FOUND, "no such API key"))?;
     if !state.store.purge_api_key(&tenant, key_id).await? {
@@ -717,9 +737,13 @@ pub async fn revoke_api_key(
     Path(raw_id): Path<String>,
     headers: HeaderMap,
 ) -> Result<StatusCode, ApiError> {
-    let (tenant, principal) =
-        authorize_admin_family(&state, &headers, ManagementAccess::Full, ManagementFamily::ApiKeys)
-        .await?;
+    let (tenant, principal) = authorize_admin_family(
+        &state,
+        &headers,
+        ManagementAccess::Full,
+        ManagementFamily::ApiKeys,
+    )
+    .await?;
     let key_id = parse_resource_id(&raw_id)
         .ok_or_else(|| ApiError::problem(kinds::NOT_FOUND, "no such API key"))?;
 
