@@ -1288,7 +1288,11 @@ pub async fn delete_account(
             "refresh_tokens": refresh_tokens,
         }),
     };
-    if !state.store.delete_account(&tenant, account_id, Some(&event)).await? {
+    if !state
+        .store
+        .delete_account(&tenant, account_id, Some(&event))
+        .await?
+    {
         return Err(ApiError::not_found("account"));
     }
     state.audit_after_commit(&tenant, &event).await;
