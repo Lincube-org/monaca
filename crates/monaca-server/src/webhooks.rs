@@ -150,10 +150,6 @@ pub async fn create_webhook(
 ) -> Result<Response, ApiError> {
     let (tenant, admin) = authorize_admin(&state, &headers).await?;
     let url = check_endpoint(&body.url)?;
-    // A development deployment may reach loopback: the acceptance script points a webhook at a mock
-    // there, and a dev server is not a public front door. Production never does.
-    let allow_private = state.config.allow_private_outbound || !state.config.production;
-    check_endpoint_reachable(url, allow_private).await?;
     let events = check_events(&body.events)?;
 
     let secret = new_secret();

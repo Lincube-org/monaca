@@ -455,8 +455,6 @@ pub async fn create_hook(
     let (tenant, admin) = authorize_admin(&state, &headers).await?;
     let point = check_point(&body.hook_point)?;
     let url = check_endpoint(&body.url)?;
-    let allow_private = state.config.allow_private_outbound || !state.config.production;
-    check_endpoint_reachable(url, allow_private).await?;
     let timeout_ms = check_timeout(body.timeout_ms)?;
     let fail_policy = check_policy(body.fail_policy.as_deref())?;
     let enabled = body.enabled.unwrap_or(true);
