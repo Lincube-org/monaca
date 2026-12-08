@@ -33,6 +33,10 @@ coverage/
 # --- Native artifacts: .node binaries are fetched from CI, never committed ----
 # (the napi-generated packages/core/index.js and index.d.ts ARE committed)
 *.node
+# The wasm package that fetch:native drops into packages/core is fetched as well; its presence
+# changes which verifier index.js loads, which is how it once broke CI from inside a commit.
+packages/core/monaca_wasm.js
+packages/core/monaca_wasm_bg.wasm
 
 # --- Playwright ---------------------------------------------------------------
 playwright-report/
