@@ -472,7 +472,8 @@ impl Config {
         // https in production, except on loopback: a localhost deployment in prod mode is how the
         // e2e harness exercises these very checks, and a loopback origin is not reachable from
         // anywhere a real tenant could be.
-        if !self.public_base_url.starts_with("https://") && !is_loopback_origin(&self.public_base_url)
+        if !self.public_base_url.starts_with("https://")
+            && !is_loopback_origin(&self.public_base_url)
         {
             problems.push(format!(
                 "MONACA_PUBLIC_BASE_URL must be https in production, not {}",
@@ -577,7 +578,10 @@ fn is_loopback_origin(url: &str) -> bool {
         .next()
         .unwrap_or("")
         .rsplit_once(':')
-        .map_or(without_scheme.split(['/', '?', '#']).next().unwrap_or(""), |(host, _)| host);
+        .map_or(
+            without_scheme.split(['/', '?', '#']).next().unwrap_or(""),
+            |(host, _)| host,
+        );
     let host = host.trim_start_matches('[').trim_end_matches(']');
     matches!(host, "localhost" | "127.0.0.1" | "::1") || host.ends_with(".localhost")
 }
