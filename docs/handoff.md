@@ -76,6 +76,14 @@ impossible to re-import. Claims that are re-run keep finding things; claims that
 not.
 ## Known limitations, found by using the product
 
+**mTLS client authentication is inert until a terminator is configured — and that is the fix.**
+RFC 8705's fingerprint arrives as `x-client-cert-sha256` because the TLS handshake happens in front
+of this process. A header is worth exactly what its writer is worth, so two changes landed together:
+the gateway deletes that header from anything a browser sends, and the server drops it unless the
+socket peer is inside `MONACA_TRUSTED_PROXY_CIDRS`. With the list empty — the default — nothing is
+trusted, so a forged fingerprint authenticates nobody. A deployment that really terminates mTLS sets
+the list to its proxy and lets that proxy inject the header.
+
 **The browser probes now set up their own preconditions.** `session-idle.mjs` used to assume the
 tenant already had a short idle timeout, so on a fresh deployment it failed for a reason that was not
 a defect — and then it found the setting on the wrong endpoint (`/v1/sign-in-experience`, not

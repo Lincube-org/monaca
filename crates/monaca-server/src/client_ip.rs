@@ -155,3 +155,69 @@ mod tests {
         );
     }
 }
+
+/// The header a TLS terminator sets after it has verified a client certificate (RFC 8705).
+pub const CLIENT_CERT_HEADER: &str = "x-client-cert-sha256";
+
+/// Whether a socket peer may speak for a client certificate at all.
+///
+/// Only a configured proxy can: the certificate is verified during a TLS handshake this process
+/// never sees, so the fingerprint arrives as a header, and a header is only worth what its writer
+/// is worth. With `MONACA_TRUSTED_PROXY_CIDRS` empty **nothing** is trusted, which makes mTLS
+/// client authentication inert rather than forgeable until someone configures the terminator.
+pub fn may_vouch_for_certificate(proxies: &[TrustedProxy], peer: IpAddr) -> bool {
+    let peer = unmap(peer);
+    proxies.iter().any(|proxy| proxy.contains(peer))
+}
+
+/// Drop the certificate fingerprint unless the peer is allowed to have written it.
+///
+/// This runs before every handler, so `protocol.rs` and `internal.rs` keep reading one header and
+/// do not each need to know where it came from. A request that arrives directly — bypassing the
+/// gateway, or replayed by anything on the network — simply does not carry the header any more.
+pub async fn strip_untrusted_cert_header(
+    State(state): State<Arc<AppState>>,
+    mut request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    let peer = request
+        .extensions()
+        .get::<ConnectInfo<SocketAddr>>()
+        .map(|info| info.0.ip());
+    let trusted = peer.is_some_and(|peer| may_vouch_for_certificate(&state.config.trusted_proxies, peer));
+    if !trusted {
+        request.headers_mut().remove(CLIENT_CERT_HEADER);
+    }
+    next.run(request).await
+}
+
+#[cfg(test)]
+mod trust_tests {
+    use super::may_vouch_for_certificate;
+    use crate::config::TrustedProxy;
+    use std::net::IpAddr;
+
+    fn proxy(cidr: &str) -> TrustedProxy {
+        TrustedProxy::parse(cidr).expect("a valid CIDR")
+    }
+
+    #[test]
+    fn nothing_is_trusted_when_no_proxy_is_configured() {
+        let peer: IpAddr = "10.1.2.3".parse().unwrap();
+        assert!(!may_vouch_for_certificate(&[], peer));
+    }
+
+    #[test]
+    fn only_the_configured_network_may_vouch() {
+        let proxies = vec![proxy("10.1.0.0/16")];
+        assert!(may_vouch_for_certificate(&proxies, "10.1.2.3".parse().unwrap()));
+        assert!(!may_vouch_for_certificate(&proxies, "10.2.2.3".parse().unwrap()));
+    }
+
+    #[test]
+    fn a_mapped_ipv4_peer_matches_an_ipv4_network() {
+        let proxies = vec![proxy("127.0.0.1/32")];
+        let mapped: IpAddr = "::ffff:127.0.0.1".parse().unwrap();
+        assert!(may_vouch_for_certificate(&proxies, mapped));
+    }
+}

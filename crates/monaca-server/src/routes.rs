@@ -216,6 +216,13 @@ pub fn router(state: Arc<AppState>) -> Router {
             state.clone(),
             crate::client_ip::stamp,
         ))
+        // RFC 8705: the certificate fingerprint is a header here because the TLS handshake happens
+        // at the terminator. A header is only worth what its writer is worth, so it is dropped
+        // unless the socket peer is a configured proxy — before any handler can read it.
+        .layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            crate::client_ip::strip_untrusted_cert_header,
+        ))
         .layer(axum::middleware::from_fn_with_state(
             state.clone(),
             crate::domains::custom_host_gate,

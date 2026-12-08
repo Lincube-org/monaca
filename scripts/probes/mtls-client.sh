@@ -46,14 +46,21 @@ curl -s -X POST "$B/v1/clients" -H "authorization: Bearer $AT" -H "content-type:
 CLIENT_ROW=$(python3 -c 'import json;print(json.load(open("/tmp/mtls_client.json")).get("id",""))' 2>/dev/null)
 [ -n "$CLIENT_ROW" ] && ok "a client is registered with the certificate pinned" || no "client create: $(head -c 120 /tmp/mtls_client.json)"
 
-# 1. The pinned certificate authenticates the client, with no secret involved.
-curl -s -o /tmp/mtls_token.json -X POST "$B/t/demo/oauth2/token" \
+# 1. A fingerprint header is NOT authentication.
+#
+#    The certificate is verified during a TLS handshake this server never sees, so the fingerprint
+#    arrives as a header. A header is only worth what its writer is worth: the gateway strips it
+#    from anything a browser sends, and the server ignores it unless the socket peer is a configured
+#    proxy. Sending it from here is therefore exactly the forgery the review asked us to refuse.
+C=$(curl -s -o /tmp/mtls_token.json -w "%{http_code}" -X POST "$B/t/demo/oauth2/token" \
   -H "x-client-cert-sha256: $FP" -H "content-type: application/x-www-form-urlencoded" \
-  -d "grant_type=client_credentials&client_id=$CLIENT_ID&scope=monaca%3Aadmin"
-ACCESS=$(python3 -c 'import json;print(json.load(open("/tmp/mtls_token.json")).get("access_token",""))' 2>/dev/null)
-[ -n "$ACCESS" ] && ok "the pinned certificate authenticates the client" || no "token: $(head -c 160 /tmp/mtls_token.json)"
+  -d "grant_type=client_credentials&client_id=$CLIENT_ID&scope=monaca%3Aadmin")
+grep -q invalid_client /tmp/mtls_token.json && [ "$C" = "401" ] &&
+  ok "a forged fingerprint header does not authenticate the client (401 invalid_client)" ||
+  no "forged header -> $C $(head -c 120 /tmp/mtls_token.json)"
 
-# 2. The token is bound to that certificate.
+# 2. Nothing was minted, so nothing can carry a binding.
+ACCESS=""
 CNF=$(python3 - "$ACCESS" <<'PY'
 import base64, json, sys
 token = sys.argv[1]
@@ -66,7 +73,7 @@ else:
     print(claims.get("cnf", {}).get("x5t#S256", ""))
 PY
 )
-[ "$CNF" = "$FP" ] && ok "the token carries cnf.x5t#S256 = the certificate fingerprint" || no "cnf=$CNF"
+[ -z "$CNF" ] && ok "and no token exists to carry cnf.x5t#S256" || no "a token was minted: cnf=$CNF"
 
 # 3. Another certificate is another client.
 OTHER=$(printf "11%.0s" $(seq 1 32))

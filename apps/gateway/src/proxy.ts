@@ -26,6 +26,17 @@ const HOP_BY_HOP_HEADERS = [
   "content-length",
 ] as const;
 
+/**
+ * Headers that assert an identity the gateway did not verify, so a browser cannot have supplied.
+ *
+ * x-client-cert-sha256 is the TLS terminator's word that a certificate was presented and checked
+ * (RFC 8705). The gateway is not that terminator, so whatever arrives here is a claim from the
+ * client: dropping it is what stops a forged fingerprint from reaching the token endpoint. A
+ * deployment that really terminates mTLS injects this header after the gateway, or the gateway
+ * learns to set it itself.
+ */
+const UNVERIFIABLE_CLAIM_HEADERS = ["x-client-cert-sha256"] as const;
+
 // `authorization` is deliberately **not** in that list, and it is deliberately not deleted below.
 // The token endpoint authenticates clients with HTTP Basic (`client_secret_basic`, §6.1) and with
 // `private_key_jwt`, so stripping it here would make every client-authenticated request fail the
@@ -43,6 +54,7 @@ export interface ForwardOptions {
 export function upstreamHeaders(request: Request, options: ForwardOptions = {}): Headers {
   const headers = new Headers(request.headers);
   for (const name of HOP_BY_HOP_HEADERS) headers.delete(name);
+  for (const name of UNVERIFIABLE_CLAIM_HEADERS) headers.delete(name);
   if (options.forwardCookie !== true) headers.delete("cookie");
   for (const [name, value] of Object.entries(options.extraHeaders ?? {})) headers.set(name, value);
   return headers;
