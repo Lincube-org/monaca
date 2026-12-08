@@ -938,6 +938,7 @@ export const messages = {
     providerField: "Provider",
     provider_generic: "Generic OAuth2",
     provider_github: "GitHub",
+    provider_microsoft: "Microsoft Entra ID",
     provider_wechat_qr: "WeChat — QR sign-in",
     provider_wechat_mp: "WeChat — official account",
     provider_feishu: "Feishu / Lark",

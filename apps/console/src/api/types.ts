@@ -259,6 +259,7 @@ export type SocialProvider =
   | "generic"
   | "github"
   | "google"
+  | "microsoft"
   | "feishu"
   | "wecom"
   | "dingtalk"

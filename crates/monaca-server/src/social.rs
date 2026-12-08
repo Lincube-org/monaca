@@ -103,6 +103,18 @@ fn provider_preset(provider: &str) -> Option<ProviderPreset> {
             pkce: true,
             client_id_param: "client_id",
         }),
+        // Microsoft Entra ID (formerly Azure AD). A standard OIDC provider: PKCE yes, and its
+        // userinfo endpoint is on Graph. No nonce here because the id_token path below is still
+        // Google's alone; minting one without checking it would suggest a guarantee we do not give.
+        "microsoft" => Some(ProviderPreset {
+            authorize_url: "https://login.microsoftonline.com/common/oauth2/v2.0/authorize",
+            token_url: "https://login.microsoftonline.com/common/oauth2/v2.0/token",
+            userinfo_url: "https://graph.microsoft.com/oidc/userinfo",
+            scopes: &["openid", "email", "profile"],
+            nonce: false,
+            pkce: true,
+            client_id_param: "client_id",
+        }),
         // WeChat Open Platform: the desktop QR flow.
         "wechat_qr" => Some(ProviderPreset {
             authorize_url: "https://open.weixin.qq.com/connect/qrconnect",

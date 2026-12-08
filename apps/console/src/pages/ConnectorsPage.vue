@@ -80,6 +80,12 @@ const PROVIDER_PRESETS = {
     userinfo_url: "https://openidconnect.googleapis.com/v1/userinfo",
     scopes: "openid email profile",
   },
+  microsoft: {
+    authorize_url: "https://login.microsoftonline.com/common/oauth2/v2.0/authorize",
+    token_url: "https://login.microsoftonline.com/common/oauth2/v2.0/token",
+    userinfo_url: "https://graph.microsoft.com/oidc/userinfo",
+    scopes: "openid email profile",
+  },
   // The China providers, mirrored from provider_preset in the server: it owns these values on
   // create and refuses an update that changes a built-in provider's scopes, so the copy here
   // shows the operator what will be used — it does not decide it.
@@ -430,6 +436,7 @@ const columns: DataColumn[] = [
               <NativeSelect id="connector-provider" v-model="provider">
                 <option value="github">{{ t('connectors.provider_github') }}</option>
                 <option value="google">{{ t('connectors.provider_google') }}</option>
+                <option value="microsoft">{{ t('connectors.provider_microsoft') }}</option>
                 <option value="wechat_qr">{{ t('connectors.provider_wechat_qr') }}</option>
                 <option value="wechat_mp">{{ t('connectors.provider_wechat_mp') }}</option>
                 <option value="feishu">{{ t('connectors.provider_feishu') }}</option>
