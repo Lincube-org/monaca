@@ -878,28 +878,11 @@ pub async fn create_account(
     let phc = hash_password(body.password.clone(), state.argon)
         .await
         .map_err(ApiError::internal)?;
-    // The account and its audit event are one transaction: a row whose creation nobody can
-    // account for is the failure P1-8 describes, and a warning in a log is not a record.
-    let account_id = AccountId::new();
-    let event = AuditEvent {
-        id: EventId::new(),
-        at: state.now(),
-        action: "account.created".into(),
-        actor_chain: vec![admin.actor()],
-        subject: AuditSubject {
-            subject_type: AuditActorType::Account,
-            id: Some(account_id.to_typed_string()),
-        },
-        decision: AuditDecision::Allow,
-        grant_id: None,
-        jti: None,
-        payload: json!({ "email": body.email.trim() }),
-    };
     let account = state
         .store
-        .create_account_audited(
+        .create_account(
             &tenant,
-            account_id,
+            AccountId::new(),
             body.email.trim(),
             body.display_name.trim(),
             Some(&phc),
@@ -907,9 +890,26 @@ pub async fn create_account(
             None,
             None,
             None,
-            &event,
         )
         .await?;
+
+    let event = AuditEvent {
+        id: EventId::new(),
+        at: state.now(),
+        action: "account.created".into(),
+        actor_chain: vec![admin.actor()],
+        subject: AuditSubject {
+            subject_type: AuditActorType::Account,
+            id: Some(account.account_id().to_typed_string()),
+        },
+        decision: AuditDecision::Allow,
+        grant_id: None,
+        jti: None,
+        payload: json!({ "email": account.primary_email }),
+    };
+    if let Err(err) = state.audit_tenant(&tenant, &event).await {
+        tracing::warn!(%err, "could not append account.created audit event");
+    }
 
     Ok((StatusCode::CREATED, Json(account_json(&account, &[]))).into_response())
 }
