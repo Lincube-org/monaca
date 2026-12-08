@@ -3105,7 +3105,13 @@ pub async fn list_agents(
     headers: HeaderMap,
     Path(org): Path<String>,
 ) -> Result<Json<Value>, ApiError> {
-    let (tenant, _) = authorize_admin_read(&state, &headers).await?;
+    let (tenant, _) = authorize_admin_family(
+        &state,
+        &headers,
+        ManagementAccess::Read,
+        ManagementFamily::Agents,
+    )
+    .await?;
     let org = state.store.org_by_slug(&tenant, &org).await?;
     let ctx = org.ctx(&tenant);
     let mut tx = state.store.begin_org(&ctx).await?;
@@ -3129,7 +3135,13 @@ pub async fn get_agent(
     headers: HeaderMap,
     Path((org, agent)): Path<(String, String)>,
 ) -> Result<Json<Value>, ApiError> {
-    let (tenant, _) = authorize_admin_read(&state, &headers).await?;
+    let (tenant, _) = authorize_admin_family(
+        &state,
+        &headers,
+        ManagementAccess::Read,
+        ManagementFamily::Agents,
+    )
+    .await?;
     let org = state.store.org_by_slug(&tenant, &org).await?;
     let ctx = org.ctx(&tenant);
     let agent_id = AgentId::parse(&agent)
@@ -3172,7 +3184,13 @@ pub async fn update_agent(
     Path((org, agent)): Path<(String, String)>,
     Json(body): Json<UpdateAgentBody>,
 ) -> Result<Json<Value>, ApiError> {
-    let (tenant, admin) = authorize_admin(&state, &headers).await?;
+    let (tenant, admin) = authorize_admin_family(
+        &state,
+        &headers,
+        ManagementAccess::Write,
+        ManagementFamily::Agents,
+    )
+    .await?;
     if body.state != "active" && body.state != "disabled" {
         return Err(ApiError::problem(
             kinds::INVALID_REQUEST,
@@ -3226,7 +3244,13 @@ pub async fn create_agent(
     Path(org): Path<String>,
     Json(body): Json<CreateAgentBody>,
 ) -> Result<Response, ApiError> {
-    let (tenant, admin) = authorize_admin(&state, &headers).await?;
+    let (tenant, admin) = authorize_admin_family(
+        &state,
+        &headers,
+        ManagementAccess::Write,
+        ManagementFamily::Agents,
+    )
+    .await?;
     let org = state.store.org_by_slug(&tenant, &org).await?;
     let ctx = org.ctx(&tenant);
     let owner = AccountId::parse(&body.owner_account_id)
