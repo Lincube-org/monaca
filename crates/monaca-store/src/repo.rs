@@ -5813,7 +5813,8 @@ impl Store {
         cors_allowed_origins: &[String],
         is_third_party: bool,
         custom_css: Option<&str>,
-    ) -> Result<ClientRow, StoreError> {        let pool = self.tenant_pool(&tenant.db_name).await?;
+    ) -> Result<ClientRow, StoreError> {
+        let pool = self.tenant_pool(&tenant.db_name).await?;
         let mut tx = pool.begin().await?;
         let quota: (Option<i64>,) = sqlx::query_as(
             "SELECT max_clients FROM tenant.usage_counters WHERE singleton FOR UPDATE",
