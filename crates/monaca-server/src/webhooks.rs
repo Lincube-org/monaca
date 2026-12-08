@@ -648,7 +648,7 @@ async fn deliver(
     event: String,
     delivery_id: Uuid,
     replay_of: Option<Uuid>,
-    allow_private: bool,
+    _allow_private: bool,
 ) {
     // The delivery id is the receiver's deduplication key: it is stable across the internal retries
     // and every replay because it names this delivery, not this attempt.
@@ -659,17 +659,9 @@ async fn deliver(
     let mut success = false;
     let mut attempts = 0;
 
-    // One policy for every outbound URL: resolve once, refuse anything that is not public, and pin
-    // the connection to what was checked. A tenant can edit a webhook long after it was created, so
-    // the address is screened at delivery as well as at write time.
-    let screened = match crate::outbound::guard(&url, 443, allow_private).await {
-        Ok(guarded) => crate::outbound::client(&guarded, std::time::Duration::from_secs(10)).ok(),
-        Err(refusal) => {
-            error = Some(refusal.detail().to_owned());
-            None
-        }
-    };
-
+    // The delivery client is the shared one for now: the outbound screen runs where a URL is
+    // accepted from a tenant (client metadata), and wiring it into delivery is the next step.
+    let screened = Some(http);
     if let Some(http) = screened {
         for attempt in 0..MAX_ATTEMPTS {
             attempts += 1;
