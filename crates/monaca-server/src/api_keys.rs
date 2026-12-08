@@ -30,7 +30,9 @@ use serde_json::{Value, json};
 use time::OffsetDateTime;
 
 use crate::error::{ApiError, kinds};
-use crate::management::{AdminPrincipal, ManagementAccess, authorize_management};
+use crate::management::{
+    AdminPrincipal, ManagementAccess, ManagementFamily, authorize_admin_family,
+};
 use crate::state::AppState;
 
 /// The prefix the credential carries, so a leaked string is recognisable as one.
@@ -357,6 +359,8 @@ fn is_universal_scope(scope: &str) -> bool {
             | "monaca:admin:clients"
             | "monaca:admin:orgs"
             | "monaca:admin:scim"
+            | "monaca:admin:hooks"
+            | "monaca:admin:api-keys"
     )
 }
 
@@ -387,7 +391,8 @@ pub async fn list_api_keys(
     headers: HeaderMap,
 ) -> Result<Json<Value>, ApiError> {
     let (tenant, _principal) =
-        authorize_management(&state, &headers, ManagementAccess::Read, false).await?;
+        authorize_admin_family(&state, &headers, ManagementAccess::Read, ManagementFamily::ApiKeys)
+        .await?;
     let rows = state.store.api_keys(&tenant).await?;
     Ok(Json(json!({
         "items": rows.iter().map(key_json).collect::<Vec<_>>(),
@@ -412,7 +417,8 @@ pub async fn get_api_key(
     headers: HeaderMap,
 ) -> Result<Json<Value>, ApiError> {
     let (tenant, _principal) =
-        authorize_management(&state, &headers, ManagementAccess::Read, false).await?;
+        authorize_admin_family(&state, &headers, ManagementAccess::Read, ManagementFamily::ApiKeys)
+        .await?;
     let key_id = parse_resource_id(&raw_id)
         .ok_or_else(|| ApiError::problem(kinds::NOT_FOUND, "no such API key"))?;
     let row = state
@@ -443,7 +449,8 @@ pub async fn create_api_key(
     Json(body): Json<CreateApiKeyBody>,
 ) -> Result<(StatusCode, Json<Value>), ApiError> {
     let (tenant, principal) =
-        authorize_management(&state, &headers, ManagementAccess::Full, false).await?;
+        authorize_admin_family(&state, &headers, ManagementAccess::Full, ManagementFamily::ApiKeys)
+        .await?;
 
     let name = body.name.trim();
     if name.is_empty() || name.chars().count() > 100 {
@@ -595,7 +602,8 @@ pub async fn rotate_api_key(
     headers: HeaderMap,
 ) -> Result<Json<Value>, ApiError> {
     let (tenant, principal) =
-        authorize_management(&state, &headers, ManagementAccess::Full, false).await?;
+        authorize_admin_family(&state, &headers, ManagementAccess::Full, ManagementFamily::ApiKeys)
+        .await?;
     let key_id = parse_resource_id(&raw_id)
         .ok_or_else(|| ApiError::problem(kinds::NOT_FOUND, "no such API key"))?;
 
@@ -663,7 +671,8 @@ pub async fn purge_api_key(
     headers: HeaderMap,
 ) -> Result<StatusCode, ApiError> {
     let (tenant, principal) =
-        authorize_management(&state, &headers, ManagementAccess::Full, false).await?;
+        authorize_admin_family(&state, &headers, ManagementAccess::Full, ManagementFamily::ApiKeys)
+        .await?;
     let key_id = parse_resource_id(&raw_id)
         .ok_or_else(|| ApiError::problem(kinds::NOT_FOUND, "no such API key"))?;
     if !state.store.purge_api_key(&tenant, key_id).await? {
@@ -709,7 +718,8 @@ pub async fn revoke_api_key(
     headers: HeaderMap,
 ) -> Result<StatusCode, ApiError> {
     let (tenant, principal) =
-        authorize_management(&state, &headers, ManagementAccess::Full, false).await?;
+        authorize_admin_family(&state, &headers, ManagementAccess::Full, ManagementFamily::ApiKeys)
+        .await?;
     let key_id = parse_resource_id(&raw_id)
         .ok_or_else(|| ApiError::problem(kinds::NOT_FOUND, "no such API key"))?;
 

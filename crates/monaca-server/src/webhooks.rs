@@ -28,7 +28,9 @@ use sha2::Sha256;
 use uuid::Uuid;
 
 use crate::error::{ApiError, kinds};
-use crate::management::{authorize_admin, authorize_admin_read, ts};
+use crate::management::{
+    ManagementAccess, ManagementFamily, authorize_admin_family, authorize_admin_read, ts,
+};
 use crate::state::AppState;
 
 /// Audit actions a tenant may subscribe to.
@@ -136,7 +138,13 @@ pub async fn list_webhooks(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
 ) -> Result<Json<Value>, ApiError> {
-    let (tenant, _) = authorize_admin_read(&state, &headers).await?;
+    let (tenant, _) = authorize_admin_family(
+        &state,
+        &headers,
+        ManagementAccess::Read,
+        ManagementFamily::Hooks,
+    )
+    .await?;
     let rows = state.store.webhooks(&tenant).await?;
     let items: Vec<Value> = rows.iter().map(webhook_json).collect();
     Ok(Json(json!({ "items": items, "next": null })))
@@ -148,7 +156,13 @@ pub async fn create_webhook(
     headers: HeaderMap,
     Json(body): Json<CreateWebhookBody>,
 ) -> Result<Response, ApiError> {
-    let (tenant, admin) = authorize_admin(&state, &headers).await?;
+    let (tenant, admin) = authorize_admin_family(
+        &state,
+        &headers,
+        ManagementAccess::Write,
+        ManagementFamily::Hooks,
+    )
+    .await?;
     let url = check_endpoint(&body.url)?;
     let events = check_events(&body.events)?;
 
@@ -195,7 +209,13 @@ pub async fn update_webhook(
     headers: HeaderMap,
     Json(body): Json<UpdateWebhookBody>,
 ) -> Result<Json<Value>, ApiError> {
-    let (tenant, admin) = authorize_admin(&state, &headers).await?;
+    let (tenant, admin) = authorize_admin_family(
+        &state,
+        &headers,
+        ManagementAccess::Write,
+        ManagementFamily::Hooks,
+    )
+    .await?;
     let id = parse_webhook_id(&id)?;
     if body.url.is_none() && body.events.is_none() && body.enabled.is_none() {
         return Err(ApiError::problem(
@@ -244,7 +264,13 @@ pub async fn rotate_webhook_secret(
     Path(id): Path<String>,
     headers: HeaderMap,
 ) -> Result<Json<Value>, ApiError> {
-    let (tenant, admin) = authorize_admin(&state, &headers).await?;
+    let (tenant, admin) = authorize_admin_family(
+        &state,
+        &headers,
+        ManagementAccess::Write,
+        ManagementFamily::Hooks,
+    )
+    .await?;
     let id = parse_webhook_id(&id)?;
 
     let secret = new_secret();
@@ -285,7 +311,13 @@ pub async fn delete_webhook(
     Path(id): Path<String>,
     headers: HeaderMap,
 ) -> Result<StatusCode, ApiError> {
-    let (tenant, admin) = authorize_admin(&state, &headers).await?;
+    let (tenant, admin) = authorize_admin_family(
+        &state,
+        &headers,
+        ManagementAccess::Write,
+        ManagementFamily::Hooks,
+    )
+    .await?;
     let id = parse_webhook_id(&id)?;
     if !state.store.delete_webhook(&tenant, id).await? {
         return Err(ApiError::not_found("webhook"));
@@ -362,7 +394,13 @@ pub async fn replay_webhook_delivery(
     Path((id, delivery)): Path<(String, String)>,
     headers: HeaderMap,
 ) -> Result<Json<Value>, ApiError> {
-    let (tenant, admin) = authorize_admin(&state, &headers).await?;
+    let (tenant, admin) = authorize_admin_family(
+        &state,
+        &headers,
+        ManagementAccess::Write,
+        ManagementFamily::Hooks,
+    )
+    .await?;
     let id = parse_webhook_id(&id)?;
     // The path carries the typed id the listing prints (`dlv_…`), not a bare uuid: an operator
     // copies the value they were shown, and accepting only one spelling would make that copy fail.

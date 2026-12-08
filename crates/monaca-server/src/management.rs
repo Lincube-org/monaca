@@ -508,6 +508,10 @@ pub enum ManagementFamily {
     Clients,
     /// Organizations, members and invitations.
     Orgs,
+    /// Outbound hooks: webhooks and the synchronous sign-in hooks.
+    Hooks,
+    /// The credentials themselves — listing, minting, rotating and revoking API keys.
+    ApiKeys,
     /// SCIM provisioning: users and groups.
     ///
     /// An identity provider's provisioning credential is the one that should be narrowest — it is
@@ -523,6 +527,8 @@ impl ManagementFamily {
         match self {
             Self::Clients => "clients",
             Self::Orgs => "orgs",
+            Self::Hooks => "hooks",
+            Self::ApiKeys => "api-keys",
             Self::Scim => "scim",
         }
     }
