@@ -455,6 +455,7 @@ pub async fn create_hook(
     let (tenant, admin) = authorize_admin(&state, &headers).await?;
     let point = check_point(&body.hook_point)?;
     let url = check_endpoint(&body.url)?;
+    check_endpoint_reachable(url, state.config.allow_private_outbound).await?;
     let timeout_ms = check_timeout(body.timeout_ms)?;
     let fail_policy = check_policy(body.fail_policy.as_deref())?;
     let enabled = body.enabled.unwrap_or(true);
@@ -681,6 +682,17 @@ fn check_point(raw: &str) -> Result<&str, ApiError> {
         ));
     }
     Ok(point)
+}
+
+/// Refuse an endpoint that resolves somewhere a tenant may not point this server.
+///
+/// A sync hook runs inside sign-in, so a hook pointed at loopback or at a cloud metadata address
+/// is the most direct way to turn the login path into an internal probe. Same rule as webhooks.
+async fn check_endpoint_reachable(url: &str, allow_private: bool) -> Result<(), ApiError> {
+    match crate::outbound::guard(url, 443, allow_private).await {
+        Ok(_) => Ok(()),
+        Err(refusal) => Err(ApiError::problem(kinds::INVALID_REQUEST, refusal.detail())),
+    }
 }
 
 fn check_endpoint(raw: &str) -> Result<&str, ApiError> {
