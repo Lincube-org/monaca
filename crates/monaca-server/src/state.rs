@@ -955,8 +955,16 @@ impl AppState {
         let mut tx = self.store.begin_tenant(tenant).await?;
         self.store.audit_append(&mut *tx, "tenant", event).await?;
         tx.commit().await?;
-        // After the commit, never before: the chain row is the record and syslog is a copy of it, so
-        // a dead daemon must not be able to fail the write.
+        self.audit_after_commit(tenant, event).await;
+        Ok(())
+    }
+
+    /// The copies of an audit event that follow its commit: syslog, metrics, archive and webhooks.
+    ///
+    /// Split from `audit_tenant` because a handler that writes the chain row inside its own
+    /// transaction must still fan the event out afterwards. The order is deliberate: the chain row
+    /// is the record and everything here is a copy of it, so a dead daemon cannot fail the write.
+    pub async fn audit_after_commit(self: &Arc<Self>, tenant: &TenantRow, event: &AuditEvent) {
         if let Some(sink) = &self.syslog {
             sink.push(&tenant.slug, event);
         }
@@ -965,7 +973,6 @@ impl AppState {
             sink.emit(sink.object_for(&tenant.slug, event));
         }
         crate::webhooks::dispatch(self, tenant.tenant_id(), &tenant.db_name, event).await;
-        Ok(())
     }
 }
 

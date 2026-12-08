@@ -910,6 +910,8 @@ pub async fn create_account(
             &event,
         )
         .await?;
+    // The chain row is already committed with the account; the copies follow.
+    state.audit_after_commit(&tenant, &event).await;
 
     Ok((StatusCode::CREATED, Json(account_json(&account, &[]))).into_response())
 }
