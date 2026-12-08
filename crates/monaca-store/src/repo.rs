@@ -2683,17 +2683,57 @@ impl Store {
         secret_enc: &[u8],
     ) -> Result<WebhookRow, StoreError> {
         let pool = self.tenant_pool(&tenant.db_name).await?;
+        let mut tx = pool.begin().await?;
+        let row = self
+            .create_webhook_tx(&mut tx, WebhookId::new(), url, events, secret_enc)
+            .await?;
+        tx.commit().await?;
+        Ok(row)
+    }
+
+    /// The insert on a caller's transaction, with the id chosen by the caller.
+    ///
+    /// The id is a parameter because the audit event names it: an event written before the row
+    /// exists has to know what it will be called.
+    pub async fn create_webhook_tx(
+        &self,
+        tx: &mut PgConnection,
+        id: WebhookId,
+        url: &str,
+        events: &[String],
+        secret_enc: &[u8],
+    ) -> Result<WebhookRow, StoreError> {
         Ok(sqlx::query_as::<_, WebhookRow>(
             "INSERT INTO tenant.webhooks (id, url, events, secret_enc)
              VALUES ($1,$2,$3,$4)
              RETURNING id, url, events, secret_enc, enabled, created_at, updated_at",
         )
-        .bind(WebhookId::new().uuid())
+        .bind(id.uuid())
         .bind(url)
         .bind(events)
         .bind(secret_enc)
-        .fetch_one(&pool)
+        .fetch_one(&mut *tx)
         .await?)
+    }
+
+    /// Subscribe an endpoint and append its audit event in one transaction.
+    pub async fn create_webhook_audited(
+        &self,
+        tenant: &TenantRow,
+        id: WebhookId,
+        url: &str,
+        events: &[String],
+        secret_enc: &[u8],
+        event: &monaca_audit::AuditEvent,
+    ) -> Result<WebhookRow, StoreError> {
+        let pool = self.tenant_pool(&tenant.db_name).await?;
+        let mut tx = pool.begin().await?;
+        let row = self
+            .create_webhook_tx(&mut tx, id, url, events, secret_enc)
+            .await?;
+        self.audit_append(&mut *tx, "tenant", event).await?;
+        tx.commit().await?;
+        Ok(row)
     }
 
     /// Change only the fields the caller named; `None` leaves each value alone.

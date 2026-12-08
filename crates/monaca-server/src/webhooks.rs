@@ -169,11 +169,8 @@ pub async fn create_webhook(
     let secret = new_secret();
     let sealed =
         seal(&state.tenant_dek(&tenant)?, secret.as_bytes()).map_err(ApiError::internal)?;
-    let row = state
-        .store
-        .create_webhook(&tenant, url, &events, &sealed)
-        .await?;
-
+    // The row and its event are one transaction; the id is chosen here because the event names it.
+    let webhook_id = WebhookId::new();
     let event = AuditEvent {
         id: EventId::new(),
         at: state.now(),
@@ -187,14 +184,16 @@ pub async fn create_webhook(
         grant_id: None,
         jti: None,
         payload: json!({
-            "webhook_id": WebhookId::from_uuid(row.id).to_typed_string(),
-            "url": row.url,
-            "events": row.events,
+            "webhook_id": webhook_id.to_typed_string(),
+            "url": url,
+            "events": events,
         }),
     };
-    if let Err(err) = state.audit_tenant(&tenant, &event).await {
-        tracing::warn!(%err, "could not append webhook.created audit event");
-    }
+    let row = state
+        .store
+        .create_webhook_audited(&tenant, webhook_id, url, &events, &sealed, &event)
+        .await?;
+    state.audit_after_commit(&tenant, &event).await;
 
     // The secret is shown exactly here (and on rotation); it is never part of a list.
     let mut value = webhook_json(&row);
