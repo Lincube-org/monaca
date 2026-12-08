@@ -15,7 +15,7 @@ use std::sync::Arc;
 
 use axum::Json;
 use axum::extract::{Path, Query, State};
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use monaca_audit::{AuditActor, AuditActorType, AuditDecision, AuditEvent, AuditSubject};
 use monaca_crypto::seal;
@@ -372,6 +372,16 @@ pub async fn sso_callback(
             "the state is malformed",
         ));
     };
+    // Server-side state alone proves the flow existed, not that *this* browser ran it: a callback
+    // URL handed to another browser would otherwise complete a sign-in for whoever started it.
+    // The cookie is minted in provider_redirect and scoped to this tenant's SSO path.
+    let cookie_state = sso_state_cookie(&headers).and_then(|raw| Uuid::parse_str(&raw).ok());
+    if cookie_state != Some(state_id) {
+        return Err(ApiError::problem(
+            kinds::INVALID_REQUEST,
+            "the state does not belong to this browser",
+        ));
+    }
     let Some(pending) = state.store.take_sso_state(&tenant, state_id).await? else {
         return Err(ApiError::problem(
             kinds::INVALID_REQUEST,
@@ -583,6 +593,27 @@ fn callback_url(state: &AppState, tenant_slug: &str, connector_id: &str) -> Stri
 }
 
 /// Send the browser to the identity provider with the `state` this server just minted.
+/// The cookie that ties an SSO round-trip to the browser that started it.
+///
+/// The state is stored server-side and single-use, which stops a replay but not a login CSRF: an
+/// attacker can start a flow, let the provider authenticate *their* account, and then push the
+/// callback URL onto a victim. The cookie is what makes the callback unusable anywhere but the
+/// browser that began it.
+const SSO_STATE_COOKIE: &str = "monaca_sso_state";
+
+/// The SSO-state cookie from the request, if present.
+fn sso_state_cookie(headers: &HeaderMap) -> Option<String> {
+    let raw = headers.get(header::COOKIE)?.to_str().ok()?;
+    for pair in raw.split(';') {
+        let Some((name, value)) = pair.trim().split_once('=') else {
+            continue;
+        };
+        if name == SSO_STATE_COOKIE {
+            return Some(value.trim().to_owned());
+        }
+    }
+    None
+}
 fn provider_redirect(
     state: &AppState,
     connector: &SsoConnectorRow,
