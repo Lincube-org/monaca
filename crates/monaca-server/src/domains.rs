@@ -27,7 +27,9 @@ use serde_json::json;
 use time::format_description::well_known::Rfc3339;
 
 use crate::error::{ApiError, kinds};
-use crate::management::{AdminPrincipal, authorize_admin, authorize_admin_read};
+use crate::management::{
+    AdminPrincipal, ManagementAccess, ManagementFamily, authorize_admin_family,
+};
 use crate::state::AppState;
 
 /// The TXT record name a tenant publishes: `_monaca-verify.<host>`.
@@ -326,7 +328,13 @@ pub async fn create_domain(
     headers: HeaderMap,
     Json(body): Json<CreateTenantDomainBody>,
 ) -> Result<Response, ApiError> {
-    let (tenant, admin) = authorize_admin(&state, &headers).await?;
+    let (tenant, admin) = authorize_admin_family(
+        &state,
+        &headers,
+        ManagementAccess::Write,
+        ManagementFamily::Domains,
+    )
+    .await?;
     let host = checked_host(&body.domain)?;
     if platform_host(&state.config.public_base_url).as_deref() == Some(host.as_str()) {
         return Err(ApiError::problem(
@@ -366,7 +374,13 @@ pub async fn list_domains(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
 ) -> Result<Json<TenantDomainList>, ApiError> {
-    let (tenant, _) = authorize_admin_read(&state, &headers).await?;
+    let (tenant, _) = authorize_admin_family(
+        &state,
+        &headers,
+        ManagementAccess::Read,
+        ManagementFamily::Domains,
+    )
+    .await?;
     let items = state
         .store
         .tenant_domains(tenant.tenant_id())
@@ -394,7 +408,13 @@ pub async fn get_domain(
     headers: HeaderMap,
     Path(host): Path<String>,
 ) -> Result<Json<TenantDomainView>, ApiError> {
-    let (tenant, _) = authorize_admin_read(&state, &headers).await?;
+    let (tenant, _) = authorize_admin_family(
+        &state,
+        &headers,
+        ManagementAccess::Read,
+        ManagementFamily::Domains,
+    )
+    .await?;
     let host = checked_host(&host)?;
     let domain = state.store.tenant_domain(tenant.tenant_id(), &host).await?;
     Ok(Json(domain_view(&domain)))
@@ -418,7 +438,13 @@ pub async fn verify_domain(
     headers: HeaderMap,
     Path(host): Path<String>,
 ) -> Result<Json<TenantDomainView>, ApiError> {
-    let (tenant, admin) = authorize_admin(&state, &headers).await?;
+    let (tenant, admin) = authorize_admin_family(
+        &state,
+        &headers,
+        ManagementAccess::Write,
+        ManagementFamily::Domains,
+    )
+    .await?;
     let host = checked_host(&host)?;
     let domain = state.store.tenant_domain(tenant.tenant_id(), &host).await?;
     if domain.state != "pending" {
@@ -479,7 +505,13 @@ pub async fn activate_domain(
     headers: HeaderMap,
     Path(host): Path<String>,
 ) -> Result<Json<TenantDomainView>, ApiError> {
-    let (tenant, admin) = authorize_admin(&state, &headers).await?;
+    let (tenant, admin) = authorize_admin_family(
+        &state,
+        &headers,
+        ManagementAccess::Write,
+        ManagementFamily::Domains,
+    )
+    .await?;
     let host = checked_host(&host)?;
     let domain = state
         .store
@@ -516,7 +548,13 @@ pub async fn revoke_domain(
     headers: HeaderMap,
     Path(host): Path<String>,
 ) -> Result<Json<TenantDomainView>, ApiError> {
-    let (tenant, admin) = authorize_admin(&state, &headers).await?;
+    let (tenant, admin) = authorize_admin_family(
+        &state,
+        &headers,
+        ManagementAccess::Write,
+        ManagementFamily::Domains,
+    )
+    .await?;
     let host = checked_host(&host)?;
     let domain = state
         .store
@@ -556,7 +594,13 @@ pub async fn delete_domain(
     headers: HeaderMap,
     Path(host): Path<String>,
 ) -> Result<StatusCode, ApiError> {
-    let (tenant, admin) = authorize_admin(&state, &headers).await?;
+    let (tenant, admin) = authorize_admin_family(
+        &state,
+        &headers,
+        ManagementAccess::Write,
+        ManagementFamily::Domains,
+    )
+    .await?;
     let host = checked_host(&host)?;
     // A missing row is already a 404 through the store's error type.
     let domain = state.store.tenant_domain(tenant.tenant_id(), &host).await?;
@@ -606,7 +650,13 @@ pub async fn renew_domain(
     headers: HeaderMap,
     Path(host): Path<String>,
 ) -> Result<Json<TenantDomainView>, ApiError> {
-    let (tenant, admin) = authorize_admin(&state, &headers).await?;
+    let (tenant, admin) = authorize_admin_family(
+        &state,
+        &headers,
+        ManagementAccess::Write,
+        ManagementFamily::Domains,
+    )
+    .await?;
     let host = checked_host(&host)?;
     let nonce = new_nonce();
     let domain = state
@@ -648,7 +698,13 @@ pub async fn recheck_domain(
     headers: HeaderMap,
     Path(host): Path<String>,
 ) -> Result<Json<TenantDomainView>, ApiError> {
-    let (tenant, admin) = authorize_admin(&state, &headers).await?;
+    let (tenant, admin) = authorize_admin_family(
+        &state,
+        &headers,
+        ManagementAccess::Write,
+        ManagementFamily::Domains,
+    )
+    .await?;
     let host = checked_host(&host)?;
     let domain = state.store.tenant_domain(tenant.tenant_id(), &host).await?;
     let updated = recheck_one(&state, &tenant, &host, &domain).await?;

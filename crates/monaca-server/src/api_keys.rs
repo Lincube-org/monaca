@@ -360,6 +360,7 @@ fn is_universal_scope(scope: &str) -> bool {
             | "monaca:admin:orgs"
             | "monaca:admin:scim"
             | "monaca:admin:hooks"
+            | "monaca:admin:domains"
             | "monaca:admin:agents"
             | "monaca:admin:audit"
             | "monaca:admin:api-keys"

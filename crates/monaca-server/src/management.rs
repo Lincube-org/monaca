@@ -508,6 +508,8 @@ pub enum ManagementFamily {
     Clients,
     /// Organizations, members and invitations.
     Orgs,
+    /// Custom tenant hostnames and their certificates.
+    Domains,
     /// Agent registration and the grants that let an agent act for a person.
     Agents,
     /// The audit trail: reads, exports and checkpoints.
@@ -531,6 +533,7 @@ impl ManagementFamily {
         match self {
             Self::Clients => "clients",
             Self::Orgs => "orgs",
+            Self::Domains => "domains",
             Self::Agents => "agents",
             Self::Audit => "audit",
             Self::Hooks => "hooks",
