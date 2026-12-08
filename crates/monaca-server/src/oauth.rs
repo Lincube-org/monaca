@@ -63,6 +63,38 @@ pub async fn userinfo(
     // Access tokens carry no client id, so this endpoint has the tenant-wide layer only.
     state.enforce_rate_limit(&tenant, "userinfo", None).await?;
 
+    // The token has to be meant for this endpoint. Checking only the issuer accepts a token that was
+    // minted for some other resource, which is the resource-boundary confusion every other
+    // deployment of this protocol has had to learn about the hard way.
+    if !audience_allows_userinfo(&state, &tenant, &claims) {
+        return Err(ApiError::bearer(
+            401,
+            "invalid_token",
+            "the token was not issued for this endpoint",
+        ));
+    }
+
+    // RFC 8705 §3: a certificate-bound token is usable only from the connection that holds the
+    // certificate. The header was written by the terminator and sanitised before this handler, so a
+    // missing or different fingerprint means this is not that connection.
+    if let Some(expected) = claims
+        .get("cnf")
+        .and_then(|cnf| cnf.get("x5t#S256"))
+        .and_then(Value::as_str)
+    {
+        let presented = headers
+            .get("x-client-cert-sha256")
+            .and_then(|value| value.to_str().ok())
+            .map(|value| value.trim().to_ascii_lowercase());
+        if presented.as_deref() != Some(expected.trim().to_ascii_lowercase().as_str()) {
+            return Err(ApiError::bearer(
+                401,
+                "invalid_token",
+                "the token is bound to a certificate this connection does not hold",
+            ));
+        }
+    }
+
     // RFC 9449 §7.1: a token bound with `cnf.jkt` is only usable with a proof for the same key,
     // and the proof's `ath` must hash this very token.
     let bound = claims
@@ -136,7 +168,13 @@ pub async fn userinfo(
             .iter()
             .any(|scope| scope == "email")
             .then(|| live.primary_email.clone()),
-        email_verified: scopes.iter().any(|scope| scope == "email").then_some(true),
+        // Published from the identifier's verification timestamp, not from the scope. A scope says
+        // what the client asked for; it says nothing about whether anyone proved the address, and
+        // treating the two as the same is how a relying party ends up trusting an unverified email.
+        email_verified: scopes
+            .iter()
+            .any(|scope| scope == "email")
+            .then_some(live.email_verified),
         // A verified phone identifier is published only when the client asked for the `phone`
         // scope, mirroring how `email` is gated (ADR-0005 §6).
         phone_number: if scopes.iter().any(|scope| scope == "phone") {
@@ -146,6 +184,33 @@ pub async fn userinfo(
         },
     };
     Ok(Json(body.to_json()).into_response())
+}
+
+
+/// Whether the token's `aud` names something this endpoint answers to.
+///
+/// The audience is the resource the token is for. This deployment mints three shapes: the tenant
+/// issuer (an OpenID Connect token meant for this tenant), the management audience (the `/v1`
+/// surface) and the UserInfo endpoint itself. Anything else — a token minted for another tenant's
+/// resource server, or for an audience nobody defined — is refused rather than allowed by default.
+fn audience_allows_userinfo(
+    state: &std::sync::Arc<AppState>,
+    tenant: &TenantRow,
+    claims: &Value,
+) -> bool {
+    let allowed = [
+        tenant.issuer.clone(),
+        state.config.management_audience(),
+        state.config.userinfo_endpoint(&tenant.slug),
+    ];
+    match claims.get("aud") {
+        Some(Value::String(audience)) => allowed.iter().any(|value| value == audience),
+        Some(Value::Array(audiences)) => audiences
+            .iter()
+            .filter_map(Value::as_str)
+            .any(|audience| allowed.iter().any(|value| value == audience)),
+        _ => false,
+    }
 }
 
 /// The introspection body — RFC 7662 §2.1.
