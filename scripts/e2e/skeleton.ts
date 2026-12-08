@@ -11142,13 +11142,20 @@ async function ssoFlow(base: string, adminToken: string): Promise<StepResult> {
     if (ssoStart.status !== 302) {
       throw new Error(`sso authorize(${connector}) → ${ssoStart.status} ${text(ssoStart.body)}`);
     }
+    // The flow mints a state cookie so the callback is only usable in the browser that started it.
+    // A browser carries it automatically; this test has to, or it is testing a forged callback.
+    const ssoCookie = (ssoStart.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
     const atProvider = await call(new URL(ssoStart.headers.get("location") ?? "", base).toString(), {
       redirect: "manual",
+      ...(ssoCookie === "" ? {} : { headers: { cookie: ssoCookie } }),
     });
     if (atProvider.status !== 302) {
       throw new Error(`provider authorize → ${atProvider.status} ${text(atProvider.body)}`);
     }
-    const callback = await call(atProvider.headers.get("location") ?? "", { redirect: "manual" });
+    const callback = await call(atProvider.headers.get("location") ?? "", {
+      redirect: "manual",
+      ...(ssoCookie === "" ? {} : { headers: { cookie: ssoCookie } }),
+    });
     return {
       status: callback.status,
       body: callback.body,
