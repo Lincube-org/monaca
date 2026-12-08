@@ -123,12 +123,13 @@ pub async fn fetch(url: &str) -> Result<ClientMetadata, Refusal> {
     }
     // The shared outbound policy resolves the name once and pins the client to what it checked, so a
     // resolver that answers publicly here and privately at connect time gets nowhere.
-    let guarded = crate::outbound::guard(url, 443, false)
-        .await
-        .map_err(|refusal| match refusal {
-            crate::outbound::OutboundRefusal::NonPublic => Refusal::NonPublicAddress,
-            _ => Refusal::Malformed,
-        })?;
+    let guarded =
+        crate::outbound::guard(url, 443, false)
+            .await
+            .map_err(|refusal| match refusal {
+                crate::outbound::OutboundRefusal::NonPublic => Refusal::NonPublicAddress,
+                _ => Refusal::Malformed,
+            })?;
     let client = crate::outbound::client(&guarded, std::time::Duration::from_secs(5))
         .map_err(|_| Refusal::Malformed)?;
     let response = client

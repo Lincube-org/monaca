@@ -675,9 +675,9 @@ async fn deliver(
     };
 
     if let Some(http) = screened {
-    for attempt in 0..MAX_ATTEMPTS {
-        attempts += 1;
-        let response = http
+        for attempt in 0..MAX_ATTEMPTS {
+            attempts += 1;
+            let response = http
             .post(&url)
             .header("content-type", "application/json")
             .header("user-agent", "monaca-webhook/0.1")
@@ -688,27 +688,27 @@ async fn deliver(
             .body(body.clone())
             .send()
             .await;
-        match response {
-            Ok(response) => {
-                let code = response.status().as_u16();
-                status_code = Some(i32::from(code));
-                if response.status().is_success() {
-                    success = true;
-                    error = None;
-                    break;
+            match response {
+                Ok(response) => {
+                    let code = response.status().as_u16();
+                    status_code = Some(i32::from(code));
+                    if response.status().is_success() {
+                        success = true;
+                        error = None;
+                        break;
+                    }
+                    error = Some(format!("the endpoint answered {code}"));
                 }
-                error = Some(format!("the endpoint answered {code}"));
+                Err(err) => {
+                    status_code = None;
+                    error = Some(err.to_string());
+                }
             }
-            Err(err) => {
-                status_code = None;
-                error = Some(err.to_string());
+            if attempt + 1 < MAX_ATTEMPTS {
+                let delay = RETRY_DELAYS_MS[attempt as usize];
+                tokio::time::sleep(Duration::from_millis(delay)).await;
             }
         }
-        if attempt + 1 < MAX_ATTEMPTS {
-            let delay = RETRY_DELAYS_MS[attempt as usize];
-            tokio::time::sleep(Duration::from_millis(delay)).await;
-        }
-    }
     }
 
     if success {
