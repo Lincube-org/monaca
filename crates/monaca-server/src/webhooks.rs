@@ -492,7 +492,13 @@ fn check_endpoint(raw: &str) -> Result<&str, ApiError> {
 async fn check_endpoint_reachable(url: &str, allow_private: bool) -> Result<(), ApiError> {
     match crate::outbound::guard(url, 443, allow_private).await {
         Ok(_) => Ok(()),
-        Err(refusal) => Err(ApiError::problem(kinds::INVALID_REQUEST, refusal.detail())),
+        Err(refusal) => Err(ApiError::problem(
+            kinds::INVALID_REQUEST,
+            format!(
+                "{} (private outbound allowed: {allow_private})",
+                refusal.detail()
+            ),
+        )),
     }
 }
 
