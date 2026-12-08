@@ -64,8 +64,6 @@ pub struct AccountLivenessRow {
     /// The management tier the account's current roles grant: 0 none, 1 read, 2 write, 3 full.
     /// Tenant administrators are 3 regardless of roles.
     pub management_level: i32,
-    /// Whether the address this account publishes was ever proven.
-    pub email_verified: bool,
     /// Whether the session named by the token is still usable.
     pub session_live: bool,
     /// Whether the token's `jti` is on the revocation list.
@@ -1728,17 +1726,7 @@ impl Store {
                     )) AS session_live,
                     ($3::uuid IS NOT NULL AND EXISTS (
                         SELECT 1 FROM tenant.revoked_access_tokens r WHERE r.jti = $3
-                    )) AS token_revoked,
-                    -- Whether the address this account publishes was ever proven. A row in
-                    -- account_identifiers with a verified_at timestamp is the only place that says so;
-                    -- a value published without it would be an assertion nobody made.
-                    EXISTS (
-                        SELECT 1 FROM tenant.account_identifiers i
-                        WHERE i.account_id = a.id
-                          AND i.kind = 'email'
-                          AND lower(i.value) = lower(a.primary_email)
-                          AND i.verified_at IS NOT NULL
-                    ) AS email_verified
+                    )) AS token_revoked
              FROM tenant.accounts a WHERE a.id = $1",
         )
         .bind(account_id.uuid())
@@ -8846,6 +8834,31 @@ impl Store {
         Ok(affected > 0)
     }
 
+    /// Whether the address this account publishes carries a verification timestamp.
+    ///
+    /// Kept out of `account_liveness` on purpose: that query is on the hot path for every token use,
+    /// and a profile field that only `userinfo` reads should not be able to change its shape.
+    pub async fn primary_email_verified(
+        &self,
+        tenant: &TenantRow,
+        account_id: AccountId,
+    ) -> Result<bool, StoreError> {
+        let pool = self.tenant_pool(&tenant.db_name).await?;
+        let verified: Option<bool> = sqlx::query_scalar(
+            "SELECT EXISTS (
+                 SELECT 1 FROM tenant.account_identifiers i
+                 JOIN tenant.accounts a ON a.id = i.account_id
+                 WHERE i.account_id = $1
+                   AND i.kind = 'email'
+                   AND lower(i.value) = lower(a.primary_email)
+                   AND i.verified_at IS NOT NULL
+             )",
+        )
+        .bind(account_id.uuid())
+        .fetch_one(&pool)
+        .await?;
+        Ok(verified.unwrap_or(false))
+    }
     /// Remove a key that is already revoked.
     ///
     /// Revocation is the state that matters and it is final; this only forgets the row. A key that

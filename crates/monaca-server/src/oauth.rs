@@ -180,10 +180,10 @@ pub async fn userinfo(
         // Published from the identifier's verification timestamp, not from the scope. A scope says
         // what the client asked for; it says nothing about whether anyone proved the address, and
         // treating the two as the same is how a relying party ends up trusting an unverified email.
-        email_verified: scopes
-            .iter()
-            .any(|scope| scope == "email")
-            .then_some(live.email_verified),
+        email_verified: match scopes.iter().any(|scope| scope == "email") {
+            true => Some(state.store.primary_email_verified(&tenant, account_id).await?),
+            false => None,
+        },
         // A verified phone identifier is published only when the client asked for the `phone`
         // scope, mirroring how `email` is gated (ADR-0005 §6).
         phone_number: if scopes.iter().any(|scope| scope == "phone") {
