@@ -19,7 +19,6 @@
 
 mod account_bulk;
 mod backchannel;
-mod workload_trust;
 mod custom_fields;
 mod domains;
 mod ldap_connectors;
@@ -28,6 +27,7 @@ mod provision;
 mod repo;
 mod runtime_state;
 mod templates;
+mod workload_trust;
 
 use std::collections::HashMap;
 use std::str::FromStr;
@@ -47,22 +47,22 @@ pub use account_bulk::{
 pub use custom_fields::{AccountCustomFieldRow, CustomFieldDefinitionRow, CustomFieldDeletion};
 pub use domains::{DomainRouteRow, TenantDomainRow};
 pub use ldap_connectors::{LdapConnectorRow, LdapConnectorUpdate, NewLdapConnector};
-pub use workload_trust::{NewWorkloadTrust, WorkloadTrustRow};
 pub use migrate::{MigrationReport, apply_control, apply_tenant};
 pub use provision::{OrgRow, TenantRow};
 pub use repo::{
     AccountLivenessRow, AccountRow, AgentKeyRow, AgentRow, ApiKeyRow, ApiKeySecretRow,
-    ApiResourceRow, AuditFilter, AuditRow, AuthCodeRow, AuthorizedAppRow, BrandingRow, ClientRow,
-    CibaPoll, CibaRequestRow, ConsentRow, DcrPolicyRow, DeliveryConnectorRow, DeviceAuthorizationRow,
-    DevicePoll, GrantRow, GroupRow,
-    HookRow, LoginFailureRow, MessageTemplateRow, OrgInvitationRow, OrgRoleRow, OutboxMailRow,
-    ParRow, PasskeyRow, RateLimitRow, RefreshRow, RevocationRow, RoleRow, SamlBindingRow, SamlConnectorRow,
+    ApiResourceRow, AuditFilter, AuditRow, AuthCodeRow, AuthorizedAppRow, BrandingRow, CibaPoll,
+    CibaRequestRow, ClientRow, ConsentRow, DcrPolicyRow, DeliveryConnectorRow,
+    DeviceAuthorizationRow, DevicePoll, GrantRow, GroupRow, HookRow, LoginFailureRow, MergeRefusal,
+    MessageTemplateRow, OrgInvitationRow, OrgRoleRow, OutboxMailRow, ParRow, PasskeyRow,
+    RateLimitRow, RefreshRow, RevocationRow, RoleRow, SamlBindingRow, SamlConnectorRow,
     SamlStateRow, SessionRow, SignInExperienceRow, SignInGuardrailsPatch, SignInPhraseRow,
     SigningKeyDetailRow, SigningKeyMetaRow, SigningKeyRow, SocialConnectorRow, SocialIdentityRow,
     SocialStateRow, SsoConnectorRow, SsoStateRow, TrustedDeviceRow, UsageSummaryRow,
-    MergeRefusal, VerificationRow, WebhookDeliveryRow, WebhookRow,
+    VerificationRow, WebhookDeliveryRow, WebhookRow,
 };
 pub use runtime_state::InteractionRow;
+pub use workload_trust::{NewWorkloadTrust, WorkloadTrustRow};
 
 /// A storage failure.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]

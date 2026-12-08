@@ -114,11 +114,13 @@ impl Store {
         tenant: &TenantRow,
     ) -> Result<Vec<LdapConnectorRow>, StoreError> {
         let pool = self.tenant_pool(&tenant.db_name).await?;
-        Ok(sqlx::query_as::<_, LdapConnectorRow>(sqlx::AssertSqlSafe(format!(
-            "SELECT {COLUMNS} FROM tenant.ldap_connectors ORDER BY name"
-        )))
-        .fetch_all(&pool)
-        .await?)
+        Ok(
+            sqlx::query_as::<_, LdapConnectorRow>(sqlx::AssertSqlSafe(format!(
+                "SELECT {COLUMNS} FROM tenant.ldap_connectors ORDER BY name"
+            )))
+            .fetch_all(&pool)
+            .await?,
+        )
     }
 
     /// One connector by its slug, if it exists.
@@ -128,12 +130,14 @@ impl Store {
         name: &str,
     ) -> Result<Option<LdapConnectorRow>, StoreError> {
         let pool = self.tenant_pool(&tenant.db_name).await?;
-        Ok(sqlx::query_as::<_, LdapConnectorRow>(sqlx::AssertSqlSafe(format!(
-            "SELECT {COLUMNS} FROM tenant.ldap_connectors WHERE name = $1"
-        )))
-        .bind(name)
-        .fetch_optional(&pool)
-        .await?)
+        Ok(
+            sqlx::query_as::<_, LdapConnectorRow>(sqlx::AssertSqlSafe(format!(
+                "SELECT {COLUMNS} FROM tenant.ldap_connectors WHERE name = $1"
+            )))
+            .bind(name)
+            .fetch_optional(&pool)
+            .await?,
+        )
     }
 
     /// The connector that owns `domain` — the routing lookup of ADR-0008 §4.
@@ -146,12 +150,14 @@ impl Store {
         domain: &str,
     ) -> Result<Option<LdapConnectorRow>, StoreError> {
         let pool = self.tenant_pool(&tenant.db_name).await?;
-        Ok(sqlx::query_as::<_, LdapConnectorRow>(sqlx::AssertSqlSafe(format!(
-            "SELECT {COLUMNS} FROM tenant.ldap_connectors WHERE domain = lower($1) LIMIT 1"
-        )))
-        .bind(domain)
-        .fetch_optional(&pool)
-        .await?)
+        Ok(
+            sqlx::query_as::<_, LdapConnectorRow>(sqlx::AssertSqlSafe(format!(
+                "SELECT {COLUMNS} FROM tenant.ldap_connectors WHERE domain = lower($1) LIMIT 1"
+            )))
+            .bind(domain)
+            .fetch_optional(&pool)
+            .await?,
+        )
     }
 
     /// Create a connector.

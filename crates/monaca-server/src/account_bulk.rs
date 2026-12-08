@@ -177,7 +177,9 @@ pub(crate) fn parse_csv(input: &str) -> Result<CsvTable, CsvError> {
     }
 
     if in_quotes {
-        return Err(CsvError::new("unterminated quoted field in the CSV document"));
+        return Err(CsvError::new(
+            "unterminated quoted field in the CSV document",
+        ));
     }
     if record_started || !field.is_empty() {
         record.push(field);
@@ -193,11 +195,7 @@ pub(crate) fn parse_csv(input: &str) -> Result<CsvTable, CsvError> {
 
 /// Escape one field for the writer. Only the characters that would change the parse are quoted.
 fn csv_escape(field: &str) -> String {
-    if field.contains(',')
-        || field.contains('"')
-        || field.contains('\n')
-        || field.contains('\r')
-    {
+    if field.contains(',') || field.contains('"') || field.contains('\n') || field.contains('\r') {
         format!("\"{}\"", field.replace('"', "\"\""))
     } else {
         field.to_owned()
@@ -794,7 +792,10 @@ pub async fn import_accounts(
         };
     }
 
-    let report = state.store.import_accounts(&tenant, &rows, query.dry_run).await?;
+    let report = state
+        .store
+        .import_accounts(&tenant, &rows, query.dry_run)
+        .await?;
 
     if report.refusal.is_some() {
         return Ok(refused_document(&report));
@@ -1107,7 +1108,13 @@ mod tests {
     #[test]
     fn csv_round_trips_through_the_writer_and_the_reader() {
         let rows = [
-            export_row("ada@example.com", "Ada, Countess", Some("ada"), Some("en"), "active"),
+            export_row(
+                "ada@example.com",
+                "Ada, Countess",
+                Some("ada"),
+                Some("en"),
+                "active",
+            ),
             export_row(
                 "grace@example.com",
                 "Grace \"Amazing\" Hopper",
@@ -1134,8 +1141,8 @@ mod tests {
 
     #[test]
     fn csv_reads_quoted_commas_quotes_and_crlf() {
-        let table =
-            parse_csv("email,display_name\r\n\"a@b.c\",\"Ada, \"\"Countess\"\"\"\r\n").expect("parses");
+        let table = parse_csv("email,display_name\r\n\"a@b.c\",\"Ada, \"\"Countess\"\"\"\r\n")
+            .expect("parses");
         assert_eq!(table.header, vec!["email", "display_name"]);
         assert_eq!(table.records[0][1], "Ada, \"Countess\"");
     }
@@ -1150,7 +1157,8 @@ mod tests {
 
     #[test]
     fn csv_rejects_an_unterminated_quote() {
-        let err = parse_csv("email,display_name\n\"a@b.c,Ada\n").expect_err("the quote never closes");
+        let err =
+            parse_csv("email,display_name\n\"a@b.c,Ada\n").expect_err("the quote never closes");
         assert!(err.detail.contains("unterminated"), "{}", err.detail);
     }
 
@@ -1189,7 +1197,10 @@ mod tests {
             canonical_request(&first, false),
             canonical_request(&second, false)
         );
-        assert_eq!(request_digest(&first, false), request_digest(&second, false));
+        assert_eq!(
+            request_digest(&first, false),
+            request_digest(&second, false)
+        );
         assert_eq!(request_digest(&first, false).len(), 64);
     }
 
@@ -1197,7 +1208,10 @@ mod tests {
     fn a_changed_row_changes_the_digest() {
         let first = rows_from_json("{\"accounts\":[{\"email\":\"ada@example.com\"}]}");
         let second = rows_from_json("{\"accounts\":[{\"email\":\"grace@example.com\"}]}");
-        assert_ne!(request_digest(&first, false), request_digest(&second, false));
+        assert_ne!(
+            request_digest(&first, false),
+            request_digest(&second, false)
+        );
     }
 
     /// A dry run is a different request from the apply it precedes: if the two shared a digest, a

@@ -11,10 +11,10 @@
 
 use std::sync::Arc;
 
+use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::HeaderMap;
 use axum::response::{IntoResponse, Response};
-use axum::Json;
 use monaca_crypto::{CryptoError, SigningKeyPair, open, seal, verify_jws};
 use monaca_store::Store;
 use monaca_types::KeyId;
@@ -73,7 +73,10 @@ pub fn verify(jws: &str, jwks: &[Value], expected: &Value) -> Result<bool, Crypt
 }
 
 /// The org's checkpoint key, generated on first use and sealed with the tenant DEK.
-async fn checkpoint_key(state: &AppState, tenant: &monaca_store::TenantRow) -> Result<SigningKeyPair, ApiError> {
+async fn checkpoint_key(
+    state: &AppState,
+    tenant: &monaca_store::TenantRow,
+) -> Result<SigningKeyPair, ApiError> {
     if let Some(row) = state.store.active_checkpoint_key(tenant).await? {
         let der = open(&state.tenant_dek(tenant)?, &row.private_enc).map_err(ApiError::internal)?;
         return SigningKeyPair::from_pkcs8_der(KeyId::from_uuid(row.id), der)
@@ -112,15 +115,8 @@ pub async fn create_org_checkpoint(
     let statement = claims(1, seq, &hash, &issued_at);
     let key = checkpoint_key(&state, &tenant).await?;
     let signature = sign(&key, &statement).map_err(ApiError::internal)?;
-    let id = Store::insert_audit_checkpoint(
-        &mut *tx,
-        1,
-        seq,
-        &hash,
-        &key.kid_string(),
-        &signature,
-    )
-    .await?;
+    let id = Store::insert_audit_checkpoint(&mut *tx, 1, seq, &hash, &key.kid_string(), &signature)
+        .await?;
     tx.commit().await?;
     Ok(Json(json!({
         "id": id.to_string(),

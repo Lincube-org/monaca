@@ -198,11 +198,16 @@ impl Exporter {
                     .await;
             }
             if !counters.is_empty() {
-                self.post(&client, "v1/metrics", metrics_body(&self.service, &counters))
-                    .await;
+                self.post(
+                    &client,
+                    "v1/metrics",
+                    metrics_body(&self.service, &counters),
+                )
+                .await;
             }
             if !logs.is_empty() {
-                self.post(&client, "v1/logs", logs_body(&self.service, &logs)).await;
+                self.post(&client, "v1/logs", logs_body(&self.service, &logs))
+                    .await;
             }
         }
     }
@@ -409,7 +414,10 @@ mod tests {
     fn the_nanosecond_timestamps_are_strings() {
         let body = traces_body("monaca-server", &[span()]);
         let span = &body["resourceSpans"][0]["scopeSpans"][0]["spans"][0];
-        assert!(span["startTimeUnixNano"].is_string(), "start must be a string");
+        assert!(
+            span["startTimeUnixNano"].is_string(),
+            "start must be a string"
+        );
         assert!(span["endTimeUnixNano"].is_string(), "end must be a string");
         assert_eq!(span["startTimeUnixNano"], "1700000000000000000");
     }
@@ -421,7 +429,13 @@ mod tests {
         assert_eq!(span["traceId"].as_str().map(str::len), Some(32));
         assert_eq!(span["spanId"].as_str().map(str::len), Some(16));
         // Hex only: a collector parses these as bytes.
-        assert!(span["traceId"].as_str().unwrap().chars().all(|c| c.is_ascii_hexdigit()));
+        assert!(
+            span["traceId"]
+                .as_str()
+                .unwrap()
+                .chars()
+                .all(|c| c.is_ascii_hexdigit())
+        );
     }
 
     /// Two different requests must not share an id, or a collector merges them into one trace.
@@ -431,7 +445,8 @@ mod tests {
         other.end_unix_nano += 1_000;
         let first = traces_body("s", &[span()]);
         let second = traces_body("s", &[other]);
-        let id = |body: &Value| body["resourceSpans"][0]["scopeSpans"][0]["spans"][0]["traceId"].clone();
+        let id =
+            |body: &Value| body["resourceSpans"][0]["scopeSpans"][0]["spans"][0]["traceId"].clone();
         assert_ne!(id(&first), id(&second));
     }
 
@@ -456,7 +471,10 @@ mod tests {
         assert_eq!(records[0]["body"]["stringValue"], "grant.created");
         assert_eq!(records[0]["attributes"][0]["key"], "monaca.tenant");
         // Same reason as the span timestamps: a JSON number loses precision above 2^53.
-        assert!(records[0]["timeUnixNano"].is_string(), "time must be a string");
+        assert!(
+            records[0]["timeUnixNano"].is_string(),
+            "time must be a string"
+        );
     }
 
     #[test]

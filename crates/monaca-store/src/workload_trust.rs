@@ -49,8 +49,7 @@ pub struct NewWorkloadTrust<'a> {
     pub enabled: bool,
 }
 
-const COLUMNS: &str =
-    "id, issuer, jwks_uri, audience, agent_id, grant_id, enabled, created_at";
+const COLUMNS: &str = "id, issuer, jwks_uri, audience, agent_id, grant_id, enabled, created_at";
 
 impl Store {
     /// Register a trust relationship. A duplicate `(issuer, audience)` is a constraint error.

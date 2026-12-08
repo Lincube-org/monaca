@@ -85,11 +85,13 @@ impl Store {
         tenant: &TenantRow,
     ) -> Result<Vec<CustomFieldDefinitionRow>, StoreError> {
         let pool = self.tenant_pool(&tenant.db_name).await?;
-        Ok(sqlx::query_as::<_, CustomFieldDefinitionRow>(sqlx::AssertSqlSafe(
-            format!("SELECT {DEFINITION_COLUMNS} FROM tenant.custom_field_definitions ORDER BY key"),
-        ))
-        .fetch_all(&pool)
-        .await?)
+        Ok(
+            sqlx::query_as::<_, CustomFieldDefinitionRow>(sqlx::AssertSqlSafe(format!(
+                "SELECT {DEFINITION_COLUMNS} FROM tenant.custom_field_definitions ORDER BY key"
+            )))
+            .fetch_all(&pool)
+            .await?,
+        )
     }
 
     /// One definition, or `None`. Used by the edit path, which merges a partial body into the
@@ -100,12 +102,14 @@ impl Store {
         key: &str,
     ) -> Result<Option<CustomFieldDefinitionRow>, StoreError> {
         let pool = self.tenant_pool(&tenant.db_name).await?;
-        Ok(sqlx::query_as::<_, CustomFieldDefinitionRow>(sqlx::AssertSqlSafe(
-            format!("SELECT {DEFINITION_COLUMNS} FROM tenant.custom_field_definitions WHERE key = $1"),
-        ))
-        .bind(key)
-        .fetch_optional(&pool)
-        .await?)
+        Ok(
+            sqlx::query_as::<_, CustomFieldDefinitionRow>(sqlx::AssertSqlSafe(format!(
+                "SELECT {DEFINITION_COLUMNS} FROM tenant.custom_field_definitions WHERE key = $1"
+            )))
+            .bind(key)
+            .fetch_optional(&pool)
+            .await?,
+        )
     }
 
     /// How many definitions exist, for the per-tenant cap.

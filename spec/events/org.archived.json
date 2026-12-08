@@ -1,19 +1,44 @@
 {
-  "$id": "https://monaca.dev/events/org.archived.json",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://monaca.dev/events/org.archived.json",
+  "title": "audit event: org.archived",
+  "type": "object",
   "additionalProperties": false,
+  "required": [
+    "id",
+    "at",
+    "action",
+    "actor_chain",
+    "subject",
+    "decision",
+    "payload"
+  ],
   "properties": {
+    "id": {
+      "type": "string",
+      "description": "Audit event id, `evt_` followed by 26 Crockford base32 symbols.",
+      "pattern": "^evt_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$"
+    },
+    "at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "When the event happened, UTC."
+    },
     "action": {
       "const": "org.archived"
     },
     "actor_chain": {
+      "type": "array",
+      "minItems": 1,
       "description": "Ordered outermost-first; never empty.",
       "items": {
+        "type": "object",
         "additionalProperties": false,
+        "required": [
+          "type",
+          "id"
+        ],
         "properties": {
-          "id": {
-            "type": "string"
-          },
           "type": {
             "enum": [
               "account",
@@ -26,62 +51,21 @@
               "session",
               "tenant"
             ]
+          },
+          "id": {
+            "type": "string"
           }
-        },
-        "required": [
-          "type",
-          "id"
-        ],
-        "type": "object"
-      },
-      "minItems": 1,
-      "type": "array"
-    },
-    "at": {
-      "description": "When the event happened, UTC.",
-      "format": "date-time",
-      "type": "string"
-    },
-    "decision": {
-      "enum": [
-        "allow",
-        "deny",
-        "info"
-      ]
-    },
-    "grant_id": {
-      "description": "`grt_` typed id.",
-      "type": [
-        "string",
-        "null"
-      ]
-    },
-    "id": {
-      "description": "Audit event id, `evt_` followed by 26 Crockford base32 symbols.",
-      "pattern": "^evt_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$",
-      "type": "string"
-    },
-    "jti": {
-      "description": "A raw hyphenated UUIDv7; no prefix (§5.2's exception).",
-      "format": "uuid",
-      "type": [
-        "string",
-        "null"
-      ]
-    },
-    "payload": {
-      "description": "Event-specific detail; an object, never an array, never null.",
-      "type": "object"
+        }
+      }
     },
     "subject": {
+      "type": "object",
       "additionalProperties": false,
+      "required": [
+        "type",
+        "id"
+      ],
       "properties": {
-        "id": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
         "type": {
           "enum": [
             "account",
@@ -94,24 +78,40 @@
             "session",
             "tenant"
           ]
+        },
+        "id": {
+          "type": [
+            "string",
+            "null"
+          ]
         }
-      },
-      "required": [
-        "type",
-        "id"
+      }
+    },
+    "decision": {
+      "enum": [
+        "allow",
+        "deny",
+        "info"
+      ]
+    },
+    "grant_id": {
+      "type": [
+        "string",
+        "null"
       ],
-      "type": "object"
+      "description": "`grt_` typed id."
+    },
+    "jti": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "format": "uuid",
+      "description": "A raw hyphenated UUIDv7; no prefix (§5.2's exception)."
+    },
+    "payload": {
+      "type": "object",
+      "description": "Event-specific detail; an object, never an array, never null."
     }
-  },
-  "required": [
-    "id",
-    "at",
-    "action",
-    "actor_chain",
-    "subject",
-    "decision",
-    "payload"
-  ],
-  "title": "audit event: org.archived",
-  "type": "object"
+  }
 }

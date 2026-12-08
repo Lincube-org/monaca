@@ -551,7 +551,10 @@ pub async fn authorize_admin_family(
     }
     Err(ApiError::problem(
         kinds::INSUFFICIENT_SCOPE,
-        format!("this credential does not reach the `{} ` family", family.as_str()),
+        format!(
+            "this credential does not reach the `{} ` family",
+            family.as_str()
+        ),
     ))
 }
 
@@ -3149,7 +3152,11 @@ pub async fn update_agent(
         .map_err(|_| ApiError::problem(kinds::INVALID_REQUEST, "not an agent id"))?;
 
     let mut tx = state.store.begin_org(&ctx).await?;
-    if !state.store.set_agent_state(&mut *tx, agent_id.uuid(), &body.state).await? {
+    if !state
+        .store
+        .set_agent_state(&mut *tx, agent_id.uuid(), &body.state)
+        .await?
+    {
         tx.rollback().await?;
         return Err(ApiError::not_found("agent"));
     }

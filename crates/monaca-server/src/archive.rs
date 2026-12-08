@@ -183,7 +183,10 @@ impl ArchiveSink {
     async fn put_with_retries(&self, client: &reqwest::Client, object: &ArchiveObject) -> bool {
         for attempt in 0..MAX_ATTEMPTS {
             let now = time::OffsetDateTime::now_utc();
-            let url = format!("{}/{}/{}", self.config.endpoint, self.config.bucket, object.key);
+            let url = format!(
+                "{}/{}/{}",
+                self.config.endpoint, self.config.bucket, object.key
+            );
             let headers = sign_put(&self.config, &object.key, object.body.as_bytes(), now);
             let mut request = client.put(&url).body(object.body.clone());
             for (name, value) in &headers {
@@ -232,11 +235,11 @@ pub fn sign_put(
     // characters this service generates (`[A-Za-z0-9/._-]`) encoding is a no-op, so the canonical
     // URI is the key with a leading slash. A key containing anything else would need `uri_encode`.
     let canonical_uri = format!("/{}/{}", config.bucket, key);
-    let canonical_headers = format!(
-        "host:{host}\nx-amz-content-sha256:{payload_hash}\nx-amz-date:{amz_date}\n"
-    );
+    let canonical_headers =
+        format!("host:{host}\nx-amz-content-sha256:{payload_hash}\nx-amz-date:{amz_date}\n");
     let signed_headers = "host;x-amz-content-sha256;x-amz-date";
-    let canonical_request = format!("PUT\n{canonical_uri}\n\n{canonical_headers}\n{signed_headers}\n{payload_hash}");
+    let canonical_request =
+        format!("PUT\n{canonical_uri}\n\n{canonical_headers}\n{signed_headers}\n{payload_hash}");
     let scope = format!("{date}/{}/s3/aws4_request", config.region);
     let string_to_sign = format!(
         "AWS4-HMAC-SHA256\n{amz_date}\n{scope}\n{}",
@@ -311,7 +314,12 @@ mod tests {
     /// `x-amz-content-sha256` disagrees with this.
     #[test]
     fn the_payload_hash_is_plain_sha256() {
-        let headers = sign_put(&config(), "k", b"", time::OffsetDateTime::from_unix_timestamp(1_369_353_600).unwrap());
+        let headers = sign_put(
+            &config(),
+            "k",
+            b"",
+            time::OffsetDateTime::from_unix_timestamp(1_369_353_600).unwrap(),
+        );
         let hash = headers
             .iter()
             .find(|(name, _)| name == "x-amz-content-sha256")
@@ -325,14 +333,22 @@ mod tests {
 
     #[test]
     fn the_authorization_header_names_the_scope_and_signed_headers() {
-        let headers = sign_put(&config(), "k", b"x", time::OffsetDateTime::from_unix_timestamp(1_369_353_600).unwrap());
+        let headers = sign_put(
+            &config(),
+            "k",
+            b"x",
+            time::OffsetDateTime::from_unix_timestamp(1_369_353_600).unwrap(),
+        );
         let auth = headers
             .iter()
             .find(|(name, _)| name == "authorization")
             .map(|(_, value)| value.clone())
             .expect("authorization header");
         assert!(auth.starts_with("AWS4-HMAC-SHA256 Credential=AKIAIOSFODNN7EXAMPLE/20130524/us-east-1/s3/aws4_request"), "{auth}");
-        assert!(auth.contains("SignedHeaders=host;x-amz-content-sha256;x-amz-date"), "{auth}");
+        assert!(
+            auth.contains("SignedHeaders=host;x-amz-content-sha256;x-amz-date"),
+            "{auth}"
+        );
         assert!(auth.contains("Signature="), "{auth}");
     }
 
@@ -368,7 +384,11 @@ mod tests {
             payload: serde_json::json!({}),
         };
         let object = sink.object_for("demo", &event);
-        assert!(object.key.starts_with("audit/demo/2023/11/14/22/"), "{}", object.key);
+        assert!(
+            object.key.starts_with("audit/demo/2023/11/14/22/"),
+            "{}",
+            object.key
+        );
         assert!(object.key.ends_with(".json"));
         // The envelope repeats the key, so a restore does not depend on remembering the layout.
         let parsed: serde_json::Value = serde_json::from_str(&object.body).expect("body is JSON");

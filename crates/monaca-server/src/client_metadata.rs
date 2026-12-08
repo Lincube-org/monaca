@@ -73,7 +73,9 @@ pub fn host_of(url: &str) -> Option<String> {
     if authority.is_empty() {
         return None;
     }
-    let host = authority.rsplit_once(':').map_or(authority, |(host, _)| host);
+    let host = authority
+        .rsplit_once(':')
+        .map_or(authority, |(host, _)| host);
     (!host.is_empty()).then(|| host.to_ascii_lowercase())
 }
 
@@ -147,7 +149,11 @@ pub async fn fetch(url: &str) -> Result<ClientMetadata, Refusal> {
         .await
         .map_err(|_| Refusal::Malformed)?
         .collect();
-    if addresses.is_empty() || !addresses.iter().all(|address| is_public_address(address.ip())) {
+    if addresses.is_empty()
+        || !addresses
+            .iter()
+            .all(|address| is_public_address(address.ip()))
+    {
         return Err(Refusal::NonPublicAddress);
     }
     let client = reqwest::Client::builder()
@@ -155,11 +161,18 @@ pub async fn fetch(url: &str) -> Result<ClientMetadata, Refusal> {
         .timeout(std::time::Duration::from_secs(5))
         .build()
         .map_err(|_| Refusal::Malformed)?;
-    let response = client.get(url).send().await.map_err(|_| Refusal::Malformed)?;
+    let response = client
+        .get(url)
+        .send()
+        .await
+        .map_err(|_| Refusal::Malformed)?;
     if !response.status().is_success() {
         return Err(Refusal::Malformed);
     }
-    if response.content_length().is_some_and(|len| len > MAX_BODY as u64) {
+    if response
+        .content_length()
+        .is_some_and(|len| len > MAX_BODY as u64)
+    {
         return Err(Refusal::Malformed);
     }
     let body = response.text().await.map_err(|_| Refusal::Malformed)?;
@@ -188,14 +201,20 @@ mod tests {
 
     #[test]
     fn a_document_naming_another_id_is_refused() {
-        let body = document("https://other.example.com/metadata.json", r#""https://client.example.com/cb""#);
+        let body = document(
+            "https://other.example.com/metadata.json",
+            r#""https://client.example.com/cb""#,
+        );
         assert!(matches!(accept(URL, &body), Err(Refusal::IdMismatch)));
     }
 
     #[test]
     fn a_redirect_uri_on_another_host_is_refused() {
         let body = document(URL, r#""https://evil.example.net/cb""#);
-        assert!(matches!(accept(URL, &body), Err(Refusal::ForeignRedirectUri)));
+        assert!(matches!(
+            accept(URL, &body),
+            Err(Refusal::ForeignRedirectUri)
+        ));
     }
 
     #[test]
@@ -227,7 +246,12 @@ mod tests {
             let ip: IpAddr = address.parse().expect("an address");
             assert!(!is_public_address(ip), "{address} must not be public");
         }
-        for address in ["93.184.216.34", "172.32.0.1", "100.128.0.1", "2606:2800:220:1::1"] {
+        for address in [
+            "93.184.216.34",
+            "172.32.0.1",
+            "100.128.0.1",
+            "2606:2800:220:1::1",
+        ] {
             let ip: IpAddr = address.parse().expect("an address");
             assert!(is_public_address(ip), "{address} must be public");
         }
@@ -235,8 +259,14 @@ mod tests {
 
     #[test]
     fn hosts_ignore_the_port() {
-        assert_eq!(host_of("https://a.example.com:8443/x").as_deref(), Some("a.example.com"));
-        assert_eq!(host_of("https://A.Example.COM/x").as_deref(), Some("a.example.com"));
+        assert_eq!(
+            host_of("https://a.example.com:8443/x").as_deref(),
+            Some("a.example.com")
+        );
+        assert_eq!(
+            host_of("https://A.Example.COM/x").as_deref(),
+            Some("a.example.com")
+        );
         assert_eq!(host_of("http://a.example.com/x"), None);
     }
 }

@@ -337,7 +337,10 @@ mod tests {
         let parent = permission(&["tools:read"], RESOURCE);
         let child = permission(&["tools:admin"], RESOURCE);
         let err = extend_delegation(&parent, 3, &child).expect_err("must refuse");
-        assert_eq!(err, AttenuationError::ScopeNotHeld("tools:admin".to_owned()));
+        assert_eq!(
+            err,
+            AttenuationError::ScopeNotHeld("tools:admin".to_owned())
+        );
     }
 
     /// The property R6-01's acceptance names: a chain of hops never gains a scope.

@@ -223,7 +223,13 @@ pub async fn authorize(
                 .collect();
             state
                 .store
-                .materialize_metadata_client(&tenant, client_id, &name, &metadata.redirect_uris, &scopes)
+                .materialize_metadata_client(
+                    &tenant,
+                    client_id,
+                    &name,
+                    &metadata.redirect_uris,
+                    &scopes,
+                )
                 .await?
         }
     };
@@ -4016,11 +4022,7 @@ async fn end_session_core(
             let account = row.account_id;
             tokio::spawn(async move {
                 crate::backchannel::deliver_logout_token(
-                    state,
-                    tenant,
-                    client_row,
-                    account,
-                    session_id,
+                    state, tenant, client_row, account, session_id,
                 )
                 .await;
             });
@@ -4174,9 +4176,7 @@ pub async fn token(
             // A non-agent client may exchange too; the new chain names it as the actor.
             token_exchange_grant(state, tenant, request, client.client_id.clone()).await
         }
-        GrantType::Ciba => {
-            ciba_grant(state, tenant, request, client, &endpoint, dpop).await
-        }
+        GrantType::Ciba => ciba_grant(state, tenant, request, client, &endpoint, dpop).await,
         GrantType::JwtBearer => workload_token(state, tenant, request).await,
     }
 }
@@ -4808,10 +4808,7 @@ fn token_binding(client: &monaca_store::ClientRow, jkt: Option<&str>) -> Option<
     if client.token_auth_method == "tls_client_auth"
         && let Some(fingerprint) = client.tls_client_cert_sha256.as_deref()
     {
-        bound.insert(
-            "x5t#S256".to_owned(),
-            Value::String(fingerprint.to_owned()),
-        );
+        bound.insert("x5t#S256".to_owned(), Value::String(fingerprint.to_owned()));
     }
     if bound.is_empty() {
         None
@@ -5250,10 +5247,9 @@ async fn token_exchange_grant(
     request: TokenRequest,
     caller_id: String,
 ) -> Result<Response, ApiError> {
-    let raw = request
-        .subject_token
-        .as_deref()
-        .ok_or_else(|| ApiError::token(TokenErrorCode::InvalidRequest, "subject_token is required"))?;
+    let raw = request.subject_token.as_deref().ok_or_else(|| {
+        ApiError::token(TokenErrorCode::InvalidRequest, "subject_token is required")
+    })?;
 
     // Verify before trusting any field: the chain, scopes and expiry all come out of this document.
     let jwks = state.jwks(&tenant).await?;
@@ -5274,7 +5270,10 @@ async fn token_exchange_grant(
         .and_then(Value::as_str)
         .and_then(|raw| Uuid::parse_str(raw).ok())
         .ok_or_else(|| {
-            ApiError::token(TokenErrorCode::InvalidGrant, "subject_token has no usable `jti`")
+            ApiError::token(
+                TokenErrorCode::InvalidGrant,
+                "subject_token has no usable `jti`",
+            )
         })?;
     if state.store.access_token_revoked(&tenant, jti).await? {
         return Err(ApiError::token(
@@ -5314,13 +5313,12 @@ async fn token_exchange_grant(
     let parent_aud = claims
         .get("aud")
         .and_then(Value::as_str)
-        .ok_or_else(|| {
-            ApiError::token(TokenErrorCode::InvalidGrant, "subject_token has no `aud`")
-        })?
+        .ok_or_else(|| ApiError::token(TokenErrorCode::InvalidGrant, "subject_token has no `aud`"))?
         .to_owned();
-    let parent_exp = claims.get("exp").and_then(Value::as_i64).and_then(|secs| {
-        OffsetDateTime::from_unix_timestamp(secs).ok()
-    });
+    let parent_exp = claims
+        .get("exp")
+        .and_then(Value::as_i64)
+        .and_then(|secs| OffsetDateTime::from_unix_timestamp(secs).ok());
 
     let parent = Permission {
         scopes: parent_scopes.clone(),
@@ -5329,7 +5327,10 @@ async fn token_exchange_grant(
     };
     // Absent `scope` inherits the parent's set (RFC 8693 §3 leaves narrowing optional); present
     // means "at most these".
-    let requested = request.scope.clone().unwrap_or_else(|| parent_scopes.clone());
+    let requested = request
+        .scope
+        .clone()
+        .unwrap_or_else(|| parent_scopes.clone());
     let child_expiry = {
         let ttl = state.now() + Duration::seconds(monaca_agent::DELEGATED_TOKEN_TTL_SECS);
         match parent_exp {
@@ -5457,10 +5458,7 @@ fn ciba_poll_error(poll: &str) -> ApiError {
             TokenErrorCode::SlowDown,
             "polling faster than the advertised interval",
         ),
-        "denied" => ApiError::token(
-            TokenErrorCode::AccessDenied,
-            "the user denied the request",
-        ),
+        "denied" => ApiError::token(TokenErrorCode::AccessDenied, "the user denied the request"),
         "expired" => ApiError::token(TokenErrorCode::ExpiredToken, "the request has expired"),
         _ => ApiError::token(
             TokenErrorCode::InvalidGrant,
@@ -5477,26 +5475,21 @@ async fn ciba_grant(
     _endpoint: &str,
     _dpop: Option<DpopProof>,
 ) -> Result<Response, ApiError> {
-    let auth_req_id = request
-        .auth_req_id
-        .as_deref()
-        .ok_or_else(|| ApiError::token(TokenErrorCode::InvalidRequest, "auth_req_id is required"))?;
+    let auth_req_id = request.auth_req_id.as_deref().ok_or_else(|| {
+        ApiError::token(TokenErrorCode::InvalidRequest, "auth_req_id is required")
+    })?;
 
     let row = match state
         .store
-        .poll_ciba_request(
-            &tenant,
-            &sha256_hex(auth_req_id),
-            client.id,
-            state.now(),
-        )
+        .poll_ciba_request(&tenant, &sha256_hex(auth_req_id), client.id, state.now())
         .await?
     {
         monaca_store::CibaPoll::Approved(row) => row,
         monaca_store::CibaPoll::Pending => return Err(ciba_poll_error("pending")),
         monaca_store::CibaPoll::SlowDown => return Err(ciba_poll_error("slow_down")),
         monaca_store::CibaPoll::Denied => return Err(ciba_poll_error("denied")),
-        monaca_store::CibaPoll::Expired => return Err(ciba_poll_error("expired")),        monaca_store::CibaPoll::NotFound | monaca_store::CibaPoll::Consumed => {
+        monaca_store::CibaPoll::Expired => return Err(ciba_poll_error("expired")),
+        monaca_store::CibaPoll::NotFound | monaca_store::CibaPoll::Consumed => {
             return Err(ciba_poll_error("invalid"));
         }
     };
@@ -5519,7 +5512,10 @@ async fn ciba_grant(
         .store
         .org_by_id(&tenant, OrgId::from_uuid(row.org_id.unwrap_or_default()))
         .await?;
-    let roles = state.store.account_roles(&tenant, account.account_id()).await?;
+    let roles = state
+        .store
+        .account_roles(&tenant, account.account_id())
+        .await?;
     let granted_scope = issued_scope(
         &row.scope,
         role_grants_management(account.is_tenant_admin, &roles),
@@ -5552,41 +5548,41 @@ async fn ciba_grant(
     // Built unconditionally and kept only when `openid` was requested: a closure cannot await, and
     // the two extra claim lookups are cheap next to the signing that follows.
     let id_claims = IdTokenClaims {
-            iss: tenant.issuer.clone(),
-            sub: account_id.to_typed_string(),
-            aud: client.client_id.clone(),
-            tid: tenant.tenant_id().to_typed_string(),
-            org: org.org_id().to_typed_string(),
-            iat: now,
-            exp: now + state.config.id_token_ttl.as_secs() as i64,
-            nonce: None,
-            email: row
-                .scope
-                .iter()
-                .any(|scope| scope == "email")
-                .then(|| account.primary_email.clone()),
-            name: row
-                .scope
-                .iter()
-                .any(|scope| scope == "profile")
-                .then(|| account.display_name.clone()),
-            picture: row
-                .scope
-                .iter()
-                .any(|scope| scope == "profile")
-                .then(|| account.avatar_url.clone())
-                .flatten(),
-            auth_time: Some(auth_time.unix_timestamp()),
-            at_hash: Some(at_hash(&access_token)),
-            roles: roles.iter().map(|role| role.name.clone()).collect(),
-            org_roles: state
-                .store
-                .org_role_names(&tenant, org.org_id(), account.account_id())
-                .await?,
-            phone_number: state
-                .store
-                .account_phone(&tenant, account.account_id())
-                .await?,
+        iss: tenant.issuer.clone(),
+        sub: account_id.to_typed_string(),
+        aud: client.client_id.clone(),
+        tid: tenant.tenant_id().to_typed_string(),
+        org: org.org_id().to_typed_string(),
+        iat: now,
+        exp: now + state.config.id_token_ttl.as_secs() as i64,
+        nonce: None,
+        email: row
+            .scope
+            .iter()
+            .any(|scope| scope == "email")
+            .then(|| account.primary_email.clone()),
+        name: row
+            .scope
+            .iter()
+            .any(|scope| scope == "profile")
+            .then(|| account.display_name.clone()),
+        picture: row
+            .scope
+            .iter()
+            .any(|scope| scope == "profile")
+            .then(|| account.avatar_url.clone())
+            .flatten(),
+        auth_time: Some(auth_time.unix_timestamp()),
+        at_hash: Some(at_hash(&access_token)),
+        roles: roles.iter().map(|role| role.name.clone()).collect(),
+        org_roles: state
+            .store
+            .org_role_names(&tenant, org.org_id(), account.account_id())
+            .await?,
+        phone_number: state
+            .store
+            .account_phone(&tenant, account.account_id())
+            .await?,
     };
     let id_token = row
         .scope

@@ -84,10 +84,11 @@ pub fn verify_to_json(
     token: &str,
     expect_json: &str,
 ) -> Result<String, WasmError> {
-    let expect: Expect = serde_json::from_str(expect_json).map_err(|error| WasmError::Argument {
-        code: "MONACA_EXPECT_INVALID",
-        detail: error.to_string(),
-    })?;
+    let expect: Expect =
+        serde_json::from_str(expect_json).map_err(|error| WasmError::Argument {
+            code: "MONACA_EXPECT_INVALID",
+            detail: error.to_string(),
+        })?;
     let verified: VerifiedToken = verifier
         .verify_access_token(token, &expect.issuer, &expect.audience)
         .map_err(WasmError::Token)?;
@@ -143,7 +144,7 @@ pub fn version() -> &'static str {
 mod bindings {
     use wasm_bindgen::prelude::*;
 
-    use crate::{parse_options, verify_to_json, WasmError};
+    use crate::{WasmError, parse_options, verify_to_json};
 
     /// The clock, read from JavaScript.
     ///
@@ -172,7 +173,11 @@ mod bindings {
     fn js_error(error: &WasmError) -> JsValue {
         let code = error.code();
         let err = js_sys::Error::new(&error.message());
-        let _ = js_sys::Reflect::set(err.as_ref(), &JsValue::from_str("code"), &JsValue::from_str(code));
+        let _ = js_sys::Reflect::set(
+            err.as_ref(),
+            &JsValue::from_str("code"),
+            &JsValue::from_str(code),
+        );
         err.into()
     }
 
@@ -204,7 +209,11 @@ mod bindings {
 
         /// Verify an access token. Returns the `VerifiedToken` as JSON on success.
         #[wasm_bindgen(js_name = verifyAccessToken)]
-        pub fn verify_access_token(&self, token: String, expect_json: String) -> Result<String, JsValue> {
+        pub fn verify_access_token(
+            &self,
+            token: String,
+            expect_json: String,
+        ) -> Result<String, JsValue> {
             verify_to_json(&self.inner, &token, &expect_json).map_err(|error| js_error(&error))
         }
 
@@ -269,7 +278,10 @@ mod tests {
         };
         let json = to_wire_json(&verified).expect("must serialise");
         assert!(json.contains("\"grantId\":\"grt_r\""), "{json}");
-        assert!(!json.contains("grant_id"), "the Rust name must not leak: {json}");
+        assert!(
+            !json.contains("grant_id"),
+            "the Rust name must not leak: {json}"
+        );
     }
 
     #[test]

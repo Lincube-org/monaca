@@ -37,6 +37,10 @@ mod tests {
     fn the_digest_is_lowercase_hex_and_64_characters() {
         let digest = sha256_hex(b"monaca");
         assert_eq!(digest.len(), 64);
-        assert!(digest.chars().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()));
+        assert!(
+            digest
+                .chars()
+                .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
+        );
     }
 }

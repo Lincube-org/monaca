@@ -107,18 +107,24 @@ impl Metrics {
         exporter.emit(crate::otlp::Event::Logs(vec![crate::otlp::LogRecord {
             time_unix_nano: crate::otlp::unix_nanos(
                 std::time::UNIX_EPOCH
-                    + std::time::Duration::from_secs(u64::try_from(event.at.unix_timestamp()).unwrap_or(0)),
+                    + std::time::Duration::from_secs(
+                        u64::try_from(event.at.unix_timestamp()).unwrap_or(0),
+                    ),
             ),
             severity_number,
             severity_text,
             body: event.action.clone(),
             attributes: vec![
                 ("monaca.tenant".to_owned(), tenant.to_owned()),
-                ("monaca.decision".to_owned(), match event.decision {
-                    monaca_audit::AuditDecision::Allow => "allow",
-                    monaca_audit::AuditDecision::Deny => "deny",
-                    monaca_audit::AuditDecision::Info => "info",
-                }.to_owned()),
+                (
+                    "monaca.decision".to_owned(),
+                    match event.decision {
+                        monaca_audit::AuditDecision::Allow => "allow",
+                        monaca_audit::AuditDecision::Deny => "deny",
+                        monaca_audit::AuditDecision::Info => "info",
+                    }
+                    .to_owned(),
+                ),
                 ("monaca.event.id".to_owned(), event.id.to_string()),
             ],
         }]));
@@ -233,7 +239,10 @@ impl Metrics {
         if self.otlp.is_some() {
             out.push_str("# HELP monaca_otlp_dropped_total Events the OTLP exporter dropped.\n");
             out.push_str("# TYPE monaca_otlp_dropped_total counter\n");
-            out.push_str(&format!("monaca_otlp_dropped_total {}\n", self.otlp_dropped()));
+            out.push_str(&format!(
+                "monaca_otlp_dropped_total {}\n",
+                self.otlp_dropped()
+            ));
         }
         out.push_str("# HELP monaca_http_requests_total HTTP responses by tenant, endpoint, method and status.\n");
         out.push_str("# TYPE monaca_http_requests_total counter\n");

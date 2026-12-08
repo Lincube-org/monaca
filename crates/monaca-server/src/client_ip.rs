@@ -12,8 +12,8 @@
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 
-use axum::extract::{ConnectInfo, State};
 use axum::extract::FromRequestParts;
+use axum::extract::{ConnectInfo, State};
 use axum::http::request::Parts;
 
 use crate::config::{TrustedProxy, unmap};

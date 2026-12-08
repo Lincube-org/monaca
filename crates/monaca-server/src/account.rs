@@ -269,11 +269,7 @@ pub async fn export_account_data(
         },
     });
 
-    let mut response = (
-        StatusCode::OK,
-        Json(document),
-    )
-        .into_response();
+    let mut response = (StatusCode::OK, Json(document)).into_response();
     response.headers_mut().insert(
         header::CONTENT_DISPOSITION,
         HeaderValue::from_static("attachment; filename=\"monaca-account-export.json\""),
@@ -1564,10 +1560,7 @@ mod tests {
 
         // Somebody else acted, and I was the subject — the case a client must not misreport as my
         // own action.
-        let done_to_me = reference_row(
-            json!([{ "type": "account", "id": admin }]),
-            Some(&me),
-        );
+        let done_to_me = reference_row(json!([{ "type": "account", "id": admin }]), Some(&me));
         let value = audit_reference_json(&done_to_me, &me);
         assert_eq!(value["capacity"]["actor"], false);
         assert_eq!(value["capacity"]["subject"], true);

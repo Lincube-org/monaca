@@ -5516,11 +5516,11 @@ impl Store {
                 SET tls_client_cert_sha256 = $2, token_auth_method = $3
               WHERE id = $1",
         )
-            .bind(id)
-            .bind(fingerprint)
-            .bind(method)
-            .execute(&pool)
-            .await?;
+        .bind(id)
+        .bind(fingerprint)
+        .bind(method)
+        .execute(&pool)
+        .await?;
         Ok(())
     }
 
@@ -5794,7 +5794,8 @@ impl Store {
     }
 
     /// Refuse a pending user code.
-    pub async fn deny_device_authorization(        &self,
+    pub async fn deny_device_authorization(
+        &self,
         tenant: &TenantRow,
         user_code: &str,
         now: OffsetDateTime,
@@ -6773,16 +6774,17 @@ impl Store {
             .execute(&mut *tx)
             .await?;
         for uri in redirect_uris {
-            sqlx::query("INSERT INTO tenant.redirect_uris (client_id, redirect_uri) VALUES ($1,$2)")
-                .bind(row.id)
-                .bind(uri)
-                .execute(&mut *tx)
-                .await?;
+            sqlx::query(
+                "INSERT INTO tenant.redirect_uris (client_id, redirect_uri) VALUES ($1,$2)",
+            )
+            .bind(row.id)
+            .bind(uri)
+            .execute(&mut *tx)
+            .await?;
         }
         tx.commit().await?;
         Ok(row)
     }
-
 
     /// Merge `absorbed` into `survivor` on the tenant side (R3-06).
     ///
@@ -6843,18 +6845,18 @@ impl Store {
         .fetch_optional(&mut *tx)
         .await?;
         if let Some((kind, value)) = collision {
-            return Ok(Err(MergeRefusal::IdentifierCollision(format!("{kind}:{value}"))));
+            return Ok(Err(MergeRefusal::IdentifierCollision(format!(
+                "{kind}:{value}"
+            ))));
         }
         // A person has **one** password. Moving the absorbed account's password credential would
         // leave the survivor with two, and a sign-in that picks the other one rejects the password
         // the person actually uses. Other credential kinds (passkeys, social identities) move: they
         // are additional doors into the same person, not a second password.
-        sqlx::query(
-            "DELETE FROM tenant.credentials WHERE account_id = $1 AND kind = 'password'",
-        )
-        .bind(absorbed)
-        .execute(&mut *tx)
-        .await?;
+        sqlx::query("DELETE FROM tenant.credentials WHERE account_id = $1 AND kind = 'password'")
+            .bind(absorbed)
+            .execute(&mut *tx)
+            .await?;
         for statement in [
             "UPDATE tenant.account_identifiers SET account_id = $1 WHERE account_id = $2",
             "UPDATE tenant.credentials SET account_id = $1 WHERE account_id = $2",
@@ -7954,13 +7956,11 @@ impl Store {
     pub async fn delegation_nodes(
         conn: &mut PgConnection,
     ) -> Result<Vec<(Uuid, String, String)>, StoreError> {
-        Ok(
-            sqlx::query_as::<_, (Uuid, String, String)>(
-                "SELECT id, name, state FROM agents ORDER BY name",
-            )
-            .fetch_all(&mut *conn)
-            .await?,
+        Ok(sqlx::query_as::<_, (Uuid, String, String)>(
+            "SELECT id, name, state FROM agents ORDER BY name",
         )
+        .fetch_all(&mut *conn)
+        .await?)
     }
 
     /// The delegation edges: `parent` is null when the account delegated straight to the agent.
@@ -7998,13 +7998,11 @@ impl Store {
     pub async fn audit_chain_position(
         conn: &mut PgConnection,
     ) -> Result<Option<(i64, Vec<u8>)>, StoreError> {
-        Ok(
-            sqlx::query_as::<_, (i64, Vec<u8>)>(
-                "SELECT seq, hash FROM audit_events ORDER BY seq DESC LIMIT 1",
-            )
-            .fetch_optional(&mut *conn)
-            .await?,
+        Ok(sqlx::query_as::<_, (i64, Vec<u8>)>(
+            "SELECT seq, hash FROM audit_events ORDER BY seq DESC LIMIT 1",
         )
+        .fetch_optional(&mut *conn)
+        .await?)
     }
 
     /// Record a checkpoint. Nothing updates an existing one: a checkpoint is a statement about a
@@ -8846,13 +8844,12 @@ impl Store {
         key_id: &str,
     ) -> Result<bool, StoreError> {
         let pool = self.tenant_pool(&tenant.db_name).await?;
-        let affected = sqlx::query(
-            "DELETE FROM tenant.api_keys WHERE key_id = $1 AND revoked_at IS NOT NULL",
-        )
-        .bind(key_id)
-        .execute(&pool)
-        .await?
-        .rows_affected();
+        let affected =
+            sqlx::query("DELETE FROM tenant.api_keys WHERE key_id = $1 AND revoked_at IS NOT NULL")
+                .bind(key_id)
+                .execute(&pool)
+                .await?
+                .rows_affected();
         Ok(affected > 0)
     }
 
@@ -9194,7 +9191,11 @@ impl Store {
     }
 
     /// Every group in one organisation, by name.
-    pub async fn groups(&self, tenant: &TenantRow, org: &OrgRow) -> Result<Vec<GroupRow>, StoreError> {
+    pub async fn groups(
+        &self,
+        tenant: &TenantRow,
+        org: &OrgRow,
+    ) -> Result<Vec<GroupRow>, StoreError> {
         let mut tx = self.begin_org(&org.ctx(tenant)).await?;
         let rows = sqlx::query_as::<_, GroupRow>(
             "SELECT id, name, display_name, created_at FROM groups ORDER BY name",
@@ -9293,11 +9294,12 @@ impl Store {
         account_id: Uuid,
     ) -> Result<bool, StoreError> {
         let mut tx = self.begin_org(&org.ctx(tenant)).await?;
-        let result = sqlx::query("DELETE FROM group_members WHERE group_id = $1 AND account_id = $2")
-            .bind(group_id)
-            .bind(account_id)
-            .execute(&mut *tx)
-            .await?;
+        let result =
+            sqlx::query("DELETE FROM group_members WHERE group_id = $1 AND account_id = $2")
+                .bind(group_id)
+                .bind(account_id)
+                .execute(&mut *tx)
+                .await?;
         tx.commit().await?;
         Ok(result.rows_affected() > 0)
     }

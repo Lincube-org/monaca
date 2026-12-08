@@ -138,7 +138,13 @@ pub async fn create_client(
     headers: HeaderMap,
     Json(body): Json<CreateClientBody>,
 ) -> Result<Response, ApiError> {
-    let (tenant, admin) = authorize_admin_family(&state, &headers, ManagementAccess::Write, ManagementFamily::Clients).await?;
+    let (tenant, admin) = authorize_admin_family(
+        &state,
+        &headers,
+        ManagementAccess::Write,
+        ManagementFamily::Clients,
+    )
+    .await?;
 
     let client_id = body.client_id.trim();
     if !valid_client_id(client_id) {
@@ -159,7 +165,13 @@ pub async fn create_client(
         "confidential" if body.token_auth_method.as_deref() == Some("tls_client_auth") => {
             // RFC 8705: the certificate is the credential, so there is no secret. Registering one
             // would give the client two ways in, and the weaker one would become the way in.
-            if body.tls_client_cert_sha256.as_deref().unwrap_or("").trim().is_empty() {
+            if body
+                .tls_client_cert_sha256
+                .as_deref()
+                .unwrap_or("")
+                .trim()
+                .is_empty()
+            {
                 return Err(ApiError::problem(
                     kinds::INVALID_REQUEST,
                     "a tls_client_auth client must be registered with tls_client_cert_sha256",
@@ -229,7 +241,10 @@ pub async fn create_client(
         .map(str::trim)
         .filter(|pin| !pin.is_empty())
     {
-        state.store.set_client_tls_cert(&tenant, row.id, Some(pin)).await?;
+        state
+            .store
+            .set_client_tls_cert(&tenant, row.id, Some(pin))
+            .await?;
     }
 
     // R1-04. Written after the row exists because the endpoint is keyed by the client's row id:
@@ -287,7 +302,13 @@ pub async fn list_clients(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
 ) -> Result<Json<ClientList>, ApiError> {
-    let (tenant, _) = authorize_admin_family(&state, &headers, ManagementAccess::Read, ManagementFamily::Clients).await?;
+    let (tenant, _) = authorize_admin_family(
+        &state,
+        &headers,
+        ManagementAccess::Read,
+        ManagementFamily::Clients,
+    )
+    .await?;
     let rows = state.store.clients(&tenant).await?;
     let mut items = Vec::with_capacity(rows.len());
     for row in &rows {
@@ -320,7 +341,13 @@ pub async fn get_client(
     headers: HeaderMap,
     Path(client): Path<String>,
 ) -> Result<Json<ClientView>, ApiError> {
-    let (tenant, _) = authorize_admin_family(&state, &headers, ManagementAccess::Read, ManagementFamily::Clients).await?;
+    let (tenant, _) = authorize_admin_family(
+        &state,
+        &headers,
+        ManagementAccess::Read,
+        ManagementFamily::Clients,
+    )
+    .await?;
     let row = load_client(&state, &tenant, &client).await?;
     let (redirect_uris, post_logout, backchannel) = registered_uris(&state, &tenant, &row).await?;
     Ok(Json(client_json(
@@ -351,7 +378,13 @@ pub async fn update_client(
     Path(client): Path<String>,
     Json(body): Json<UpdateClientBody>,
 ) -> Result<Json<ClientView>, ApiError> {
-    let (tenant, admin) = authorize_admin_family(&state, &headers, ManagementAccess::Write, ManagementFamily::Clients).await?;
+    let (tenant, admin) = authorize_admin_family(
+        &state,
+        &headers,
+        ManagementAccess::Write,
+        ManagementFamily::Clients,
+    )
+    .await?;
     let row = load_client(&state, &tenant, &client).await?;
 
     // The certificate pin is applied on its own rather than threaded through the wide update
@@ -498,7 +531,13 @@ pub async fn rotate_client_secret(
     headers: HeaderMap,
     Path(client): Path<String>,
 ) -> Result<Json<ClientSecretView>, ApiError> {
-    let (tenant, admin) = authorize_admin_family(&state, &headers, ManagementAccess::Write, ManagementFamily::Clients).await?;
+    let (tenant, admin) = authorize_admin_family(
+        &state,
+        &headers,
+        ManagementAccess::Write,
+        ManagementFamily::Clients,
+    )
+    .await?;
     let row = load_client(&state, &tenant, &client).await?;
     if !row.secret_hash.is_some() {
         return Err(ApiError::problem(
@@ -545,7 +584,13 @@ pub async fn delete_client(
     headers: HeaderMap,
     Path(client): Path<String>,
 ) -> Result<StatusCode, ApiError> {
-    let (tenant, admin) = authorize_admin_family(&state, &headers, ManagementAccess::Write, ManagementFamily::Clients).await?;
+    let (tenant, admin) = authorize_admin_family(
+        &state,
+        &headers,
+        ManagementAccess::Write,
+        ManagementFamily::Clients,
+    )
+    .await?;
     let row = load_client(&state, &tenant, &client).await?;
     if !state.store.delete_client(&tenant, row.id).await? {
         return Err(ApiError::not_found("client"));
@@ -595,7 +640,10 @@ async fn registered_uris(
 ) -> Result<(Vec<String>, Vec<String>, Option<String>), ApiError> {
     let redirect_uris = state.store.client_redirect_uris(tenant, row.id).await?;
     let post_logout = state.store.client_post_logout_uris(tenant, row.id).await?;
-    let backchannel = state.store.client_backchannel_logout(tenant, row.id).await?;
+    let backchannel = state
+        .store
+        .client_backchannel_logout(tenant, row.id)
+        .await?;
     Ok((redirect_uris, post_logout, backchannel))
 }
 

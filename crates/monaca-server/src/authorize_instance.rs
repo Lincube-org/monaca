@@ -10,10 +10,10 @@
 
 use std::sync::Arc;
 
+use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::HeaderMap;
 use axum::response::{IntoResponse, Response};
-use axum::Json;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -57,8 +57,10 @@ pub async fn upsert_instance_policy(
         .store
         .upsert_instance_policy(&tenant, &body.resource_type, &body.action, &body.policy)
         .await?;
-    Ok(Json(json!({"resource_type": body.resource_type, "action": body.action, "stored": true}))
-        .into_response())
+    Ok(
+        Json(json!({"resource_type": body.resource_type, "action": body.action, "stored": true}))
+            .into_response(),
+    )
 }
 
 /// `DELETE /v1/instance-policies/{resource_type}/{action}`.

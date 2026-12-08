@@ -569,7 +569,11 @@ pub async fn delete_domain(
             ),
         ));
     }
-    if !state.store.delete_tenant_domain(tenant.tenant_id(), &host).await? {
+    if !state
+        .store
+        .delete_tenant_domain(tenant.tenant_id(), &host)
+        .await?
+    {
         return Err(ApiError::not_found("custom domain"));
     }
     state.refresh_domain_routes().await?;

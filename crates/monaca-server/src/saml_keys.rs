@@ -83,7 +83,11 @@ fn looks_like_pem(pem: &str, header: &str) -> bool {
     let Some(body_end) = rest.find(&end) else {
         return false;
     };
-    rest[..body_end].chars().filter(|c| !c.is_whitespace()).count() >= 64
+    rest[..body_end]
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .count()
+        >= 64
 }
 
 /// `PUT /v1/saml/sp-key` — register the key this SP signs AuthnRequests with.
@@ -110,8 +114,11 @@ pub async fn put_sp_key(
     // first. An administrator who uploads a new key before registering it at the IdP can still
     // roll back by uploading the old pair again.
     let _ = state.store.retire_saml_sp_key(&tenant).await?;
-    let sealed = seal(&state.tenant_dek(&tenant)?, body.private_key_pem.trim().as_bytes())
-        .map_err(ApiError::internal)?;
+    let sealed = seal(
+        &state.tenant_dek(&tenant)?,
+        body.private_key_pem.trim().as_bytes(),
+    )
+    .map_err(ApiError::internal)?;
     let id = Uuid::now_v7();
     state
         .store

@@ -530,11 +530,7 @@ const SURFACE: &[(&str, &[&str], &str)] = &[
         &["get"],
         "SCIM resource types",
     ),
-    (
-        "/t/{tenant}/scim/v2/Schemas",
-        &["get"],
-        "SCIM schemas",
-    ),
+    ("/t/{tenant}/scim/v2/Schemas", &["get"], "SCIM schemas"),
     (
         "/t/{tenant}/scim/v2/Users",
         &["get", "post"],
@@ -861,7 +857,11 @@ const SURFACE: &[(&str, &[&str], &str)] = &[
         "Delivery queue counts and stuck messages",
     ),
     ("/v1/audit", &["get"], "Tenant audit events"),
-    ("/v1/audit/verify", &["get"], "Verify the tenant audit chain"),
+    (
+        "/v1/audit/verify",
+        &["get"],
+        "Verify the tenant audit chain",
+    ),
     (
         "/v1/audit/export",
         &["get"],
@@ -1384,17 +1384,16 @@ pub fn account_routes() -> Router<Arc<AppState>> {
             "/t/{tenant}/scim/v2/ResourceTypes",
             get(crate::scim::get_resource_types),
         )
-        .route(
-            "/t/{tenant}/scim/v2/Schemas",
-            get(crate::scim::get_schemas),
-        )
+        .route("/t/{tenant}/scim/v2/Schemas", get(crate::scim::get_schemas))
         .route(
             "/t/{tenant}/scim/v2/Users",
             get(crate::scim::list_users).post(crate::scim::create_user),
         )
         .route(
             "/t/{tenant}/scim/v2/Users/{id}",
-            get(crate::scim::get_user).patch(crate::scim::patch_user).delete(crate::scim::delete_user),
+            get(crate::scim::get_user)
+                .patch(crate::scim::patch_user)
+                .delete(crate::scim::delete_user),
         )
         .route(
             "/t/{tenant}/scim/v2/Groups",

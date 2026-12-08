@@ -15,11 +15,11 @@
 
 use std::sync::Arc;
 
+use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
-use axum::Json;
-use monaca_types::TypedId;
 use axum::response::{IntoResponse, Response};
+use monaca_types::TypedId;
 use serde_json::{Value, json};
 
 use crate::error::ApiError;
@@ -238,7 +238,10 @@ mod message_tests {
         let doc = error_document(409, "userName already exists", Some("uniqueness"));
         assert_eq!(doc["status"], "409");
         assert_eq!(doc["scimType"], "uniqueness");
-        assert_eq!(doc["schemas"][0], "urn:ietf:params:scim:api:messages:2.0:Error");
+        assert_eq!(
+            doc["schemas"][0],
+            "urn:ietf:params:scim:api:messages:2.0:Error"
+        );
     }
 
     #[test]
@@ -288,7 +291,10 @@ async fn require_tenant(state: &Arc<AppState>, slug: &str) -> Result<(), ApiErro
     summary = "SCIM service provider configuration",
     responses((status = 200, description = "The capabilities this SCIM service supports.", body = serde_json::Value))
 )]
-pub async fn get_service_provider_config(State(state): State<Arc<AppState>>, Path(slug): Path<String>) -> Result<Response, ApiError> {
+pub async fn get_service_provider_config(
+    State(state): State<Arc<AppState>>,
+    Path(slug): Path<String>,
+) -> Result<Response, ApiError> {
     require_tenant(&state, &slug).await?;
     Ok(axum::Json(service_provider_config()).into_response())
 }
@@ -301,7 +307,10 @@ pub async fn get_service_provider_config(State(state): State<Arc<AppState>>, Pat
     summary = "SCIM resource types",
     responses((status = 200, description = "The resource types this service exposes.", body = serde_json::Value))
 )]
-pub async fn get_resource_types(State(state): State<Arc<AppState>>, Path(slug): Path<String>) -> Result<Response, ApiError> {
+pub async fn get_resource_types(
+    State(state): State<Arc<AppState>>,
+    Path(slug): Path<String>,
+) -> Result<Response, ApiError> {
     require_tenant(&state, &slug).await?;
     Ok(axum::Json(resource_types()).into_response())
 }
@@ -314,7 +323,10 @@ pub async fn get_resource_types(State(state): State<Arc<AppState>>, Path(slug): 
     summary = "SCIM schemas",
     responses((status = 200, description = "The schemas this service implements.", body = serde_json::Value))
 )]
-pub async fn get_schemas(State(state): State<Arc<AppState>>, Path(slug): Path<String>) -> Result<Response, ApiError> {
+pub async fn get_schemas(
+    State(state): State<Arc<AppState>>,
+    Path(slug): Path<String>,
+) -> Result<Response, ApiError> {
     require_tenant(&state, &slug).await?;
     Ok(axum::Json(schemas()).into_response())
 }
@@ -346,14 +358,37 @@ pub struct ScimInputError {
 /// Attributes a client may send that Monaca does not model. Accepted and dropped: an IdP sends its
 /// whole user object, and a 400 on `name.givenName` breaks a sync that is otherwise correct.
 const IGNORED_USER_ATTRIBUTES: &[&str] = &[
-    "name", "nickName", "profileUrl", "title", "userType", "preferredLanguage", "locale",
-    "timezone", "photos", "addresses", "phoneNumbers", "emails", "ims", "roles", "entitlements",
-    "x509Certificates", "password", "groups", "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User",
+    "name",
+    "nickName",
+    "profileUrl",
+    "title",
+    "userType",
+    "preferredLanguage",
+    "locale",
+    "timezone",
+    "photos",
+    "addresses",
+    "phoneNumbers",
+    "emails",
+    "ims",
+    "roles",
+    "entitlements",
+    "x509Certificates",
+    "password",
+    "groups",
+    "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User",
 ];
 
 /// Attributes that carry meaning and must be understood.
-const MODELLED_USER_ATTRIBUTES: &[&str] =
-    &["schemas", "id", "userName", "externalId", "displayName", "active", "meta"];
+const MODELLED_USER_ATTRIBUTES: &[&str] = &[
+    "schemas",
+    "id",
+    "userName",
+    "externalId",
+    "displayName",
+    "active",
+    "meta",
+];
 
 /// Parse a SCIM `User` body (ADR-0007 §3).
 ///
@@ -374,12 +409,14 @@ pub fn parse_user_create(body: &Value) -> Result<ScimUserInput, ScimInputError> 
             });
         }
     }
-    let user_name = object.get("userName").and_then(Value::as_str).map(str::trim).ok_or_else(
-        || ScimInputError {
+    let user_name = object
+        .get("userName")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .ok_or_else(|| ScimInputError {
             scim_type: "invalidValue",
             detail: "userName is required".into(),
-        },
-    )?;
+        })?;
     if user_name.is_empty() {
         return Err(ScimInputError {
             scim_type: "invalidValue",
@@ -451,7 +488,8 @@ mod user_input_tests {
 
     #[test]
     fn active_must_be_a_boolean() {
-        let error = parse_user_create(&json!({"userName": "a", "active": "false"})).expect_err("refused");
+        let error =
+            parse_user_create(&json!({"userName": "a", "active": "false"})).expect_err("refused");
         assert_eq!(error.scim_type, "invalidValue");
     }
 
@@ -586,9 +624,8 @@ pub async fn create_user(
             "this key does not belong to that tenant",
         ));
     }
-    let input = parse_user_create(&body).map_err(|error| {
-        ApiError::problem(crate::error::kinds::INVALID_REQUEST, error.detail)
-    })?;
+    let input = parse_user_create(&body)
+        .map_err(|error| ApiError::problem(crate::error::kinds::INVALID_REQUEST, error.detail))?;
     let account = state
         .store
         .create_account(
@@ -847,7 +884,12 @@ pub async fn get_scim_group(
     let member_ids = state.store.group_members(&tenant, &org, group.id).await?;
     let members: Vec<(String, String)> = member_ids
         .into_iter()
-        .map(|account| (monaca_types::AccountId::from_uuid(account).to_typed_string(), String::new()))
+        .map(|account| {
+            (
+                monaca_types::AccountId::from_uuid(account).to_typed_string(),
+                String::new(),
+            )
+        })
         .collect();
     Ok(axum::Json(group_resource(
         &monaca_types::GroupId::from_uuid(group.id).to_typed_string(),
@@ -885,7 +927,10 @@ pub async fn patch_scim_group(
             )
         })?;
     for operation in operations {
-        let op = operation.get("op").and_then(Value::as_str).unwrap_or_default();
+        let op = operation
+            .get("op")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
         if op != "add" && op != "remove" && op != "replace" {
             return Err(ApiError::problem(
                 crate::error::kinds::INVALID_REQUEST,
@@ -904,12 +949,12 @@ pub async fn patch_scim_group(
             ));
         }
         for member in members {
-            let raw = member
-                .get("value")
-                .and_then(Value::as_str)
-                .ok_or_else(|| {
-                    ApiError::problem(crate::error::kinds::INVALID_REQUEST, "each member needs a `value`")
-                })?;
+            let raw = member.get("value").and_then(Value::as_str).ok_or_else(|| {
+                ApiError::problem(
+                    crate::error::kinds::INVALID_REQUEST,
+                    "each member needs a `value`",
+                )
+            })?;
             let account = monaca_types::AccountId::parse(raw).map_err(|_| {
                 ApiError::problem(crate::error::kinds::INVALID_REQUEST, "not an account id")
             })?;
@@ -940,7 +985,12 @@ pub async fn patch_scim_group(
     let member_ids = state.store.group_members(&tenant, &org, group.id).await?;
     let members: Vec<(String, String)> = member_ids
         .into_iter()
-        .map(|account| (monaca_types::AccountId::from_uuid(account).to_typed_string(), String::new()))
+        .map(|account| {
+            (
+                monaca_types::AccountId::from_uuid(account).to_typed_string(),
+                String::new(),
+            )
+        })
         .collect();
     Ok(axum::Json(group_resource(
         &monaca_types::GroupId::from_uuid(group.id).to_typed_string(),
@@ -1024,7 +1074,11 @@ pub async fn delete_scim_group(
 ) -> Result<Response, ApiError> {
     let (tenant, org) = scim_org(&state, &headers, &slug).await?;
     let group = monaca_types::GroupId::parse(&id).map_err(|_| ApiError::not_found("group"))?;
-    if !state.store.delete_group(&tenant, &org, group.uuid()).await? {
+    if !state
+        .store
+        .delete_group(&tenant, &org, group.uuid())
+        .await?
+    {
         return Err(ApiError::not_found("group"));
     }
     Ok(StatusCode::NO_CONTENT.into_response())
@@ -1056,8 +1110,8 @@ pub async fn patch_user(
     Json(body): Json<Value>,
 ) -> Result<Response, ApiError> {
     let (tenant, _admin) = scim_admin(&state, &headers, &slug).await?;
-    let account_id = monaca_types::AccountId::parse(&id)
-        .map_err(|_| ApiError::not_found("user"))?;
+    let account_id =
+        monaca_types::AccountId::parse(&id).map_err(|_| ApiError::not_found("user"))?;
     let active = active_from_patch(&body).ok_or_else(|| {
         ApiError::problem(
             crate::error::kinds::INVALID_REQUEST,
@@ -1117,8 +1171,8 @@ pub async fn get_user(
     Path((slug, id)): Path<(String, String)>,
 ) -> Result<axum::Json<Value>, ApiError> {
     let (tenant, _admin) = scim_admin(&state, &headers, &slug).await?;
-    let account_id = monaca_types::AccountId::parse(&id)
-        .map_err(|_| ApiError::not_found("user"))?;
+    let account_id =
+        monaca_types::AccountId::parse(&id).map_err(|_| ApiError::not_found("user"))?;
     let account = state
         .store
         .account_by_id(&tenant, account_id)
@@ -1138,13 +1192,16 @@ fn active_from_patch(body: &Value) -> Option<bool> {
     if let Some(value) = body.get("active").and_then(Value::as_bool) {
         return Some(value);
     }
-    body.get("Operations")?.as_array()?.iter().find_map(|operation| {
-        let path = operation.get("path").and_then(Value::as_str)?;
-        if !path.eq_ignore_ascii_case("active") {
-            return None;
-        }
-        operation.get("value")?.as_bool()
-    })
+    body.get("Operations")?
+        .as_array()?
+        .iter()
+        .find_map(|operation| {
+            let path = operation.get("path").and_then(Value::as_str)?;
+            if !path.eq_ignore_ascii_case("active") {
+                return None;
+            }
+            operation.get("value")?.as_bool()
+        })
 }
 
 /// `DELETE /t/{tenant}/scim/v2/Users/{id}` — deactivation, not deletion.
@@ -1169,7 +1226,8 @@ pub async fn delete_user(
     Path((slug, id)): Path<(String, String)>,
 ) -> Result<Response, ApiError> {
     let (tenant, _admin) = scim_admin(&state, &headers, &slug).await?;
-    let account_id = monaca_types::AccountId::parse(&id).map_err(|_| ApiError::not_found("user"))?;
+    let account_id =
+        monaca_types::AccountId::parse(&id).map_err(|_| ApiError::not_found("user"))?;
     let existing = state
         .store
         .account_by_id(&tenant, account_id)
@@ -1236,8 +1294,14 @@ mod filter_and_patch_tests {
 
     #[test]
     fn a_plain_active_body_is_read() {
-        assert_eq!(active_from_patch(&serde_json::json!({"active": false})), Some(false));
-        assert_eq!(active_from_patch(&serde_json::json!({"active": true})), Some(true));
+        assert_eq!(
+            active_from_patch(&serde_json::json!({"active": false})),
+            Some(false)
+        );
+        assert_eq!(
+            active_from_patch(&serde_json::json!({"active": true})),
+            Some(true)
+        );
     }
 
     #[test]
@@ -1279,8 +1343,14 @@ pub struct ScimGroupInput {
 const IGNORED_GROUP_ATTRIBUTES: &[&str] = &["externalId", "meta", "members.display"];
 
 /// Attributes that carry meaning.
-const MODELLED_GROUP_ATTRIBUTES: &[&str] =
-    &["schemas", "id", "displayName", "members", "meta", "externalId"];
+const MODELLED_GROUP_ATTRIBUTES: &[&str] = &[
+    "schemas",
+    "id",
+    "displayName",
+    "members",
+    "meta",
+    "externalId",
+];
 
 /// Parse a SCIM `Group` body.
 ///
@@ -1312,34 +1382,35 @@ pub fn parse_group_create(body: &Value) -> Result<ScimGroupInput, ScimInputError
             detail: "displayName is required".into(),
         })?
         .to_owned();
-    let member_ids = match object.get("members") {
-        None | Some(Value::Null) => None,
-        Some(Value::Array(entries)) => {
-            let mut ids = Vec::with_capacity(entries.len());
-            for entry in entries {
-                let value = entry.get("value").and_then(Value::as_str).ok_or_else(|| {
-                    ScimInputError {
-                        scim_type: "invalidValue",
-                        detail: "every member needs a `value`".into(),
+    let member_ids =
+        match object.get("members") {
+            None | Some(Value::Null) => None,
+            Some(Value::Array(entries)) => {
+                let mut ids = Vec::with_capacity(entries.len());
+                for entry in entries {
+                    let value = entry.get("value").and_then(Value::as_str).ok_or_else(|| {
+                        ScimInputError {
+                            scim_type: "invalidValue",
+                            detail: "every member needs a `value`".into(),
+                        }
+                    })?;
+                    if value.trim().is_empty() {
+                        return Err(ScimInputError {
+                            scim_type: "invalidValue",
+                            detail: "a member `value` must not be empty".into(),
+                        });
                     }
-                })?;
-                if value.trim().is_empty() {
-                    return Err(ScimInputError {
-                        scim_type: "invalidValue",
-                        detail: "a member `value` must not be empty".into(),
-                    });
+                    ids.push(value.trim().to_owned());
                 }
-                ids.push(value.trim().to_owned());
+                Some(ids)
             }
-            Some(ids)
-        }
-        Some(_) => {
-            return Err(ScimInputError {
-                scim_type: "invalidValue",
-                detail: "members must be an array".into(),
-            });
-        }
-    };
+            Some(_) => {
+                return Err(ScimInputError {
+                    scim_type: "invalidValue",
+                    detail: "members must be an array".into(),
+                });
+            }
+        };
     Ok(ScimGroupInput {
         display_name,
         member_ids,
@@ -1397,7 +1468,10 @@ mod group_mapping_tests {
             "members": [{"value": "acc_1", "display": "A"}, {"value": "acc_2"}]
         }))
         .expect("parses");
-        assert_eq!(parsed.member_ids, Some(vec!["acc_1".to_owned(), "acc_2".to_owned()]));
+        assert_eq!(
+            parsed.member_ids,
+            Some(vec!["acc_1".to_owned(), "acc_2".to_owned()])
+        );
     }
 
     /// A member with no `value` must be refused, not skipped: skipping silently produces a group

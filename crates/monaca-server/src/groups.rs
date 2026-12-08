@@ -72,7 +72,14 @@ async fn org_for_admin(
     state: &Arc<AppState>,
     headers: &HeaderMap,
     slug: &str,
-) -> Result<(monaca_store::TenantRow, monaca_store::OrgRow, crate::management::AdminPrincipal), ApiError> {
+) -> Result<
+    (
+        monaca_store::TenantRow,
+        monaca_store::OrgRow,
+        crate::management::AdminPrincipal,
+    ),
+    ApiError,
+> {
     let (tenant, admin) = authorize_admin_full(state, headers).await?;
     let org = state.store.org_by_slug(&tenant, slug).await?;
     Ok((tenant, org, admin))
@@ -204,7 +211,15 @@ pub async fn delete_group(
     if !state.store.delete_group(&tenant, &org, id).await? {
         return Err(ApiError::not_found("group"));
     }
-    audit_group(&state, &tenant, &org, &admin, "group.deleted", json!({ "group_id": group })).await;
+    audit_group(
+        &state,
+        &tenant,
+        &org,
+        &admin,
+        "group.deleted",
+        json!({ "group_id": group }),
+    )
+    .await;
     Ok(StatusCode::NO_CONTENT)
 }
 

@@ -305,7 +305,7 @@ pub fn validate_definition(
             // An empty set permits nothing. It is far more likely to be a mistake than an
             // intention, and a field no account can ever satisfy is not a useful definition.
             return Err(String::from(
-                "allowed_values must not be empty; omit it to accept any value"
+                "allowed_values must not be empty; omit it to accept any value",
             ));
         }
         if allowed.len() > MAX_ALLOWED_VALUES {
@@ -751,12 +751,7 @@ pub async fn get_account_values(
 ) -> Result<Json<AccountFieldList>, ApiError> {
     let (tenant, _admin) = authorize_admin_read(&state, &headers).await?;
     let account = parse_account(&id)?;
-    if state
-        .store
-        .account_by_id(&tenant, account)
-        .await?
-        .is_none()
-    {
+    if state.store.account_by_id(&tenant, account).await?.is_none() {
         return Err(ApiError::not_found("account"));
     }
     let rows = state
@@ -803,12 +798,7 @@ pub async fn put_account_values(
 ) -> Result<Response, ApiError> {
     let (tenant, admin) = authorize_admin(&state, &headers).await?;
     let account = parse_account(&id)?;
-    if state
-        .store
-        .account_by_id(&tenant, account)
-        .await?
-        .is_none()
-    {
+    if state.store.account_by_id(&tenant, account).await?.is_none() {
         return Err(ApiError::not_found("account"));
     }
     let document = document_from_json(body.values.as_ref().unwrap_or(&Value::Null))?;
@@ -992,10 +982,11 @@ pub async fn prepare_attributes(
     let rows = state.store.custom_field_definitions(tenant).await?;
     let definitions: Vec<DefinitionView> = rows.iter().map(definition_view).collect();
     match validate_values(&definitions, &values) {
-        Ok(()) => Ok(values
-            .into_iter()
-            .collect()),
-        Err(errors) => Err(ApiError::problem(kinds::INVALID_REQUEST, summarise(&errors))),
+        Ok(()) => Ok(values.into_iter().collect()),
+        Err(errors) => Err(ApiError::problem(
+            kinds::INVALID_REQUEST,
+            summarise(&errors),
+        )),
     }
 }
 
@@ -1138,7 +1129,9 @@ mod tests {
     #[test]
     fn a_missing_required_field_is_refused_and_a_present_one_is_not() {
         let defs = vec![definition("employee_id", "text", true, None, None)];
-        let missing = validate_values(&defs, &BTreeMap::new()).err().unwrap_or_default();
+        let missing = validate_values(&defs, &BTreeMap::new())
+            .err()
+            .unwrap_or_default();
         assert_eq!(missing.len(), 1);
         assert_eq!(missing[0].code, "missing_required_field");
         let present = document(vec![("employee_id", Value::String(String::from("E-1")))]);
@@ -1160,7 +1153,11 @@ mod tests {
             ("cost_centre", Value::from(42)),
         ]);
         let errors = validate_values(&defs, &values).err().unwrap_or_default();
-        assert_eq!(errors.len(), 3, "two bad values plus one missing required field");
+        assert_eq!(
+            errors.len(),
+            3,
+            "two bad values plus one missing required field"
+        );
         assert!(errors.iter().any(|error| error.field == "department"));
         assert!(errors.iter().any(|error| error.field == "unknown_key"));
         assert!(errors.iter().any(|error| error.field == "employee_id"));

@@ -289,7 +289,9 @@ pub(crate) fn plan_import(
                 row_number,
                 Some(email),
                 "duplicate_email",
-                format!("this address is also on row {first}; a batch cannot name one account twice"),
+                format!(
+                    "this address is also on row {first}; a batch cannot name one account twice"
+                ),
             ));
             continue;
         }
@@ -732,7 +734,12 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    fn row(email: &str, display_name: &str, username: Option<&str>, locale: Option<&str>) -> ImportRow {
+    fn row(
+        email: &str,
+        display_name: &str,
+        username: Option<&str>,
+        locale: Option<&str>,
+    ) -> ImportRow {
         ImportRow {
             email: email.to_owned(),
             display_name: display_name.to_owned(),
@@ -742,7 +749,12 @@ mod tests {
         }
     }
 
-    fn existing(email: &str, display_name: &str, username: Option<&str>, locale: Option<&str>) -> ExistingAccount {
+    fn existing(
+        email: &str,
+        display_name: &str,
+        username: Option<&str>,
+        locale: Option<&str>,
+    ) -> ExistingAccount {
         ExistingAccount {
             account_id: Uuid::now_v7(),
             email_lower: email.to_lowercase(),
@@ -768,7 +780,11 @@ mod tests {
     #[test]
     fn a_row_that_describes_the_existing_account_is_unchanged_not_an_error() {
         let rows = vec![row("ada@example.com", "Ada", Some("ada"), Some("en"))];
-        let plan = plan_import(&rows, &[existing("ada@example.com", "Ada", Some("ada"), Some("en"))], &[]);
+        let plan = plan_import(
+            &rows,
+            &[existing("ada@example.com", "Ada", Some("ada"), Some("en"))],
+            &[],
+        );
         assert_eq!(plan.would_create, 0);
         assert_eq!(plan.unchanged, 1);
         assert!(plan.errors.is_empty());
@@ -778,7 +794,16 @@ mod tests {
     #[test]
     fn an_empty_field_asserts_nothing_about_an_existing_account() {
         let rows = vec![row("ada@example.com", "", None, None)];
-        let plan = plan_import(&rows, &[existing("ada@example.com", "Ada Lovelace", Some("ada"), Some("en"))], &[]);
+        let plan = plan_import(
+            &rows,
+            &[existing(
+                "ada@example.com",
+                "Ada Lovelace",
+                Some("ada"),
+                Some("en"),
+            )],
+            &[],
+        );
         assert_eq!(plan.unchanged, 1);
         assert!(plan.errors.is_empty());
     }
@@ -786,7 +811,11 @@ mod tests {
     #[test]
     fn a_row_with_a_different_display_name_conflicts_with_the_existing_account() {
         let rows = vec![row("ada@example.com", "Ada L.", None, None)];
-        let plan = plan_import(&rows, &[existing("ada@example.com", "Ada Lovelace", None, None)], &[]);
+        let plan = plan_import(
+            &rows,
+            &[existing("ada@example.com", "Ada Lovelace", None, None)],
+            &[],
+        );
         assert_eq!(plan.would_create, 0);
         assert_eq!(plan.errors.len(), 1);
         assert_eq!(plan.errors[0].code, "account_conflict");
@@ -821,8 +850,14 @@ mod tests {
     #[test]
     fn the_quota_refusal_names_used_would_add_and_limit() {
         let detail = quota_refusal_detail(9, 3, Some(10));
-        assert!(detail.contains("9 of 10"), "the current count and the limit must be named: {detail}");
-        assert!(detail.contains("add 3"), "the batch size must be named: {detail}");
+        assert!(
+            detail.contains("9 of 10"),
+            "the current count and the limit must be named: {detail}"
+        );
+        assert!(
+            detail.contains("add 3"),
+            "the batch size must be named: {detail}"
+        );
         assert!(detail.contains("nothing was written"), "{detail}");
 
         let refusal = quota_refusal(9, 3, Some(10));
@@ -850,9 +885,15 @@ mod tests {
         let mut applied_value = serde_json::to_value(&applied).expect("serializes");
         // Only the two database facts may differ; everything that describes the plan must match.
         dry_value.as_object_mut().expect("object").remove("created");
-        applied_value.as_object_mut().expect("object").remove("created");
+        applied_value
+            .as_object_mut()
+            .expect("object")
+            .remove("created");
         dry_value.as_object_mut().expect("object").remove("dry_run");
-        applied_value.as_object_mut().expect("object").remove("dry_run");
+        applied_value
+            .as_object_mut()
+            .expect("object")
+            .remove("dry_run");
         assert_eq!(dry_value, applied_value);
     }
 

@@ -113,9 +113,9 @@ pub async fn stream_revocations(
                     // revoked". A verifier that sees this should treat its set as stale.
                     tracing::warn!(%err, "revocation stream read failed");
                     let _ = tx
-                        .send(Ok(Event::default().event("error").data(
-                            json!({ "error": "store_read_failed" }).to_string(),
-                        )))
+                        .send(Ok(Event::default()
+                            .event("error")
+                            .data(json!({ "error": "store_read_failed" }).to_string())))
                         .await;
                     tokio::time::sleep(POLL_INTERVAL).await;
                     continue;

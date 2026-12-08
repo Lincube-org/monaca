@@ -11,10 +11,10 @@ use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
-use serde::Deserialize;
-use serde_json::{Value, json};
 use monaca_audit::{AuditActorType, AuditDecision, AuditEvent, AuditSubject};
 use monaca_types::{AgentId, EventId, GrantId, TypedId as _};
+use serde::Deserialize;
+use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::error::{ApiError, kinds};
@@ -92,12 +92,10 @@ pub async fn create_workload_trust(
     }
     // Typed ids: the management API hands these out as `agt_…`/`grt_…`, so the registration has
     // to accept that form rather than a bare uuid a caller would have to strip itself.
-    let agent_id = monaca_types::AgentId::parse(body.agent_id.trim()).map_err(|_| {
-        ApiError::problem(kinds::INVALID_REQUEST, "agent_id is not an agent id")
-    })?;
-    let grant_id = monaca_types::GrantId::parse(body.grant_id.trim()).map_err(|_| {
-        ApiError::problem(kinds::INVALID_REQUEST, "grant_id is not a grant id")
-    })?;
+    let agent_id = monaca_types::AgentId::parse(body.agent_id.trim())
+        .map_err(|_| ApiError::problem(kinds::INVALID_REQUEST, "agent_id is not an agent id"))?;
+    let grant_id = monaca_types::GrantId::parse(body.grant_id.trim())
+        .map_err(|_| ApiError::problem(kinds::INVALID_REQUEST, "grant_id is not a grant id"))?;
     let row = state
         .store
         .insert_workload_trust(

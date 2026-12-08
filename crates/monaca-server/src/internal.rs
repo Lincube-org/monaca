@@ -52,7 +52,9 @@ fn check_pinned_cert(pinned: &[String], presented: Option<&str>) -> Result<(), A
     if pinned.is_empty() {
         return Ok(());
     }
-    let presented = presented.map(|value| value.trim().to_ascii_lowercase()).unwrap_or_default();
+    let presented = presented
+        .map(|value| value.trim().to_ascii_lowercase())
+        .unwrap_or_default();
     if presented.is_empty() {
         return Err(ApiError::problem(
             kinds::UNAUTHORIZED,

@@ -491,7 +491,9 @@ fn parse_search_entry(frame: &[u8]) -> Result<SearchEntry, LdapError> {
         let mut values = Vec::new();
         for (tag, value) in decode_children(parts[1].1)? {
             if tag != 0x04 {
-                return Err(LdapError::Malformed("attribute value is not an OCTET STRING"));
+                return Err(LdapError::Malformed(
+                    "attribute value is not an OCTET STRING",
+                ));
             }
             values.push(
                 String::from_utf8(value.to_vec())
@@ -602,9 +604,9 @@ fn filter_template_parts(template: &str) -> Result<(String, String, String), Lda
     if !is_attribute_description(attribute) {
         return Err(LdapError::Malformed("invalid attribute description"));
     }
-    let placeholder = value
-        .find("{email}")
-        .ok_or(LdapError::Malformed("the filter template has no {email} placeholder"))?;
+    let placeholder = value.find("{email}").ok_or(LdapError::Malformed(
+        "the filter template has no {email} placeholder",
+    ))?;
     let prefix = &value[..placeholder];
     let suffix = &value[placeholder + "{email}".len()..];
     if suffix.contains("{email}") {
@@ -630,7 +632,9 @@ fn parse_equality_filter(filter: &str) -> Result<(String, String), LdapError> {
     let inner = filter
         .strip_prefix('(')
         .and_then(|value| value.strip_suffix(')'))
-        .ok_or(LdapError::Malformed("a filter must be one parenthesised assertion"))?;
+        .ok_or(LdapError::Malformed(
+            "a filter must be one parenthesised assertion",
+        ))?;
     let (attribute, value) = inner
         .split_once('=')
         .ok_or(LdapError::Malformed("a filter must be (attribute=value)"))?;
@@ -701,7 +705,10 @@ fn is_loopback(host: &str) -> bool {
         || host == "::1"
         || host == "0:0:0:0:0:0:0:1"
         || host.strip_prefix("127.").is_some_and(|rest| {
-            !rest.is_empty() && rest.bytes().all(|byte| byte.is_ascii_digit() || byte == b'.')
+            !rest.is_empty()
+                && rest
+                    .bytes()
+                    .all(|byte| byte.is_ascii_digit() || byte == b'.')
         })
 }
 
@@ -973,11 +980,7 @@ pub async fn provision_account(
     let email = crate::protocol::normalise_email(email)?;
     let display = match crate::account::check_display_name(display_name) {
         Ok(name) => name,
-        Err(_) => email
-            .split('@')
-            .next()
-            .unwrap_or("member")
-            .to_owned(),
+        Err(_) => email.split('@').next().unwrap_or("member").to_owned(),
     };
     match state
         .store
@@ -1135,7 +1138,11 @@ pub async fn verify_password(
     let Some(domain) = email_domain(email) else {
         return Ok(LdapAuthOutcome::NotOwned);
     };
-    let Some(row) = state.store.ldap_connector_for_domain(tenant, &domain).await? else {
+    let Some(row) = state
+        .store
+        .ldap_connector_for_domain(tenant, &domain)
+        .await?
+    else {
         return Ok(LdapAuthOutcome::NotOwned);
     };
     if !row.enabled {
@@ -1171,7 +1178,11 @@ async fn audit_sign_in_failure(
     connector: &str,
     reason: &str,
 ) {
-    let Ok(org) = state.store.org_by_slug(tenant, &interaction.organization).await else {
+    let Ok(org) = state
+        .store
+        .org_by_slug(tenant, &interaction.organization)
+        .await
+    else {
         return;
     };
     let event = AuditEvent {
@@ -1230,7 +1241,9 @@ fn field_raw<'a>(body: &'a Value, name: &str) -> Option<&'a str> {
 }
 
 fn field_str<'a>(body: &'a Value, name: &str) -> Option<&'a str> {
-    field_raw(body, name).map(str::trim).filter(|value| !value.is_empty())
+    field_raw(body, name)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
 }
 
 fn field_bool(body: &Value, name: &str) -> Option<bool> {
@@ -1238,9 +1251,13 @@ fn field_bool(body: &Value, name: &str) -> Option<bool> {
 }
 
 fn field_domains(body: &Value, name: &str) -> Option<Vec<String>> {
-    body.get(name)
-        .and_then(Value::as_array)
-        .map(|items| items.iter().filter_map(Value::as_str).map(str::to_owned).collect())
+    body.get(name).and_then(Value::as_array).map(|items| {
+        items
+            .iter()
+            .filter_map(Value::as_str)
+            .map(str::to_owned)
+            .collect()
+    })
 }
 
 struct ConnectorFields {
@@ -1304,8 +1321,8 @@ fn validate_domain(raw: &str) -> Result<String, ApiError> {
 
 fn validate_connector_url(raw: &str) -> Result<String, ApiError> {
     let url = raw.trim();
-    let endpoint = parse_ldap_url(url)
-        .map_err(|why| invalid(format!("url: {}", why.describe())))?;
+    let endpoint =
+        parse_ldap_url(url).map_err(|why| invalid(format!("url: {}", why.describe())))?;
     if endpoint.scheme == "ldaps" {
         return Err(invalid(
             "ldaps:// is not available in this build: no TLS client is linked (ADR-0008 section 6). Terminate TLS in a loopback proxy and use ldap://127.0.0.1:<port>",
@@ -1468,7 +1485,11 @@ fn parse_connector_fields(
         }
         (None, None) => match existing {
             Some(row) => row.domain.clone(),
-            None => return Err(invalid("domain (or email_domains with one entry) is required")),
+            None => {
+                return Err(invalid(
+                    "domain (or email_domains with one entry) is required",
+                ));
+            }
         },
     };
 
@@ -1592,8 +1613,8 @@ pub async fn create_ldap_connector(
     let (tenant, admin) = authorize_admin(&state, &headers).await?;
     let fields = parse_connector_fields(&body, None)?;
     let password = fields.bind_password.clone().unwrap_or_default();
-    let sealed = seal(&state.tenant_dek(&tenant)?, password.as_bytes())
-        .map_err(ApiError::internal)?;
+    let sealed =
+        seal(&state.tenant_dek(&tenant)?, password.as_bytes()).map_err(ApiError::internal)?;
     let row = state
         .store
         .create_ldap_connector(
@@ -1678,8 +1699,7 @@ pub async fn update_ldap_connector(
     let fields = parse_connector_fields(&body, Some(&existing))?;
     let sealed = match fields.bind_password.as_deref() {
         Some(password) => Some(
-            seal(&state.tenant_dek(&tenant)?, password.as_bytes())
-                .map_err(ApiError::internal)?,
+            seal(&state.tenant_dek(&tenant)?, password.as_bytes()).map_err(ApiError::internal)?,
         ),
         None => None,
     };
@@ -1850,8 +1870,15 @@ pub async fn ldap_sign_in(
                 )
                 .await?;
             }
-            crate::protocol::finish_sign_in(state.clone(), tenant, interaction, &iid, &headers, account)
-                .await
+            crate::protocol::finish_sign_in(
+                state.clone(),
+                tenant,
+                interaction,
+                &iid,
+                &headers,
+                account,
+            )
+            .await
         }
         AuthAttempt::DomainMismatch => {
             audit_sign_in_failure(
@@ -1952,16 +1979,14 @@ mod tests {
 
     #[test]
     fn a_successful_bind_response_parses() {
-        let (message_id, code) =
-            parse_bind_response(&bind_response_frame(7, 0)).expect("parses");
+        let (message_id, code) = parse_bind_response(&bind_response_frame(7, 0)).expect("parses");
         assert_eq!(message_id, 7);
         assert_eq!(code, 0);
     }
 
     #[test]
     fn an_invalid_credentials_bind_response_parses() {
-        let (message_id, code) =
-            parse_bind_response(&bind_response_frame(7, 49)).expect("parses");
+        let (message_id, code) = parse_bind_response(&bind_response_frame(7, 49)).expect("parses");
         assert_eq!(message_id, 7);
         assert_eq!(code, 49);
     }
@@ -1974,7 +1999,10 @@ mod tests {
             Some(LdapError::Truncated)
         );
         // The stream layer says "read more" rather than pretending it has a frame.
-        assert_eq!(peek_frame_len(&[0x30, 0x05, 0x02]).expect("not a frame"), None);
+        assert_eq!(
+            peek_frame_len(&[0x30, 0x05, 0x02]).expect("not a frame"),
+            None
+        );
     }
 
     #[test]
@@ -2009,15 +2037,24 @@ mod tests {
 
     #[test]
     fn ordinary_values_are_not_rewritten() {
-        assert_eq!(escape_filter_value("alice@monaca.test"), "alice@monaca.test");
+        assert_eq!(
+            escape_filter_value("alice@monaca.test"),
+            "alice@monaca.test"
+        );
         assert_eq!(escape_filter_value("Änne"), "Änne");
     }
 
     #[test]
     fn an_injection_candidate_stays_one_value() {
         let escaped = escape_filter_value("alice)(|(uid=*)");
-        assert!(!escaped.contains('('), "no raw opening parenthesis: {escaped}");
-        assert!(!escaped.contains(')'), "no raw closing parenthesis: {escaped}");
+        assert!(
+            !escaped.contains('('),
+            "no raw opening parenthesis: {escaped}"
+        );
+        assert!(
+            !escaped.contains(')'),
+            "no raw closing parenthesis: {escaped}"
+        );
         assert!(!escaped.contains('*'), "no raw asterisk: {escaped}");
         // Re-parsing the escaped assertion yields exactly the original string as data.
         let filter = format!("(uid={escaped})");
@@ -2044,11 +2081,7 @@ mod tests {
         // A literal prefix/suffix is fine; it is part of the value, not another assertion.
         assert_eq!(
             filter_template_parts("(mail={email}.corp)").expect("valid"),
-            (
-                "mail".to_owned(),
-                String::new(),
-                ".corp".to_owned()
-            )
+            ("mail".to_owned(), String::new(), ".corp".to_owned())
         );
         // A conjunction is a grammar we deliberately do not parse.
         assert!(filter_template_parts("(&(objectClass=person)(uid={email}))").is_err());
@@ -2152,10 +2185,7 @@ mod tests {
         );
 
         let done = hex_bytes("300c02010265070a010004000400");
-        assert_eq!(
-            parse_search_result_code(&done, 0x65).expect("done"),
-            0
-        );
+        assert_eq!(parse_search_result_code(&done, 0x65).expect("done"), 0);
 
         let bind = hex_bytes("300c02010361070a010004000400");
         let (id, code) = parse_bind_response(&bind).expect("bind");
@@ -2172,8 +2202,14 @@ mod tests {
 
     #[test]
     fn the_email_domain_is_the_part_after_the_last_at() {
-        assert_eq!(email_domain("alice@monaca.test").as_deref(), Some("monaca.test"));
-        assert_eq!(email_domain("alice@sub@monaca.test").as_deref(), Some("monaca.test"));
+        assert_eq!(
+            email_domain("alice@monaca.test").as_deref(),
+            Some("monaca.test")
+        );
+        assert_eq!(
+            email_domain("alice@sub@monaca.test").as_deref(),
+            Some("monaca.test")
+        );
         assert_eq!(email_domain("alice"), None);
         assert_eq!(email_domain("alice@"), None);
     }

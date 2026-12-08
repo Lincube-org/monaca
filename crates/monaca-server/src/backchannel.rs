@@ -70,7 +70,10 @@ pub async fn logout_token(
     account: Uuid,
     session: Uuid,
 ) -> Result<String, String> {
-    let key = state.signing_key(tenant).await.map_err(|err| err.to_string())?;
+    let key = state
+        .signing_key(tenant)
+        .await
+        .map_err(|err| err.to_string())?;
     let now = state.now().unix_timestamp();
     let claims = logout_claims(
         &tenant.issuer,
@@ -181,7 +184,10 @@ pub async fn deliver_logout_token(
     .await;
     match response {
         Ok(Ok(response)) if response.status().is_success() => {
-            tracing::info!(client = client.client_id.as_str(), "back-channel logout delivered");
+            tracing::info!(
+                client = client.client_id.as_str(),
+                "back-channel logout delivered"
+            );
         }
         Ok(Ok(response)) => {
             tracing::warn!(
@@ -194,7 +200,10 @@ pub async fn deliver_logout_token(
             tracing::warn!(client = client.client_id.as_str(), %err, "back-channel logout failed");
         }
         Err(_) => {
-            tracing::warn!(client = client.client_id.as_str(), "back-channel logout timed out");
+            tracing::warn!(
+                client = client.client_id.as_str(),
+                "back-channel logout timed out"
+            );
         }
     }
 }

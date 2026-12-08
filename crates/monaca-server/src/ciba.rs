@@ -208,7 +208,12 @@ pub async fn backchannel_authorize(
 
     // 256 bits of randomness; only the hash is stored, exactly as for a device code.
     let auth_req_id = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
-    let binding_message = form.binding_message.as_deref().unwrap_or_default().trim().to_owned();
+    let binding_message = form
+        .binding_message
+        .as_deref()
+        .unwrap_or_default()
+        .trim()
+        .to_owned();
     // CIBA Core §7.1 puts a short bound on this because it is read on a small screen at a glance; a
     // long paragraph is not a message a human can meaningfully consent to.
     if binding_message.chars().count() > 140 {
@@ -282,8 +287,9 @@ async fn resolve_hint(
     hint: &str,
 ) -> Result<monaca_store::AccountRow, ApiError> {
     if hint.starts_with("acc_") {
-        let id = AccountId::parse(hint)
-            .map_err(|_| ApiError::problem(kinds::INVALID_REQUEST, "login_hint is not an account id"))?;
+        let id = AccountId::parse(hint).map_err(|_| {
+            ApiError::problem(kinds::INVALID_REQUEST, "login_hint is not an account id")
+        })?;
         return state
             .store
             .account_by_id(tenant, id)
@@ -327,7 +333,10 @@ pub async fn list_approvals(
         // The client's display name is what the human recognises ("Monaca Agent"), so the list
         // carries it; the numeric row id stays out of the wire shape.
         let client = state.store.client_by_id(&tenant, row.client_id).await?;
-        items.push(approval_json(row, client.as_ref().map(|c| c.client_id.as_str())));
+        items.push(approval_json(
+            row,
+            client.as_ref().map(|c| c.client_id.as_str()),
+        ));
     }
     Ok(Json(json!({ "items": items, "next": null })))
 }

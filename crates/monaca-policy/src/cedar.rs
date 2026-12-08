@@ -13,7 +13,9 @@
 //! * the request cannot be built from the attributes given — `Deny`, because a policy written
 //!   against `owner` must not be satisfied by a request that omits it.
 
-use cedar_policy::{Authorizer, Context, Decision as CedarDecision, Entities, EntityUid, PolicySet, Request};
+use cedar_policy::{
+    Authorizer, Context, Decision as CedarDecision, Entities, EntityUid, PolicySet, Request,
+};
 
 /// One instance-level question.
 #[derive(Debug, Clone)]

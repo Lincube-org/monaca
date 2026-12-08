@@ -219,10 +219,7 @@ pub async fn approve_agent_grant(
     let held: BTreeSet<String> = if is_privileged {
         org_defined
     } else {
-        roles
-            .into_iter()
-            .flat_map(|role| role.scopes)
-            .collect()
+        roles.into_iter().flat_map(|role| role.scopes).collect()
     };
     let excessive: Vec<&str> = body
         .scopes
@@ -459,9 +456,7 @@ mod tests {
     #[test]
     fn a_member_may_hold_only_what_its_roles_grant() {
         let held = roles(&[&["tools:read", "tools:write"]]);
-        assert!(
-            refused("member", &held, &[], &["tools:read"]).is_empty()
-        );
+        assert!(refused("member", &held, &[], &["tools:read"]).is_empty());
         assert_eq!(
             refused("member", &held, &[], &["tools:admin"]),
             vec!["tools:admin"]
@@ -477,9 +472,7 @@ mod tests {
         // Two narrow roles together can authorize something neither grants alone; a check that read
         // only the first role would wrongly refuse it.
         let held = roles(&[&["tools:read"], &["tools:write"]]);
-        assert!(
-            refused("member", &held, &[], &["tools:read", "tools:write"]).is_empty()
-        );
+        assert!(refused("member", &held, &[], &["tools:read", "tools:write"]).is_empty());
     }
 
     #[test]
@@ -495,15 +488,19 @@ mod tests {
         // Reading only `member_roles` made an org owner look like they held nothing, so self-service
         // refused the one account that obviously should be allowed.
         assert!(
-            refused("owner", &[], &["tools:read", "tools:write"], &["tools:read"]).is_empty()
+            refused(
+                "owner",
+                &[],
+                &["tools:read", "tools:write"],
+                &["tools:read"]
+            )
+            .is_empty()
         );
         assert_eq!(
             refused("owner", &[], &["tools:read"], &["tools:admin"]),
             vec!["tools:admin"]
         );
-        assert!(
-            refused("admin", &[], &["tools:read"], &["tools:read"]).is_empty()
-        );
+        assert!(refused("admin", &[], &["tools:read"], &["tools:read"]).is_empty());
     }
 
     #[test]

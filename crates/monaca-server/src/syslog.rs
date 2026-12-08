@@ -60,7 +60,11 @@ impl SyslogConfig {
             .ok()
             .map(|raw| raw.trim().to_owned())
             .filter(|raw| !raw.is_empty())?;
-        let proto = match std::env::var("MONACA_SYSLOG_PROTO").ok().as_deref().map(str::trim) {
+        let proto = match std::env::var("MONACA_SYSLOG_PROTO")
+            .ok()
+            .as_deref()
+            .map(str::trim)
+        {
             Some("tcp") => Proto::Tcp,
             _ => Proto::Udp,
         };
@@ -162,7 +166,9 @@ impl SyslogSink {
                             }
                         }
                     }
-                    let Some(active) = stream.as_mut() else { continue };
+                    let Some(active) = stream.as_mut() else {
+                        continue;
+                    };
                     let mut framed = line.into_bytes();
                     framed.push(b'\n');
                     if let Err(err) = active.write_all(&framed).await {
@@ -199,11 +205,17 @@ pub fn severity(decision: AuditDecision) -> u8 {
 /// * The message is the event as compact JSON, so nothing is lost relative to the audit row.
 pub fn format_rfc5424(config: &SyslogConfig, tenant: &str, event: &AuditEvent) -> String {
     let pri = u16::from(config.facility) * 8 + u16::from(severity(event.decision));
-    let timestamp = event.at.format(&time::format_description::well_known::Rfc3339)
+    let timestamp = event
+        .at
+        .format(&time::format_description::well_known::Rfc3339)
         .unwrap_or_else(|_| "-".to_owned());
     // RFC 5424 §6.2.3: NILVALUE when the action is empty; it never is, but an empty MSGID must not
     // produce two consecutive spaces that shift every following field.
-    let msgid = if event.action.is_empty() { "-" } else { event.action.as_str() };
+    let msgid = if event.action.is_empty() {
+        "-"
+    } else {
+        event.action.as_str()
+    };
     let decision = match event.decision {
         AuditDecision::Allow => "allow",
         AuditDecision::Deny => "deny",
@@ -279,7 +291,10 @@ mod tests {
     #[test]
     fn the_action_is_the_msgid() {
         let line = format_rfc5424(&config(), "demo", &event(AuditDecision::Allow));
-        assert!(line.contains(" - agent.token.exchanged [monaca@47000 "), "{line}");
+        assert!(
+            line.contains(" - agent.token.exchanged [monaca@47000 "),
+            "{line}"
+        );
     }
 
     /// Tenant and decision are in the structured data: they are what correlation rules join on, and
@@ -330,7 +345,11 @@ mod tests {
     #[test]
     fn an_invalid_facility_falls_back() {
         // Exercised through the same filter the environment path uses.
-        let facility = "99".parse::<u8>().ok().filter(|value| *value <= 23).unwrap_or(13);
+        let facility = "99"
+            .parse::<u8>()
+            .ok()
+            .filter(|value| *value <= 23)
+            .unwrap_or(13);
         assert_eq!(facility, 13);
     }
 }
