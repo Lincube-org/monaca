@@ -632,10 +632,25 @@ fn provider_redirect(
     if !scope.is_empty() {
         params.push(("scope", scope.as_str()));
     }
-    found(&crate::protocol::append_query(
+    let mut response = found(&crate::protocol::append_query(
         &connector.authorize_url,
         &params,
-    ))
+    ));
+    // The state is stored server-side and single-use, which stops a replay but not a login CSRF: an
+    // attacker can start a flow, authenticate *their* account at the provider, and push the callback
+    // URL onto a victim. This cookie is what makes the callback usable only where it was started.
+    let secure = if crate::session::secure_origin(&state.config) {
+        "; Secure"
+    } else {
+        ""
+    };
+    let cookie = format!(
+        "{SSO_STATE_COOKIE}={state_value}; Path=/t/{tenant_slug}/sso; HttpOnly; SameSite=Lax; Max-Age={SSO_STATE_TTL_SECS}{secure}"
+    );
+    if let Ok(value) = HeaderValue::from_str(&cookie) {
+        response.headers_mut().insert(header::SET_COOKIE, value);
+    }
+    response
 }
 
 /// The lowercased domain of an email address, or `None` when it has no usable `@domain`.

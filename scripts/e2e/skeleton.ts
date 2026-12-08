@@ -11284,7 +11284,9 @@ async function ssoFlow(base: string, adminToken: string): Promise<StepResult> {
       finished.status === 302 && typeof redirectTo === "string",
     ]);
     if (finished.status !== 302 || typeof redirectTo !== "string") {
-      return fail(`sso round-trip → ${finished.status} ${text(finished.body)}`);
+      return fail(
+        `sso round-trip → ${finished.status} ${text(finished.body)} (state cookie: ${ssoCookie === "" ? "absent" : `${ssoCookie.length} bytes`})`,
+      );
     }
 
     const code = new URL(redirectTo).searchParams.get("code") ?? "";
