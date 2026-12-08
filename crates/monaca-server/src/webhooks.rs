@@ -443,7 +443,7 @@ pub async fn replay_webhook_delivery(
     let db_name = tenant.db_name.clone();
     let url = hook.url.clone();
     let event_name = row.event.clone();
-    let allow_private = state.config.allow_private_outbound;
+    let allow_private = state.config.allow_private_outbound || !state.config.production;
     tokio::spawn(async move {
         deliver(
             http,
@@ -611,7 +611,7 @@ pub async fn dispatch(
         let url = hook.url.clone();
         let action = event.action.clone();
         let webhook_id = hook.id;
-        let allow_private = state.config.allow_private_outbound;
+        let allow_private = state.config.allow_private_outbound || !state.config.production;
         tokio::spawn(async move {
             deliver(
                 http,
