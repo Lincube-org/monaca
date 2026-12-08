@@ -76,6 +76,12 @@ impossible to re-import. Claims that are re-run keep finding things; claims that
 not.
 ## Known limitations, found by using the product
 
+**A provisioning key is bounded by its own scopes now.** SCIM used to demand the full management tier
+and then ignore what the key's scopes said, so a key minted for one family still reached provisioning —
+the credential an identity provider keeps, long-lived and in another vendor's configuration.
+`ManagementFamily::Scim` puts it under the same rule as clients and orgs; `scim.sh` mints a
+clients-only key and asserts SCIM answers 403.
+
 **mTLS client authentication is inert until a terminator is configured — and that is the fix.**
 RFC 8705's fingerprint arrives as `x-client-cert-sha256` because the TLS handshake happens in front
 of this process. A header is worth exactly what its writer is worth, so two changes landed together:
