@@ -11,6 +11,19 @@ import { createConfig, type Config, type EnvLike } from "@monaca/kernel";
 
 export type GatewayEnv = "dev" | "ci" | "prod";
 
+/**
+ * The dev proxy forwards /t/* to the server with the browser's cookies attached. That is how the
+ * hosted pages are exercised locally, and it is also a second entrance to the tenant surface that
+ * bypasses whatever the deployment put in front of the gateway — so a production gateway refuses
+ * to start with it on rather than quietly serving it.
+ */
+function devProxy(enabled: boolean, environment: string): boolean {
+  if (enabled && environment === "prod") {
+    throw new Error("MONACA_DEV_PROXY must not be enabled when MONACA_ENV=prod");
+  }
+  return enabled;
+}
+
 export interface GatewayConfig {
   readonly raw: Config;
   readonly env: GatewayEnv;
@@ -100,7 +113,7 @@ export function resolveGatewayConfig(env: EnvLike): GatewayConfig {
     sessionTtlSecs: raw.int("MONACA_SESSION_TTL_SECS", 28_800),
     sessionSecureCookie: gatewayEnv === "prod",
     internalSecret: raw.get("MONACA_INTERNAL_SECRET") ?? "",
-    devProxy: raw.bool("MONACA_DEV_PROXY", false),
+    devProxy: devProxy(raw.bool("MONACA_DEV_PROXY", false), gatewayEnv),
     jwksRefreshSecs: raw.int("MONACA_JWKS_REFRESH_SECS", 300),
     clockSkewSecs: raw.int("MONACA_CLOCK_SKEW_SECS", 60),
     mcpDemoMount,

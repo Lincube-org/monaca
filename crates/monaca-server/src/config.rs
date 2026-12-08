@@ -32,6 +32,12 @@ const DEV_APP_DB_PASSWORD: &str = "monaca_app_dev";
 pub struct Config {
     /// The single public origin; source of every `iss`.
     pub public_base_url: String,
+    /// The raw MONACA_ENV value, validated rather than interpreted.
+    ///
+    /// Anything other than the recognised spellings is a configuration error, not a quiet fall back
+    /// to dev: a deployment that says "production" used to get the dev secret fallbacks *and* no
+    /// production checks at all, which is the worst of both.
+    pub environment: String,
     /// The hosted sign-in page.
     pub auth_ui_url: String,
     /// `X-Monaca-Internal-Secret`.
@@ -220,7 +226,9 @@ impl Config {
             .trim_end_matches('/')
             .to_owned();
         let environment = env("MONACA_ENV").unwrap_or_else(|| "dev".to_owned());
-        let production = environment == "prod";
+        // Recognised spellings only. An unknown value is rejected by validate(), which runs before
+        // the listener binds; deciding "not production" here would silently drop every check below.
+        let production = matches!(environment.as_str(), "prod" | "production");
 
         let dev_kek = env("MONACA_DEV_KEK");
         let dev_kek_supplied = dev_kek.is_some();
@@ -434,6 +442,17 @@ impl Config {
     /// [`Config::validate_bootstrap`], so a restart of an already-provisioned deployment does not
     /// depend on them.
     pub fn validate(&self) -> anyhow::Result<()> {
+        // Before anything else: the environment name decides whether the rest of this function runs.
+        // An unknown spelling used to mean "not production", so a typo turned the checks off.
+        if !matches!(
+            self.environment.as_str(),
+            "dev" | "development" | "ci" | "test" | "prod" | "production"
+        ) {
+            anyhow::bail!(
+                "MONACA_ENV={} is not a recognised environment; use dev, ci or prod",
+                self.environment
+            );
+        }
         if !self.production {
             return Ok(());
         }
@@ -444,6 +463,31 @@ impl Config {
         }
 
         let mut problems: Vec<String> = Vec::new();
+        // Every one of these is a switch that turns an isolation or transport guarantee off. A
+        // deployment may have them in dev; reaching production with one set is how a tenant ends up
+        // reading another tenant's rows.
+        if !self.public_base_url.starts_with("https://") {
+            problems.push(format!(
+                "MONACA_PUBLIC_BASE_URL must be https in production, not {}",
+                self.public_base_url
+            ));
+        }
+        if env_flag("MONACA_ALLOW_SUPERUSER_TENANT_POOLS") {
+            problems.push(
+                "MONACA_ALLOW_SUPERUSER_TENANT_POOLS must not be set in production: tenant pools \
+                 would run as the control database login"
+                    .to_owned(),
+            );
+        }
+        if let Some(value) = env("MONACA_ORG_ROLE_ENFORCEMENT")
+            && !matches!(value.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes" | "on")
+        {
+            problems.push(
+                "MONACA_ORG_ROLE_ENFORCEMENT must not be disabled in production: organisation \
+                 transactions would skip SET LOCAL ROLE"
+                    .to_owned(),
+            );
+        }
         if self.kek_hex.is_empty() {
             problems.push("MONACA_KEK is not set (must be 32 bytes, 64 hex characters)".to_owned());
         } else if let Err(err) = monaca_crypto::EnvKeyProvider::from_hex(&self.kek_hex) {
@@ -512,12 +556,20 @@ impl Config {
     }
 }
 
+/// Whether a boolean environment switch is on.
+fn env_flag(name: &str) -> bool {
+    matches!(
+        env(name).map(|value| value.trim().to_ascii_lowercase()),
+        Some(value) if matches!(value.as_str(), "1" | "true" | "yes" | "on")
+    )
+}
+
 fn reject(phase: &str, problems: Vec<String>) -> anyhow::Result<()> {
     if problems.is_empty() {
         return Ok(());
     }
     anyhow::bail!(
-        "MONACA_ENV=prod {phase} requires explicit secrets; refusing to continue:\n  - {}",
+        "MONACA_ENV=prod {phase} configuration is unsafe; refusing to continue:\n  - {}",
         problems.join("\n  - ")
     )
 }
@@ -564,6 +616,7 @@ mod tests {
     fn dev_config() -> Config {
         Config {
             public_base_url: "http://localhost:8080".into(),
+            environment: "dev".into(),
             auth_ui_url: String::new(),
             internal_secret: DEV_INTERNAL_SECRET.into(),
             internal_client_cert_sha256: Vec::new(),
