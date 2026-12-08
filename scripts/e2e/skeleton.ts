@@ -23,6 +23,30 @@ import { startSmsCapture } from "../sms-capture.ts";
 import { startSmtpCapture } from "../smtp-capture.ts";
 import { createMonacaClient } from "../../packages/sdk/src/index.ts";
 
+/**
+ * Bind a mock listener, waiting out whatever held the port a moment ago.
+ *
+ * The mocks use fixed ports (38100–38400) so a person reading a failure can point a browser at
+ * them. Steps run one after another, but a listener from the previous step can still be closing,
+ * and Bun.serve answers that with EADDRINUSE rather than waiting — which is how three runs failed
+ * at unrelated steps with "port in use" and passed when re-run. Retrying is the whole fix; the
+ * alternative is a dynamic port nobody can reproduce a failure against.
+ */
+async function serveMock(
+  options: Parameters<typeof Bun.serve>[0],
+): Promise<ReturnType<typeof Bun.serve>> {
+  for (let attempt = 0; attempt < 40; attempt += 1) {
+    try {
+      return Bun.serve(options);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (!/in use|EADDRINUSE/i.test(message)) throw error;
+      await Bun.sleep(250);
+    }
+  }
+  const port = (options as { port?: number }).port;
+  throw new Error(`port ${port} stayed busy for ten seconds`);
+}
 const ROOT = join(import.meta.dir, "..", "..");
 const REPORT = join(ROOT, ".monaca", "reports", "skeleton.json");
 
@@ -6546,7 +6570,7 @@ async function captchaFlow(base: string, adminToken: string): Promise<StepResult
         longSecret.status === 400,
     ]);
 
-    mock = Bun.serve({
+    mock = await serveMock({
       port: mockPort,
       hostname: "127.0.0.1",
       async fetch(request) {
@@ -6866,7 +6890,7 @@ async function capCaptchaFlow(base: string, adminToken: string): Promise<StepRes
         longBase.status === 400,
     ]);
 
-    mock = Bun.serve({
+    mock = await serveMock({
       port: mockPort,
       hostname: "127.0.0.1",
       async fetch(request) {
@@ -7349,7 +7373,7 @@ async function socialProvidersFlow(
 
   try {
     // --- the mock's four provider endpoints -----------------------------------------------------
-    mock = Bun.serve({
+    mock = await serveMock({
       port: mockPort,
       hostname: "127.0.0.1",
       async fetch(request) {
@@ -11739,7 +11763,7 @@ async function webhookFlow(base: string, adminToken: string): Promise<StepResult
     event: string;
   }
   const received: Received[] = [];
-  const receiver = Bun.serve({
+  const receiver = await serveMock({
     port: 0,
     hostname: "127.0.0.1",
     async fetch(request) {
@@ -14373,7 +14397,7 @@ async function emailConnectorFlow(
   const email = `mail-connector-${runId}@demo.localhost`;
   const received: { authorization: string | null; body: Record<string, unknown> }[] = [];
 
-  const receiver = Bun.serve({
+  const receiver = await serveMock({
     port: 0,
     hostname: "127.0.0.1",
     async fetch(request) {
@@ -16452,6 +16476,7 @@ function base64UrlDecode(value: string): Uint8Array {
  * without a provider service.
  */
 function startMockProvider(): { url: string; stop: () => void } {
+  // port 0: this one asks the OS for a free port, so it can never race with a previous step.
   const server = Bun.serve({
     port: 0,
     hostname: "127.0.0.1",
@@ -17448,7 +17473,7 @@ async function domainFlow(base: string, adminToken: string, adminSecret: string)
   };
 
   try {
-    mock = Bun.serve({
+    mock = await serveMock({
       port: mockPort,
       fetch(request) {
         const name = new URL(request.url).searchParams.get("name") ?? "";
