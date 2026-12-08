@@ -1517,7 +1517,46 @@ impl Store {
     ) -> Result<AccountRow, StoreError> {
         let pool = self.tenant_pool(&tenant.db_name).await?;
         let mut tx = pool.begin().await?;
+        let row = self
+            .create_account_tx(
+                &mut tx,
+                tenant,
+                account_id,
+                email,
+                display_name,
+                password_phc,
+                is_tenant_admin,
+                username,
+                username_display,
+                locale,
+            )
+            .await?;
+        tx.commit().await?;
+        Ok(row)
+    }
 
+    /// The same inserts on a caller's transaction.
+    ///
+    /// Split out so a caller can commit the account together with its audit event: a row whose
+    /// creation nobody can account for is the state P1-8 describes, and a warning in a log is not
+    /// a record. The caller owns the transaction, so this never commits or rolls back.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn create_account_tx(
+        &self,
+        tx: &mut PgConnection,
+        tenant: &TenantRow,
+        account_id: AccountId,
+        email: &str,
+        display_name: &str,
+        password_phc: Option<&str>,
+        is_tenant_admin: bool,
+        username: Option<&str>,
+        username_display: Option<&str>,
+        locale: Option<&str>,
+    ) -> Result<AccountRow, StoreError> {
+        // The tenant is part of the signature so callers read the same way whether they hold a
+        // transaction or not; the row, quota and identifiers all live in that tenant's schema.
+        let _ = tenant;
         // The quota check and the increment are one row-level update, so concurrent creations on
         // different instances serialize on the counter instead of each counting a stale snapshot.
         let allowed: Option<(i64,)> = sqlx::query_as(
@@ -1529,7 +1568,7 @@ impl Store {
         .fetch_optional(&mut *tx)
         .await?;
         if allowed.is_none() {
-            tx.rollback().await?;
+            // No rollback here: the caller owns the transaction and dropping it rolls back.
             return Err(StoreError::QuotaExceeded);
         }
 
@@ -1587,6 +1626,41 @@ impl Store {
             .await?;
         }
 
+        Ok(row)
+    }
+
+    /// Create an account and append its audit event in one transaction.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn create_account_audited(
+        &self,
+        tenant: &TenantRow,
+        account_id: AccountId,
+        email: &str,
+        display_name: &str,
+        password_phc: Option<&str>,
+        is_tenant_admin: bool,
+        username: Option<&str>,
+        username_display: Option<&str>,
+        locale: Option<&str>,
+        event: &monaca_audit::AuditEvent,
+    ) -> Result<AccountRow, StoreError> {
+        let pool = self.tenant_pool(&tenant.db_name).await?;
+        let mut tx = pool.begin().await?;
+        let row = self
+            .create_account_tx(
+                &mut tx,
+                tenant,
+                account_id,
+                email,
+                display_name,
+                password_phc,
+                is_tenant_admin,
+                username,
+                username_display,
+                locale,
+            )
+            .await?;
+        self.audit_append(&mut *tx, "tenant", event).await?;
         tx.commit().await?;
         Ok(row)
     }
