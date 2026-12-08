@@ -376,6 +376,10 @@ jobs:
       # is what makes a `private_key_jwt` assertion's `aud` land on the token endpoint (§7.4).
       MONACA_PUBLIC_BASE_URL: http://127.0.0.1:8081
       MONACA_AUTH_UI_URL: http://localhost:5174
+      # The acceptance script points a webhook at a mock on 127.0.0.1, which the outbound policy
+      # refuses by design. This is the dev/ci switch for exactly that; production refuses to start
+      # with it set.
+      MONACA_ALLOW_PRIVATE_OUTBOUND: "true"
       MONACA_CONTROL_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/monaca_control
       MONACA_ADMIN_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres
       MONACA_APP_DB_USER: monaca_app
