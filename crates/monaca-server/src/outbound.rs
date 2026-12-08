@@ -104,7 +104,10 @@ pub async fn guard(raw: &str, default_port: u16) -> Result<Guarded, OutboundRefu
     if resolved.is_empty() {
         return Err(OutboundRefusal::Unresolvable);
     }
-    if !resolved.iter().all(|address| is_public_address(address.ip())) {
+    if !resolved
+        .iter()
+        .all(|address| is_public_address(address.ip()))
+    {
         return Err(OutboundRefusal::NonPublic);
     }
     Ok(Guarded {
