@@ -6775,7 +6775,9 @@ async function capCaptchaFlow(base: string, adminToken: string): Promise<StepRes
   const checks: [string, boolean][] = [];
   let detail = "";
 
-  const mockPort = Number(process.env.MONACA_CAPTCHA_MOCK_PORT ?? 38100);
+  // A port of its own: the form-based captcha step above holds 38100, and one mock outliving its
+  // step must not decide whether this one can start.
+  const mockPort = Number(process.env.MONACA_CAP_CAPTCHA_MOCK_PORT ?? 38101);
   const email = `cap-captcha-${runId}@demo.localhost`;
   const password = `pw-${runId}-cap-captcha`;
   const siteKey = `cap-site-${runId}`;
