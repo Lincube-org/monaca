@@ -5208,6 +5208,27 @@ async fn mint_agent_token(
 }
 
 /// `grant_type=urn:ietf:params:oauth:grant-type:token-exchange` — RFC 8693 multi-hop (R6-01).///
+/// The grant row, wherever in the tenant it lives.
+///
+/// Grants are per organisation, and the caller's org claim is the token's, not necessarily the
+/// grant's. Reading is one transaction per org, and a tenant has a handful.
+async fn grant_row(
+    state: &Arc<AppState>,
+    tenant: &TenantRow,
+    grant_id: GrantId,
+) -> Result<Option<monaca_store::GrantRow>, ApiError> {
+    for org in state.store.orgs(tenant).await? {
+        let ctx = org.ctx(tenant);
+        let mut tx = state.store.begin_org(&ctx).await?;
+        let row = state.store.grant(&mut *tx, grant_id).await?;
+        tx.rollback().await?;
+        if row.is_some() {
+            return Ok(row);
+        }
+    }
+    Ok(None)
+}
+
 /// A delegated token is exchanged for a narrower one, producing a chain one link longer. Three
 /// properties are the whole point, and each is enforced rather than assumed:
 ///
@@ -5279,6 +5300,43 @@ async fn token_exchange_grant(
         return Err(ApiError::token(
             TokenErrorCode::InvalidGrant,
             "subject_token was revoked",
+        ));
+    }
+
+    // A revoked grant must not be able to mint another hop.
+    //
+    // `mint_agent_token` checks `grant.revoked_at` before issuing the first delegated token, but this
+    // path did not: revoke a grant, and every delegated token already handed out could still be
+    // exchanged for a fresh child. The chain would keep growing from a grant nobody may use.
+    let grant_id = claims
+        .get("grant_id")
+        .and_then(Value::as_str)
+        .ok_or_else(|| {
+            ApiError::token(
+                TokenErrorCode::InvalidGrant,
+                "subject_token names no grant, so it cannot be extended",
+            )
+        })?;
+    let grant_id = GrantId::parse(grant_id).map_err(|_| {
+        ApiError::token(
+            TokenErrorCode::InvalidGrant,
+            "subject_token names an unreadable grant",
+        )
+    })?;
+    let grant = grant_row(&state, &tenant, grant_id).await?;
+    let grant = grant.ok_or_else(|| {
+        ApiError::token(TokenErrorCode::InvalidGrant, "the grant no longer exists")
+    })?;
+    if grant.revoked_at.is_some() {
+        return Err(ApiError::token(
+            TokenErrorCode::InvalidGrant,
+            "the grant was revoked",
+        ));
+    }
+    if grant.expires_at.is_some_and(|expires| expires <= state.now()) {
+        return Err(ApiError::token(
+            TokenErrorCode::InvalidGrant,
+            "the grant has expired",
         ));
     }
 
