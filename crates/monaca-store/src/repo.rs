@@ -1890,6 +1890,98 @@ impl Store {
         Ok(result.rows_affected() > 0)
     }
 
+    /// Apply a profile change and append its event in one transaction.
+    ///
+    /// Written for the rule in docs/security-review-2026-12-08.md: one request, one event. The
+    /// caller decides which fields changed by comparing against the row it read; this method only
+    /// applies them, so an unchanged field stays unchanged and one request cannot become two events.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn apply_account_profile_patch(
+        &self,
+        tenant: &TenantRow,
+        account_id: AccountId,
+        display_name: Option<&str>,
+        username: Option<(&str, Option<&str>)>,
+        avatar_url: Option<Option<&str>>,
+        event: &monaca_audit::AuditEvent,
+    ) -> Result<bool, StoreError> {
+        let pool = self.tenant_pool(&tenant.db_name).await?;
+        let mut tx = pool.begin().await?;
+
+        let mut touched = false;
+        if let Some(name) = display_name {
+            let changed = sqlx::query(
+                "UPDATE tenant.accounts SET display_name = $2, updated_at = now() WHERE id = $1",
+            )
+            .bind(account_id.uuid())
+            .bind(name)
+            .execute(&mut *tx)
+            .await?
+            .rows_affected()
+                > 0;
+            touched |= changed;
+        }
+        if let Some((value, display)) = username {
+            let existing: Option<(Uuid,)> = sqlx::query_as(
+                "SELECT id FROM tenant.account_identifiers
+                 WHERE account_id = $1 AND kind = 'username' LIMIT 1",
+            )
+            .bind(account_id.uuid())
+            .fetch_optional(&mut *tx)
+            .await?;
+            match existing {
+                Some((id,)) => {
+                    sqlx::query(
+                        "UPDATE tenant.account_identifiers
+                         SET value = $2, display_value = $3 WHERE id = $1",
+                    )
+                    .bind(id)
+                    .bind(value)
+                    .bind(display)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(|err| unique_conflict(err, "username"))?;
+                }
+                None => {
+                    sqlx::query(
+                        "INSERT INTO tenant.account_identifiers
+                           (id, account_id, kind, value, display_value)
+                         VALUES ($1,$2,'username',$3,$4)",
+                    )
+                    .bind(Uuid::now_v7())
+                    .bind(account_id.uuid())
+                    .bind(value)
+                    .bind(display)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(|err| unique_conflict(err, "username"))?;
+                }
+            }
+            touched = true;
+        }
+        if let Some(url) = avatar_url {
+            let changed = sqlx::query(
+                "UPDATE tenant.accounts SET avatar_url = $2, updated_at = now() WHERE id = $1",
+            )
+            .bind(account_id.uuid())
+            .bind(url)
+            .execute(&mut *tx)
+            .await?
+            .rows_affected()
+                > 0;
+            touched |= changed;
+        }
+
+        if !touched {
+            // Nothing changed, so nothing is recorded: a trail of "changed X to X" is not a record.
+            tx.rollback().await?;
+            return Ok(false);
+        }
+        self.audit_append(&mut *tx, "tenant", event).await?;
+        tx.commit().await?;
+        Ok(true)
+    }
+
     /// Change an account's state, cut its live access, and record it — one transaction.
     ///
     /// Suspending an account is the moment a person loses access, so the state change, the session
