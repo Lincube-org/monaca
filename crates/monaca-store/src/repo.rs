@@ -2772,9 +2772,7 @@ impl Store {
     ) -> Result<Option<WebhookRow>, StoreError> {
         let pool = self.tenant_pool(&tenant.db_name).await?;
         let mut tx = pool.begin().await?;
-        let row = self
-            .set_webhook_secret_tx(&mut tx, id, secret_enc)
-            .await?;
+        let row = self.set_webhook_secret_tx(&mut tx, id, secret_enc).await?;
         tx.commit().await?;
         Ok(row)
     }
@@ -2810,9 +2808,7 @@ impl Store {
     ) -> Result<Option<WebhookRow>, StoreError> {
         let pool = self.tenant_pool(&tenant.db_name).await?;
         let mut tx = pool.begin().await?;
-        let row = self
-            .set_webhook_secret_tx(&mut tx, id, secret_enc)
-            .await?;
+        let row = self.set_webhook_secret_tx(&mut tx, id, secret_enc).await?;
         if row.is_some() {
             self.audit_append(&mut *tx, "tenant", event).await?;
         }
