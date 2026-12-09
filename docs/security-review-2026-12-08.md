@@ -33,6 +33,37 @@ the forgery the review describes. Those probes were rewritten to assert the refu
 | 9 | client-metadata DNS rebinding / webhook SSRF | **partial** | `crates/monaca-server/src/outbound.rs` resolves once, refuses non-public addresses and pins the connection; the client-metadata fetch uses it. The webhook screen was attempted and **reverted** (rounds 12–13) because the acceptance harness points webhooks at a loopback mock; it returns when the harness can configure that explicitly. |
 | 10 | `MONACA_ENV` unknown values fall back to dev | **fixed** | folded into P0-3. |
 
+## The rule for partial updates (P1-8, written before the code)
+
+Two handlers remain, `update_account` and `update_client`, and both change several fields in one
+request. They cannot be folded in until the question "what is one event?" is answered, so here is the
+answer this repository will follow:
+
+**One request, one event.** A `PATCH` that changes a display name and an avatar produces a single
+`account.updated` event whose payload lists the fields it touched. Per-field events were rejected:
+they would make the log read as several separate administrative acts when an operator performed one,
+and they multiply the rows an auditor has to reassemble.
+
+**The event is written in the same transaction as the writes it describes.** If the writes land, the
+event lands; if the event cannot be written, the writes are rolled back. The payload names what
+changed, because a bare `account.updated` tells an auditor nothing they cannot already see.
+
+**A request that changes nothing writes nothing.** `PATCH` with the current values is a no-op, not an
+event: an audit trail full of "changed X to X" is a trail nobody reads.
+
+Consequences for the two handlers: each needs one store method that takes the *patch* (not four
+independent setter calls), applies it, and appends the single event. That is a new method rather than
+a wrapper around the existing setters, which is why it is a separate piece of work and not a
+mechanical repetition of the seven paths already converted.
+
+### What is still on the old shape
+
+`update_account` profile fields (display name, username, avatar), `update_client` (name, scopes,
+redirect URIs, CORS, custom CSS, JWKS, TLS pin, back-channel URI), and the remaining management
+surface: roles, connectors, custom fields, message templates, resources, groups, email connectors,
+control-database domains. Each is a candidate for the same method; none is close to the guarantee the
+seven converted paths now have.
+
 ## P2 (untouched)
 
 11. The MCP demo module does not consume the revocation stream.
