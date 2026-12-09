@@ -36,6 +36,15 @@ describe("resolveGatewayConfig (contract §2.2)", () => {
     expect(() => resolveGatewayConfig({ MONACA_GATEWAY_ADDR: "127.0.0.1:not-a-port" })).toThrow(/MONACA_GATEWAY_ADDR/);
   });
 
+  // Regression, 2026-12-09: the gateway refused this combination and the first production deploy
+  // of that refusal crash-looped, because the forwarding hop is the only route to `/t/*`,
+  // `/v1/*` and `/.well-known/*` in the deployed topology. See src/config.ts.
+  test("MONACA_ENV=prod with MONACA_DEV_PROXY=1 resolves", () => {
+    const config = resolveGatewayConfig({ MONACA_ENV: "prod", MONACA_DEV_PROXY: "1" });
+    expect(config.env).toBe("prod");
+    expect(config.devProxy).toBe(true);
+  });
+
   test("MONACA_ENV rejects unknown values; booleans and ints are validated", () => {
     expect(() => resolveGatewayConfig({ MONACA_ENV: "staging" })).toThrow(/MONACA_ENV/);
     expect(resolveGatewayConfig({ MONACA_DEV_PROXY: "1" }).devProxy).toBe(true);

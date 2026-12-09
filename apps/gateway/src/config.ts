@@ -12,17 +12,18 @@ import { createConfig, type Config, type EnvLike } from "@monaca/kernel";
 export type GatewayEnv = "dev" | "ci" | "prod";
 
 /**
- * The dev proxy forwards /t/* to the server with the browser's cookies attached. That is how the
- * hosted pages are exercised locally, and it is also a second entrance to the tenant surface that
- * bypasses whatever the deployment put in front of the gateway — so a production gateway refuses
- * to start with it on rather than quietly serving it.
+ * The forwarding hop is a **topology switch, not a development convenience**: `/t/*`, `/v1/*` and
+ * `/.well-known/*` reach the Rust server only through it, and in the deployed topology nginx sends
+ * those prefixes to the gateway, so turning it off in production leaves the public origin with no
+ * protocol surface at all.
+ *
+ * §2.2 used to say `prod` forbids this flag, on the assumption that M1 would move the protocol
+ * endpoints to the edge and the gateway would stop being the single origin. That has not happened.
+ * The refusal was therefore a "hardening" that took the deployment down the first time it shipped:
+ * on 2026-12-09 the host ran `eba6b62`, the gateway crash-looped on startup, and the public origin
+ * returned 502 until the previous image was restored. It is withdrawn here, and the restriction
+ * moves to the M1 edge split where it can be enforced without removing the only working route.
  */
-function devProxy(enabled: boolean, environment: string): boolean {
-  if (enabled && environment === "prod") {
-    throw new Error("MONACA_DEV_PROXY must not be enabled when MONACA_ENV=prod");
-  }
-  return enabled;
-}
 
 export interface GatewayConfig {
   readonly raw: Config;
@@ -113,7 +114,7 @@ export function resolveGatewayConfig(env: EnvLike): GatewayConfig {
     sessionTtlSecs: raw.int("MONACA_SESSION_TTL_SECS", 28_800),
     sessionSecureCookie: gatewayEnv === "prod",
     internalSecret: raw.get("MONACA_INTERNAL_SECRET") ?? "",
-    devProxy: devProxy(raw.bool("MONACA_DEV_PROXY", false), gatewayEnv),
+    devProxy: raw.bool("MONACA_DEV_PROXY", false),
     jwksRefreshSecs: raw.int("MONACA_JWKS_REFRESH_SECS", 300),
     clockSkewSecs: raw.int("MONACA_CLOCK_SKEW_SECS", 60),
     mcpDemoMount,

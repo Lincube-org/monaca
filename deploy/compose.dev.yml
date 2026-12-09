@@ -156,7 +156,10 @@ services:
       MONACA_SERVER_URL: http://server:8081
       # Mode B's whole point: the deployed environment has no local Rust toolchain, no local
       # PG and no local server, and the public origin is this container.
-      MONACA_DEV_PROXY: "1"
+      # Defaulted, not hardcoded: the forwarding hop is what gives the public origin its protocol
+      # surface, but a deployment that routes /t, /v1 and /.well-known at the edge must be able to
+      # turn it off without editing this file.
+      MONACA_DEV_PROXY: "${MONACA_DEV_PROXY:-1}"
     ports:
       - "${MONACA_GATEWAY_PORT:-8080}:8080"
     healthcheck:
