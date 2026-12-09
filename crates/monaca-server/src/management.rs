@@ -2572,14 +2572,7 @@ pub async fn unassign_role(
     let Some(role_row) = state.store.role_by_id(&tenant, role_id.uuid()).await? else {
         return Err(ApiError::not_found("role assignment"));
     };
-    if !state
-        .store
-        .unassign_role(&tenant, account_id, role_id.uuid())
-        .await?
-    {
-        return Err(ApiError::not_found("role assignment"));
-    }
-
+    // The revocation and its record are one transaction.
     let event = AuditEvent {
         id: EventId::new(),
         at: state.now(),
@@ -2597,9 +2590,14 @@ pub async fn unassign_role(
             "role_id": role_id.to_typed_string(),
         }),
     };
-    if let Err(err) = state.audit_tenant(&tenant, &event).await {
-        tracing::warn!(%err, "could not append role.unassigned audit event");
+    if !state
+        .store
+        .unassign_role(&tenant, account_id, role_id.uuid(), Some(&event))
+        .await?
+    {
+        return Err(ApiError::not_found("role assignment"));
     }
+    state.audit_after_commit(&tenant, &event).await;
     Ok(StatusCode::NO_CONTENT)
 }
 

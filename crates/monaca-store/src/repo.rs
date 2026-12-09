@@ -4663,20 +4663,31 @@ impl Store {
     }
 
     /// Remove one assignment; false when the account did not hold the role.
+    /// Revoke a role and record the revocation in one transaction.
+    ///
+    /// The event is appended only when an assignment actually went away: taking a role from an
+    /// account that never held it changes nothing, and recording it would invent an act.
     pub async fn unassign_role(
         &self,
         tenant: &TenantRow,
         account_id: AccountId,
         role_id: Uuid,
+        event: Option<&monaca_audit::AuditEvent>,
     ) -> Result<bool, StoreError> {
         let pool = self.tenant_pool(&tenant.db_name).await?;
+        let mut tx = pool.begin().await?;
         let result =
             sqlx::query("DELETE FROM tenant.account_roles WHERE account_id = $1 AND role_id = $2")
                 .bind(account_id.uuid())
                 .bind(role_id)
-                .execute(&pool)
+                .execute(&mut *tx)
                 .await?;
-        Ok(result.rows_affected() > 0)
+        let revoked = result.rows_affected() > 0;
+        if revoked && let Some(event) = event {
+            self.audit_append(&mut *tx, "tenant", event).await?;
+        }
+        tx.commit().await?;
+        Ok(revoked)
     }
 
     /// The roles an account holds, by name.
