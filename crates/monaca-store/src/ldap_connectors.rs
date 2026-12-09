@@ -167,6 +167,7 @@ impl Store {
     pub async fn create_ldap_connector(
         &self,
         tenant: &TenantRow,
+        event: &monaca_audit::AuditEvent,
         new: &NewLdapConnector<'_>,
     ) -> Result<LdapConnectorRow, StoreError> {
         let pool = self.tenant_pool(&tenant.db_name).await?;
@@ -216,6 +217,7 @@ impl Store {
         .await
         .map_err(|err| unique_conflict(err, "connector"))?;
 
+        self.audit_append(&mut *tx, "tenant", event).await?;
         tx.commit().await?;
         Ok(row)
     }

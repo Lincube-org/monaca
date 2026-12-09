@@ -1540,14 +1540,47 @@ fn connector_event(
     row: &LdapConnectorRow,
     extra: Value,
 ) -> AuditEvent {
+    connector_event_fields(
+        state,
+        admin,
+        action,
+        &row.name,
+        &row.display_name,
+        &row.url,
+        &row.base_dn,
+        &row.domain,
+        row.use_start_tls,
+        row.enabled,
+        extra,
+    )
+}
+
+/// The same event from field values.
+///
+/// A create has no row until the insert commits, and every field the event names is an input, so
+/// the two shapes are built from one place rather than two.
+#[allow(clippy::too_many_arguments)]
+fn connector_event_fields(
+    state: &AppState,
+    admin: &crate::management::AdminPrincipal,
+    action: &str,
+    name: &str,
+    display_name: &str,
+    url: &str,
+    base_dn: &str,
+    domain: &str,
+    use_start_tls: bool,
+    enabled: bool,
+    extra: Value,
+) -> AuditEvent {
     let mut payload = json!({
-        "connector_id": row.name.clone(),
-        "display_name": row.display_name.clone(),
-        "url": row.url.clone(),
-        "base_dn": row.base_dn.clone(),
-        "domain": row.domain.clone(),
-        "use_start_tls": row.use_start_tls,
-        "enabled": row.enabled,
+        "connector_id": name,
+        "display_name": display_name,
+        "url": url,
+        "base_dn": base_dn,
+        "domain": domain,
+        "use_start_tls": use_start_tls,
+        "enabled": enabled,
         "has_bind_password": true,
     });
     if let (Some(target), Some(extra)) = (payload.as_object_mut(), extra.as_object()) {
@@ -1632,10 +1665,26 @@ pub async fn create_ldap_connector(
     let password = fields.bind_password.clone().unwrap_or_default();
     let sealed =
         seal(&state.tenant_dek(&tenant)?, password.as_bytes()).map_err(ApiError::internal)?;
+    // Every field the event names is an input, so it is built before the row exists and written
+    // with it.
+    let event = connector_event_fields(
+        &state,
+        &admin,
+        "ldap_connector.created",
+        fields.connector_id.as_str(),
+        fields.display_name.as_str(),
+        fields.url.as_str(),
+        fields.base_dn.as_str(),
+        fields.domain.as_str(),
+        fields.use_start_tls,
+        fields.enabled,
+        json!({ "bind_password_set": true }),
+    );
     let row = state
         .store
         .create_ldap_connector(
             &tenant,
+            &event,
             &NewLdapConnector {
                 name: fields.connector_id.as_str(),
                 display_name: fields.display_name.as_str(),
@@ -1651,15 +1700,7 @@ pub async fn create_ldap_connector(
             },
         )
         .await?;
-    audit_connector(
-        &state,
-        &tenant,
-        &admin,
-        "ldap_connector.created",
-        &row,
-        json!({ "bind_password_set": true }),
-    )
-    .await;
+    state.audit_after_commit(&tenant, &event).await;
     Ok((StatusCode::CREATED, Json(connector_json(&row))).into_response())
 }
 
