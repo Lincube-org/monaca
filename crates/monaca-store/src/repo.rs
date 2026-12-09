@@ -6605,7 +6605,9 @@ impl Store {
                     .await?;
                 }
                 None => {
-                    sqlx::query("DELETE FROM tenant.client_backchannel_logout WHERE client_id = $1")
+                    sqlx::query(
+                        "DELETE FROM tenant.client_backchannel_logout WHERE client_id = $1",
+                    )
                     .bind(id)
                     .execute(&mut *tx)
                     .await?;
