@@ -2328,7 +2328,13 @@ pub async fn create_role(
     };
     let role = state
         .store
-        .create_role(&tenant, name, body.description.trim(), &permissions, Some(&event))
+        .create_role(
+            &tenant,
+            name,
+            body.description.trim(),
+            &permissions,
+            Some(&event),
+        )
         .await?;
     state.audit_after_commit(&tenant, &event).await;
 
