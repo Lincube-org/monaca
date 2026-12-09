@@ -294,7 +294,9 @@ impl Store {
             .execute(&mut *tx)
             .await?
             .rows_affected();
-        if affected > 0 && let Some(event) = event {
+        if affected > 0
+            && let Some(event) = event
+        {
             self.audit_append(&mut *tx, "tenant", event).await?;
         }
         tx.commit().await?;
