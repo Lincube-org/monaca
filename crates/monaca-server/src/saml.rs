@@ -265,14 +265,7 @@ pub async fn delete_saml_connector(
     headers: HeaderMap,
 ) -> Result<StatusCode, ApiError> {
     let (tenant, admin) = authorize_admin(&state, &headers).await?;
-    if !state
-        .store
-        .delete_saml_connector(&tenant, &connector_id)
-        .await?
-    {
-        return Err(ApiError::not_found("SAML connector"));
-    }
-
+    // The deletion and its record are one transaction.
     let event = AuditEvent {
         id: EventId::new(),
         at: state.now(),
@@ -287,9 +280,14 @@ pub async fn delete_saml_connector(
         jti: None,
         payload: json!({ "connector_id": connector_id, "protocol": "saml" }),
     };
-    if let Err(err) = state.audit_tenant(&tenant, &event).await {
-        tracing::warn!(%err, "could not append sso_connector.deleted audit event");
+    if !state
+        .store
+        .delete_saml_connector(&tenant, &connector_id, Some(&event))
+        .await?
+    {
+        return Err(ApiError::not_found("SAML connector"));
     }
+    state.audit_after_commit(&tenant, &event).await;
 
     Ok(StatusCode::NO_CONTENT)
 }
