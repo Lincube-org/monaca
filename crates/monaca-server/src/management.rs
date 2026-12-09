@@ -1075,28 +1075,28 @@ pub async fn update_account(
     let mut profile_payload = serde_json::Map::new();
     // Which fields actually change is decided here; applying them and recording them is one
     // transaction, so one request is one event (docs/security-review-2026-12-08.md).
-    let mut next_display_name: Option<&str> = None;
+    let mut next_display_name: Option<String> = None;
     if let Some(name) = display_name
         && name != account.display_name
     {
-        next_display_name = Some(&name);
+        next_display_name = Some(name.clone());
         changed.push("display_name");
         profile_payload.insert("display_name".into(), json!(name));
     }
-    let mut next_username: Option<(&str, Option<&str>)> = None;
+    let mut next_username: Option<(String, Option<String>)> = None;
     if let Some(username) = username {
         let display = username.display.as_deref().unwrap_or(&username.value);
         if current_username.as_deref() != Some(display) {
-            next_username = Some((&username.value, username.display.as_deref()));
+            next_username = Some((username.value.clone(), username.display.clone()));
             changed.push("username");
             profile_payload.insert("username".into(), json!(display));
         }
     }
-    let mut next_avatar: Option<Option<&str>> = None;
+    let mut next_avatar: Option<Option<String>> = None;
     if let Some(avatar_url) = avatar_url
         && account.avatar_url.as_deref() != avatar_url.as_deref()
     {
-        next_avatar = Some(avatar_url.as_deref());
+        next_avatar = Some(avatar_url.clone());
         changed.push("avatar_url");
         profile_payload.insert("avatar_url".into(), json!(avatar_url));
     }
@@ -1126,9 +1126,11 @@ pub async fn update_account(
             .apply_account_profile_patch(
                 &tenant,
                 account_id,
-                next_display_name,
-                next_username,
-                next_avatar,
+                next_display_name.as_deref(),
+                next_username
+                    .as_ref()
+                    .map(|(value, display)| (value.as_str(), display.as_deref())),
+                next_avatar.as_ref().map(|inner| inner.as_deref()),
                 &event,
             )
             .await?;
