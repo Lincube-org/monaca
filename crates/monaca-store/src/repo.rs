@@ -6594,20 +6594,18 @@ impl Store {
         if let Some(uri) = backchannel_logout_uri {
             match uri {
                 Some(uri) => {
-                    sqlx::query(AssertSqlSafe(String::from(
+                    sqlx::query(
                         "INSERT INTO tenant.client_backchannel_logout (client_id, uri, updated_at)
                          VALUES ($1,$2,now())
                          ON CONFLICT (client_id) DO UPDATE SET uri = EXCLUDED.uri, updated_at = now()",
-                    )))
+                    )
                     .bind(id)
                     .bind(uri)
                     .execute(&mut *tx)
                     .await?;
                 }
                 None => {
-                    sqlx::query(AssertSqlSafe(String::from(
-                        "DELETE FROM tenant.client_backchannel_logout WHERE client_id = $1",
-                    )))
+                    sqlx::query("DELETE FROM tenant.client_backchannel_logout WHERE client_id = $1")
                     .bind(id)
                     .execute(&mut *tx)
                     .await?;
