@@ -32,19 +32,37 @@ import { createMonacaClient } from "../../packages/sdk/src/index.ts";
  * at unrelated steps with "port in use" and passed when re-run. Retrying is the whole fix; the
  * alternative is a dynamic port nobody can reproduce a failure against.
  */
+const liveMocks = new Map<number, ReturnType<typeof Bun.serve>>();
+
 async function serveMock(
   options: Parameters<typeof Bun.serve>[0],
 ): Promise<ReturnType<typeof Bun.serve>> {
+  const port = (options as { port?: number }).port;
+  // A fixed port is a promise that only one listener exists. Earlier runs of the walk-through have
+  // failed at unrelated steps because a mock from a previous step was still bound; closing it here
+  // keeps that promise instead of waiting ten seconds and reporting it as a flake.
+  if (typeof port === "number" && port !== 0) {
+    const previous = liveMocks.get(port);
+    if (previous !== undefined) {
+      try {
+        previous.stop(true);
+      } catch {
+        // Already stopped; the bind below is the authority either way.
+      }
+      liveMocks.delete(port);
+    }
+  }
   for (let attempt = 0; attempt < 40; attempt += 1) {
     try {
-      return Bun.serve(options);
+      const server = Bun.serve(options);
+      if (typeof port === "number" && port !== 0) liveMocks.set(port, server);
+      return server;
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       if (!/in use|EADDRINUSE/i.test(message)) throw error;
       await Bun.sleep(250);
     }
   }
-  const port = (options as { port?: number }).port;
   throw new Error(`port ${port} stayed busy for ten seconds`);
 }
 const ROOT = join(import.meta.dir, "..", "..");
