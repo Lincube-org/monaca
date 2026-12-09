@@ -478,6 +478,11 @@ pub struct IdTokenClaims {
     pub nonce: Option<String>,
     /// `email`, only for `scope` containing `email`.
     pub email: Option<String>,
+    /// `email_verified`, published beside `email` and only when an address is published.
+    ///
+    /// Discovery advertises the claim, so a relying party is entitled to read it; UserInfo answers
+    /// it from the verification timestamp, and this makes the id_token say the same thing.
+    pub email_verified: Option<bool>,
     /// `name`, only for `scope` containing `profile`.
     pub name: Option<String>,
     /// `picture`, only for `scope` containing `profile`.
@@ -510,6 +515,12 @@ impl IdTokenClaims {
         });
         if let Some(nonce) = &self.nonce {
             value["nonce"] = Value::String(nonce.clone());
+        }
+        if self.email.is_some()
+            && let Some(email_verified) = self.email_verified
+        {
+            // Only alongside an address: a boolean about an email nobody sent is noise.
+            value["email_verified"] = Value::Bool(email_verified);
         }
         if let Some(email) = &self.email {
             value["email"] = Value::String(email.clone());

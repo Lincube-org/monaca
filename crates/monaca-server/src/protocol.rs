@@ -4314,6 +4314,17 @@ async fn authorization_code_grant(
         .map_err(ApiError::internal)?;
 
     let id_token = if row.scope.iter().any(|scope| scope == "openid") {
+        // The address is published together with the claim that says whether it was proven;
+        // discovery advertises that claim, so leaving it out made the two disagree.
+        let email_verified = if row.scope.iter().any(|scope| scope == "email") {
+            state
+                .store
+                .primary_email_verified(&tenant, account.account_id())
+                .await
+                .unwrap_or(false)
+        } else {
+            false
+        };
         let id_claims = IdTokenClaims {
             iss: tenant.issuer.clone(),
             sub: account.account_id().to_typed_string(),
@@ -4328,6 +4339,7 @@ async fn authorization_code_grant(
                 .iter()
                 .any(|scope| scope == "email")
                 .then(|| account.primary_email.clone()),
+        email_verified: row.scope.iter().any(|scope| scope == "email").then_some(email_verified),
             name: row
                 .scope
                 .iter()
@@ -4500,6 +4512,17 @@ async fn device_code_grant(
         .map_err(ApiError::internal)?;
 
     let id_token = if row.scope.iter().any(|scope| scope == "openid") {
+        // The address is published together with the claim that says whether it was proven;
+        // discovery advertises that claim, so leaving it out made the two disagree.
+        let email_verified = if row.scope.iter().any(|scope| scope == "email") {
+            state
+                .store
+                .primary_email_verified(&tenant, account.account_id())
+                .await
+                .unwrap_or(false)
+        } else {
+            false
+        };
         let id_claims = IdTokenClaims {
             iss: tenant.issuer.clone(),
             sub: account.account_id().to_typed_string(),
@@ -4514,6 +4537,7 @@ async fn device_code_grant(
                 .iter()
                 .any(|scope| scope == "email")
                 .then(|| account.primary_email.clone()),
+        email_verified: row.scope.iter().any(|scope| scope == "email").then_some(email_verified),
             name: row
                 .scope
                 .iter()
@@ -4735,6 +4759,17 @@ async fn refresh_grant(
         .map_err(ApiError::internal)?;
 
     let id_token = if scope.iter().any(|scope| scope == "openid") {
+        // The address is published together with the claim that says whether it was proven;
+        // discovery advertises that claim, so leaving it out made the two disagree.
+        let email_verified = if scope.iter().any(|scope| scope == "email") {
+            state
+                .store
+                .primary_email_verified(&tenant, account.account_id())
+                .await
+                .unwrap_or(false)
+        } else {
+            false
+        };
         let id_claims = IdTokenClaims {
             iss: tenant.issuer.clone(),
             sub: account.account_id().to_typed_string(),
@@ -4749,6 +4784,7 @@ async fn refresh_grant(
                 .iter()
                 .any(|scope| scope == "email")
                 .then(|| account.primary_email.clone()),
+        email_verified: scope.iter().any(|scope| scope == "email").then_some(email_verified),
             name: scope
                 .iter()
                 .any(|scope| scope == "profile")
@@ -5608,6 +5644,17 @@ async fn ciba_grant(
 
     // Built unconditionally and kept only when `openid` was requested: a closure cannot await, and
     // the two extra claim lookups are cheap next to the signing that follows.
+    // The address is published together with the claim that says whether it was proven;
+    // discovery advertises that claim, so leaving it out made the two disagree.
+    let email_verified = if row.scope.iter().any(|scope| scope == "email") {
+        state
+            .store
+            .primary_email_verified(&tenant, account_id)
+            .await
+            .unwrap_or(false)
+    } else {
+        false
+    };
     let id_claims = IdTokenClaims {
         iss: tenant.issuer.clone(),
         sub: account_id.to_typed_string(),
@@ -5622,6 +5669,7 @@ async fn ciba_grant(
             .iter()
             .any(|scope| scope == "email")
             .then(|| account.primary_email.clone()),
+    email_verified: row.scope.iter().any(|scope| scope == "email").then_some(email_verified),
         name: row
             .scope
             .iter()
