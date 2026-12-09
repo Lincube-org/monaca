@@ -293,6 +293,26 @@ pub async fn create_connector(
 
     let sealed = seal(&state.tenant_dek(&tenant)?, body.client_secret.as_bytes())
         .map_err(ApiError::internal)?;
+    // Every field the event names is an input, so it can be built before the row exists and written
+    // in the same transaction.
+    let event = AuditEvent {
+        id: EventId::new(),
+        at: state.now(),
+        action: "connector.created".into(),
+        actor_chain: vec![admin.actor()],
+        subject: AuditSubject {
+            subject_type: AuditActorType::Tenant,
+            id: None,
+        },
+        decision: AuditDecision::Allow,
+        grant_id: None,
+        jti: None,
+        payload: json!({
+            "connector_id": connector_id,
+            "provider": provider,
+            "link_policy": link_policy,
+        }),
+    };
     let connector = state
         .store
         .create_social_connector(
@@ -308,30 +328,10 @@ pub async fn create_connector(
             body.client_id.trim(),
             &sealed,
             &scopes,
+            Some(&event),
         )
         .await?;
-
-    let event = AuditEvent {
-        id: EventId::new(),
-        at: state.now(),
-        action: "connector.created".into(),
-        actor_chain: vec![admin.actor()],
-        subject: AuditSubject {
-            subject_type: AuditActorType::Tenant,
-            id: None,
-        },
-        decision: AuditDecision::Allow,
-        grant_id: None,
-        jti: None,
-        payload: json!({
-            "connector_id": connector.connector_id,
-            "provider": connector.provider,
-            "link_policy": connector.link_policy,
-        }),
-    };
-    if let Err(err) = state.audit_tenant(&tenant, &event).await {
-        tracing::warn!(%err, "could not append connector.created audit event");
-    }
+    state.audit_after_commit(&tenant, &event).await;
 
     Ok((StatusCode::CREATED, Json(connector_json(&connector))).into_response())
 }

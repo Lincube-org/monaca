@@ -3490,9 +3490,11 @@ impl Store {
         client_id: &str,
         client_secret_enc: &[u8],
         scopes: &[String],
+        event: Option<&monaca_audit::AuditEvent>,
     ) -> Result<SocialConnectorRow, StoreError> {
         let pool = self.tenant_pool(&tenant.db_name).await?;
-        sqlx::query_as::<_, SocialConnectorRow>(
+        let mut tx = pool.begin().await?;
+        let row = sqlx::query_as::<_, SocialConnectorRow>(
             "INSERT INTO tenant.social_connectors
                 (id, connector_id, provider, display_name, enabled, link_policy, authorize_url,
                  token_url, userinfo_url, client_id, client_secret_enc, scopes)
@@ -3513,9 +3515,14 @@ impl Store {
         .bind(client_id)
         .bind(client_secret_enc)
         .bind(scopes)
-        .fetch_one(&pool)
+        .fetch_one(&mut *tx)
         .await
-        .map_err(|err| unique_conflict(err, "connector"))
+        .map_err(|err| unique_conflict(err, "connector"))?;
+        if let Some(event) = event {
+            self.audit_append(&mut *tx, "tenant", event).await?;
+        }
+        tx.commit().await?;
+        Ok(row)
     }
 
     /// Change the writable half of a connector; absent fields keep their value.
