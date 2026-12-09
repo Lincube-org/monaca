@@ -6529,6 +6529,7 @@ impl Store {
         custom_css: Option<&str>,
         tls_client_cert_sha256: Option<Option<&str>>,
         jwks: Option<Option<&Value>>,
+        backchannel_logout_uri: Option<Option<&str>>,
         event: Option<&monaca_audit::AuditEvent>,
     ) -> Result<bool, StoreError> {
         let pool = self.tenant_pool(&tenant.db_name).await?;
@@ -6586,6 +6587,32 @@ impl Store {
             .bind(keys)
             .execute(&mut *tx)
             .await?;
+        }
+
+        // The registered back-channel endpoint lives in its own table, and clearing it is a DELETE
+        // rather than a NULL: "no endpoint" and "an endpoint that was erased" have to be one fact.
+        if let Some(uri) = backchannel_logout_uri {
+            match uri {
+                Some(uri) => {
+                    sqlx::query(AssertSqlSafe(String::from(
+                        "INSERT INTO tenant.client_backchannel_logout (client_id, uri, updated_at)
+                         VALUES ($1,$2,now())
+                         ON CONFLICT (client_id) DO UPDATE SET uri = EXCLUDED.uri, updated_at = now()",
+                    )))
+                    .bind(id)
+                    .bind(uri)
+                    .execute(&mut *tx)
+                    .await?;
+                }
+                None => {
+                    sqlx::query(AssertSqlSafe(String::from(
+                        "DELETE FROM tenant.client_backchannel_logout WHERE client_id = $1",
+                    )))
+                    .bind(id)
+                    .execute(&mut *tx)
+                    .await?;
+                }
+            }
         }
 
         if let Some(uris) = redirect_uris {

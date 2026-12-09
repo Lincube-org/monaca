@@ -392,6 +392,7 @@ pub async fn update_client(
     // PATCH that changes a credential and a name is still one transaction and one event.
     let mut tls_pin: Option<Option<String>> = None;
     let mut jwks_update: Option<Option<serde_json::Value>> = None;
+    let mut backchannel_update: Option<Option<String>> = None;
 
     // The certificate pin is validated on its own even though it is applied with everything else:
     // it is a credential, and a malformed one must be refused before any row is touched.
@@ -477,6 +478,7 @@ pub async fn update_client(
             custom_css.as_deref(),
             tls_pin.as_ref().map(|pin| pin.as_deref()),
             jwks_update.as_ref().map(|keys| keys.as_ref()),
+            backchannel_update.as_ref().map(|uri| uri.as_deref()),
             Some(&event),
         )
         .await?
@@ -488,11 +490,7 @@ pub async fn update_client(
     // must not mean the same thing here, or a PATCH that renames an application would silently
     // stop its back-channel logout.
     if let Some(raw) = body.backchannel_logout_uri.as_deref() {
-        let uri = normalise_backchannel_uri(raw)?;
-        state
-            .store
-            .set_client_backchannel_logout(&tenant, row.id, uri.as_deref())
-            .await?;
+        backchannel_update = Some(normalise_backchannel_uri(raw)?);
     }
 
     // R1-07: a registered key set is what makes `private_key_jwt` — and a signed request object
