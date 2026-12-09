@@ -1890,6 +1890,55 @@ impl Store {
         Ok(result.rows_affected() > 0)
     }
 
+    /// Change an account's state, cut its live access, and record it — one transaction.
+    ///
+    /// Suspending an account is the moment a person loses access, so the state change, the session
+    /// and refresh-token revocations and the event travel together: a suspended account with live
+    /// sessions, or a suspension nobody recorded, are both states this refuses to produce.
+    pub async fn set_account_state_audited(
+        &self,
+        tenant: &TenantRow,
+        account_id: AccountId,
+        state: &str,
+        revoke_access: bool,
+        event: &monaca_audit::AuditEvent,
+    ) -> Result<bool, StoreError> {
+        let pool = self.tenant_pool(&tenant.db_name).await?;
+        let mut tx = pool.begin().await?;
+        let changed = sqlx::query(
+            "UPDATE tenant.accounts SET state = $2, updated_at = now() WHERE id = $1",
+        )
+        .bind(account_id.uuid())
+        .bind(state)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected()
+            > 0;
+        if !changed {
+            tx.rollback().await?;
+            return Ok(false);
+        }
+        if revoke_access {
+            sqlx::query(
+                "UPDATE tenant.sessions SET revoked_at = now()
+                 WHERE account_id = $1 AND revoked_at IS NULL",
+            )
+            .bind(account_id.uuid())
+            .execute(&mut *tx)
+            .await?;
+            sqlx::query(
+                "UPDATE tenant.refresh_tokens SET revoked_at = now()
+                 WHERE account_id = $1 AND revoked_at IS NULL",
+            )
+            .bind(account_id.uuid())
+            .execute(&mut *tx)
+            .await?;
+        }
+        self.audit_append(&mut *tx, "tenant", event).await?;
+        tx.commit().await?;
+        Ok(true)
+    }
+
     /// Set or clear the owner override on one account. The management API never calls this: the
     /// only route that clears `is_tenant_admin` is the `tenant demote-admin` CLI.
     pub async fn set_tenant_admin(

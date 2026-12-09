@@ -1041,24 +1041,7 @@ pub async fn update_account(
     if let Some(target) = state_change
         && account.state != target
     {
-        if !state
-            .store
-            .set_account_state(&tenant, account_id, target)
-            .await?
-        {
-            return Err(ApiError::not_found("account"));
-        }
-        if target == "disabled" {
-            state
-                .store
-                .revoke_account_sessions(&tenant, account_id)
-                .await?;
-            state
-                .store
-                .revoke_account_refresh_tokens(&tenant, account_id)
-                .await?;
-        }
-
+        // The state change, the revocations it implies and the event are one transaction.
         let event = AuditEvent {
             id: EventId::new(),
             at: state.now(),
@@ -1077,9 +1060,14 @@ pub async fn update_account(
             jti: None,
             payload: json!({ "email": account.primary_email }),
         };
-        if let Err(err) = state.audit_tenant(&tenant, &event).await {
-            tracing::warn!(%err, "could not append the account state audit event");
+        if !state
+            .store
+            .set_account_state_audited(&tenant, account_id, target, target == "disabled", &event)
+            .await?
+        {
+            return Err(ApiError::not_found("account"));
         }
+        state.audit_after_commit(&tenant, &event).await;
     }
 
     let current_username = state.store.account_username(&tenant, account_id).await?;
