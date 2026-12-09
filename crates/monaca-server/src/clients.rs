@@ -448,6 +448,22 @@ pub async fn update_client(
         None => None,
     };
 
+    // The row, its redirect URIs and this event share one transaction; the TLS pin, the
+    // back-channel URI and the key set are written around it by their own setters.
+    let event = AuditEvent {
+        id: EventId::new(),
+        at: state.now(),
+        action: "client.updated".into(),
+        actor_chain: vec![admin.actor()],
+        subject: AuditSubject {
+            subject_type: AuditActorType::Tenant,
+            id: None,
+        },
+        decision: AuditDecision::Allow,
+        grant_id: None,
+        jti: None,
+        payload: json!({ "client_id": row.client_id }),
+    };
     if !state
         .store
         .update_client(
@@ -459,6 +475,7 @@ pub async fn update_client(
             post_logout.as_deref(),
             cors_allowed_origins.as_deref(),
             custom_css.as_deref(),
+            Some(&event),
         )
         .await?
     {
@@ -485,23 +502,7 @@ pub async fn update_client(
             .set_client_jwks(&tenant, row.id, jwks.as_ref())
             .await?;
     }
-    let event = AuditEvent {
-        id: EventId::new(),
-        at: state.now(),
-        action: "client.updated".into(),
-        actor_chain: vec![admin.actor()],
-        subject: AuditSubject {
-            subject_type: AuditActorType::Tenant,
-            id: None,
-        },
-        decision: AuditDecision::Allow,
-        grant_id: None,
-        jti: None,
-        payload: json!({ "client_id": row.client_id }),
-    };
-    if let Err(err) = state.audit_tenant(&tenant, &event).await {
-        tracing::warn!(%err, "could not append client.updated audit event");
-    }
+    state.audit_after_commit(&tenant, &event).await;
 
     let updated = load_client(&state, &tenant, &client).await?;
     let (stored_redirects, stored_post_logout, stored_backchannel) =

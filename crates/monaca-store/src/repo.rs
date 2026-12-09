@@ -6512,6 +6512,11 @@ impl Store {
     ///
     /// The protocol id, the kind and the secret are immutable here. A `None` list is left alone;
     /// a `Some` list replaces the stored set wholesale (including an empty one).
+    /// Update the fields named, and append the event that describes it, in one transaction.
+    ///
+    /// The event is optional so a caller without one keeps the old behaviour; every caller today
+    /// passes one, because a client that changed without a record is what P1-8 is about.
+    #[allow(clippy::too_many_arguments)]
     pub async fn update_client(
         &self,
         tenant: &TenantRow,
@@ -6522,6 +6527,7 @@ impl Store {
         post_logout_redirect_uris: Option<&[String]>,
         cors_allowed_origins: Option<&[String]>,
         custom_css: Option<&str>,
+        event: Option<&monaca_audit::AuditEvent>,
     ) -> Result<bool, StoreError> {
         let pool = self.tenant_pool(&tenant.db_name).await?;
         let mut tx = pool.begin().await?;
@@ -6564,6 +6570,9 @@ impl Store {
             }
         }
 
+        if let Some(event) = event {
+            self.audit_append(&mut *tx, "tenant", event).await?;
+        }
         tx.commit().await?;
         Ok(true)
     }
