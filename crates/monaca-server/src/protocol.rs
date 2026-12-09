@@ -4339,7 +4339,11 @@ async fn authorization_code_grant(
                 .iter()
                 .any(|scope| scope == "email")
                 .then(|| account.primary_email.clone()),
-        email_verified: row.scope.iter().any(|scope| scope == "email").then_some(email_verified),
+            email_verified: row
+                .scope
+                .iter()
+                .any(|scope| scope == "email")
+                .then_some(email_verified),
             name: row
                 .scope
                 .iter()
@@ -4537,7 +4541,11 @@ async fn device_code_grant(
                 .iter()
                 .any(|scope| scope == "email")
                 .then(|| account.primary_email.clone()),
-        email_verified: row.scope.iter().any(|scope| scope == "email").then_some(email_verified),
+            email_verified: row
+                .scope
+                .iter()
+                .any(|scope| scope == "email")
+                .then_some(email_verified),
             name: row
                 .scope
                 .iter()
@@ -4784,7 +4792,10 @@ async fn refresh_grant(
                 .iter()
                 .any(|scope| scope == "email")
                 .then(|| account.primary_email.clone()),
-        email_verified: scope.iter().any(|scope| scope == "email").then_some(email_verified),
+            email_verified: scope
+                .iter()
+                .any(|scope| scope == "email")
+                .then_some(email_verified),
             name: scope
                 .iter()
                 .any(|scope| scope == "profile")
@@ -5669,7 +5680,11 @@ async fn ciba_grant(
             .iter()
             .any(|scope| scope == "email")
             .then(|| account.primary_email.clone()),
-    email_verified: row.scope.iter().any(|scope| scope == "email").then_some(email_verified),
+        email_verified: row
+            .scope
+            .iter()
+            .any(|scope| scope == "email")
+            .then_some(email_verified),
         name: row
             .scope
             .iter()
