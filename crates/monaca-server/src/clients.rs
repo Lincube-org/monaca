@@ -388,9 +388,13 @@ pub async fn update_client(
     .await?;
     let row = load_client(&state, &tenant, &client).await?;
 
-    // The certificate pin is applied on its own rather than threaded through the wide update
-    // below: it is a credential, and a change to it deserves its own validation and its own line
-    // in the audit trail.
+    // The pin and the key set are validated here and applied inside the single update below, so a
+    // PATCH that changes a credential and a name is still one transaction and one event.
+    let mut tls_pin: Option<Option<&str>> = None;
+    let mut jwks_update: Option<Option<serde_json::Value>> = None;
+
+    // The certificate pin is validated on its own even though it is applied with everything else:
+    // it is a credential, and a malformed one must be refused before any row is touched.
     if let Some(raw) = body.tls_client_cert_sha256.as_deref() {
         let fingerprint = raw.trim().to_ascii_lowercase();
         let cleared = fingerprint.is_empty();
@@ -407,10 +411,7 @@ pub async fn update_client(
         } else {
             Some(fingerprint.as_str())
         };
-        state
-            .store
-            .set_client_tls_cert(&tenant, row.id, pinned)
-            .await?;
+        tls_pin = Some(pinned);
     }
 
     let name = match body.name.as_deref().map(str::trim) {
@@ -475,6 +476,8 @@ pub async fn update_client(
             post_logout.as_deref(),
             cors_allowed_origins.as_deref(),
             custom_css.as_deref(),
+            tls_pin,
+            jwks_update.as_ref().map(|keys| keys.as_ref()),
             Some(&event),
         )
         .await?
@@ -496,11 +499,7 @@ pub async fn update_client(
     // R1-07: a registered key set is what makes `private_key_jwt` — and a signed request object
     // at the authorize endpoint — possible for this client.
     if let Some(raw) = body.jwks.as_ref() {
-        let jwks = normalise_client_jwks(raw)?;
-        state
-            .store
-            .set_client_jwks(&tenant, row.id, jwks.as_ref())
-            .await?;
+        jwks_update = Some(normalise_client_jwks(raw)?);
     }
     state.audit_after_commit(&tenant, &event).await;
 

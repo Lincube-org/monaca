@@ -6527,6 +6527,8 @@ impl Store {
         post_logout_redirect_uris: Option<&[String]>,
         cors_allowed_origins: Option<&[String]>,
         custom_css: Option<&str>,
+        tls_client_cert_sha256: Option<Option<&str>>,
+        jwks: Option<Option<&Value>>,
         event: Option<&monaca_audit::AuditEvent>,
     ) -> Result<bool, StoreError> {
         let pool = self.tenant_pool(&tenant.db_name).await?;
@@ -6551,6 +6553,39 @@ impl Store {
         .await?;
         if result.rows_affected() == 0 {
             return Ok(false);
+        }
+
+        // The pin and the key set move the authentication method with them, which is why they are
+        // spelled out here rather than delegated: the two setters below still exist for callers
+        // that are not this one, and they disagree with each other about the default method.
+        if let Some(pin) = tls_client_cert_sha256 {
+            let method = if pin.is_some() {
+                "tls_client_auth"
+            } else {
+                "client_secret_basic"
+            };
+            sqlx::query(
+                "UPDATE tenant.clients
+                 SET tls_client_cert_sha256 = $2, token_auth_method = $3, updated_at = now()
+                 WHERE id = $1",
+            )
+            .bind(id)
+            .bind(pin)
+            .bind(method)
+            .execute(&mut *tx)
+            .await?;
+        }
+        if let Some(keys) = jwks {
+            sqlx::query(
+                "UPDATE tenant.clients SET jwks = $2,
+                 token_auth_method = CASE WHEN $2 IS NULL THEN token_auth_method
+                 ELSE 'private_key_jwt' END
+                 WHERE id = $1",
+            )
+            .bind(id)
+            .bind(keys)
+            .execute(&mut *tx)
+            .await?;
         }
 
         if let Some(uris) = redirect_uris {
