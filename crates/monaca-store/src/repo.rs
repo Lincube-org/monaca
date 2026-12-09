@@ -4633,22 +4633,33 @@ impl Store {
 
     /// Assign a role to an account; the primary key makes a second assignment a no-op. Returns
     /// whether this call actually added the row, so the caller audits only a real change.
+    /// Grant a role and record the grant in one transaction.
+    ///
+    /// The event is appended only when the assignment is new: re-granting a role an account already
+    /// holds changes nothing, and a record of "granted X to X" is not a record.
     pub async fn assign_role(
         &self,
         tenant: &TenantRow,
         account_id: AccountId,
         role_id: Uuid,
+        event: Option<&monaca_audit::AuditEvent>,
     ) -> Result<bool, StoreError> {
         let pool = self.tenant_pool(&tenant.db_name).await?;
+        let mut tx = pool.begin().await?;
         let result = sqlx::query(
             "INSERT INTO tenant.account_roles (account_id, role_id) VALUES ($1,$2)
              ON CONFLICT DO NOTHING",
         )
         .bind(account_id.uuid())
         .bind(role_id)
-        .execute(&pool)
+        .execute(&mut *tx)
         .await?;
-        Ok(result.rows_affected() > 0)
+        let granted = result.rows_affected() > 0;
+        if granted && let Some(event) = event {
+            self.audit_append(&mut *tx, "tenant", event).await?;
+        }
+        tx.commit().await?;
+        Ok(granted)
     }
 
     /// Remove one assignment; false when the account did not hold the role.

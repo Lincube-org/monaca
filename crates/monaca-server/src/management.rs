@@ -2528,14 +2528,8 @@ pub async fn assign_role(
     let Some(role_row) = state.store.role_by_id(&tenant, role_id.uuid()).await? else {
         return Err(ApiError::not_found("role"));
     };
-    if !state
-        .store
-        .assign_role(&tenant, account_id, role_id.uuid())
-        .await?
-    {
-        return Ok(StatusCode::NO_CONTENT);
-    }
-
+    // The grant and its record are one transaction, and a repeat grant writes neither: the store
+    // appends only when the assignment is new.
     let event = AuditEvent {
         id: EventId::new(),
         at: state.now(),
@@ -2553,9 +2547,14 @@ pub async fn assign_role(
             "role_id": role_id.to_typed_string(),
         }),
     };
-    if let Err(err) = state.audit_tenant(&tenant, &event).await {
-        tracing::warn!(%err, "could not append role.assigned audit event");
+    if !state
+        .store
+        .assign_role(&tenant, account_id, role_id.uuid(), Some(&event))
+        .await?
+    {
+        return Ok(StatusCode::NO_CONTENT);
     }
+    state.audit_after_commit(&tenant, &event).await;
     Ok(StatusCode::NO_CONTENT)
 }
 

@@ -1645,13 +1645,8 @@ async fn apply_role_attribute(
             );
             continue;
         }
-        if !state
-            .store
-            .assign_role(tenant, account.account_id(), role.id)
-            .await?
-        {
-            continue;
-        }
+        // The grant made by an assertion and its record are one transaction, the same as a grant
+        // made through the management API.
         let event = AuditEvent {
             id: EventId::new(),
             at: state.now(),
@@ -1670,9 +1665,14 @@ async fn apply_role_attribute(
                 "sso_connector": connector.connector_id,
             }),
         };
-        if let Err(err) = state.audit_tenant(tenant, &event).await {
-            tracing::warn!(%err, "could not append role.assigned audit event");
+        if !state
+            .store
+            .assign_role(tenant, account.account_id(), role.id, Some(&event))
+            .await?
+        {
+            continue;
         }
+        state.audit_after_commit(tenant, &event).await;
     }
     Ok(())
 }
