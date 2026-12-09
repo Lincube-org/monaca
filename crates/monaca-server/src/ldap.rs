@@ -1529,14 +1529,17 @@ fn parse_connector_fields(
     })
 }
 
-async fn audit_connector(
-    state: &Arc<AppState>,
-    tenant: &TenantRow,
+/// The event for a connector change, built without sending it.
+///
+/// Split from audit_connector so a caller that writes the row in its own transaction can append the
+/// same event inside it; every field comes from a row that was already read.
+fn connector_event(
+    state: &AppState,
     admin: &crate::management::AdminPrincipal,
     action: &str,
     row: &LdapConnectorRow,
     extra: Value,
-) {
+) -> AuditEvent {
     let mut payload = json!({
         "connector_id": row.name.clone(),
         "display_name": row.display_name.clone(),
@@ -1566,6 +1569,20 @@ async fn audit_connector(
         jti: None,
         payload,
     };
+    event
+}
+
+/// Build a connector event and append it. Callers that write inside their own transaction use
+/// [`connector_event`] and pass the result to the store instead.
+async fn audit_connector(
+    state: &Arc<AppState>,
+    tenant: &TenantRow,
+    admin: &crate::management::AdminPrincipal,
+    action: &str,
+    row: &LdapConnectorRow,
+    extra: Value,
+) {
+    let event = connector_event(state, admin, action, row, extra);
     if let Err(err) = state.audit_tenant(tenant, &event).await {
         tracing::warn!(%err, action, "could not append an LDAP connector audit event");
     }
@@ -1750,21 +1767,18 @@ pub async fn delete_ldap_connector(
     Path(connector): Path<String>,
 ) -> Result<Response, ApiError> {
     let (tenant, admin) = authorize_admin(&state, &headers).await?;
-    let existing = state.store.ldap_connector(&tenant, &connector).await?;
+    // The row and its event leave together; every field the event names comes from the row that
+    // was read above, so the event can be built before the delete.
+    let Some(row) = state.store.ldap_connector(&tenant, &connector).await? else {
+        return Ok(StatusCode::NO_CONTENT.into_response());
+    };
+    let event = connector_event(&state, &admin, "ldap_connector.deleted", &row, json!({}));
     let deleted = state
         .store
-        .delete_ldap_connector(&tenant, &connector)
+        .delete_ldap_connector(&tenant, &connector, Some(&event))
         .await?;
-    if deleted && let Some(row) = existing.as_ref() {
-        audit_connector(
-            &state,
-            &tenant,
-            &admin,
-            "ldap_connector.deleted",
-            row,
-            json!({}),
-        )
-        .await;
+    if deleted {
+        state.audit_after_commit(&tenant, &event).await;
     }
     Ok(StatusCode::NO_CONTENT.into_response())
 }

@@ -280,17 +280,24 @@ impl Store {
     }
 
     /// Delete a connector by slug. `false` means it did not exist.
+    /// Delete a directory and record it in one transaction.
     pub async fn delete_ldap_connector(
         &self,
         tenant: &TenantRow,
         name: &str,
+        event: Option<&monaca_audit::AuditEvent>,
     ) -> Result<bool, StoreError> {
         let pool = self.tenant_pool(&tenant.db_name).await?;
+        let mut tx = pool.begin().await?;
         let affected = sqlx::query("DELETE FROM tenant.ldap_connectors WHERE name = $1")
             .bind(name)
-            .execute(&pool)
+            .execute(&mut *tx)
             .await?
             .rows_affected();
+        if affected > 0 && let Some(event) = event {
+            self.audit_append(&mut *tx, "tenant", event).await?;
+        }
+        tx.commit().await?;
         Ok(affected > 0)
     }
 }
