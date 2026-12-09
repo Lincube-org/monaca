@@ -512,14 +512,7 @@ pub async fn delete_connector(
     headers: HeaderMap,
 ) -> Result<StatusCode, ApiError> {
     let (tenant, admin) = authorize_admin(&state, &headers).await?;
-    if !state
-        .store
-        .delete_social_connector(&tenant, &connector_id)
-        .await?
-    {
-        return Err(ApiError::not_found("connector"));
-    }
-
+    // The deletion and its record are one transaction.
     let event = AuditEvent {
         id: EventId::new(),
         at: state.now(),
@@ -534,9 +527,14 @@ pub async fn delete_connector(
         jti: None,
         payload: json!({ "connector_id": connector_id }),
     };
-    if let Err(err) = state.audit_tenant(&tenant, &event).await {
-        tracing::warn!(%err, "could not append connector.deleted audit event");
+    if !state
+        .store
+        .delete_social_connector(&tenant, &connector_id, Some(&event))
+        .await?
+    {
+        return Err(ApiError::not_found("connector"));
     }
+    state.audit_after_commit(&tenant, &event).await;
 
     Ok(StatusCode::NO_CONTENT)
 }

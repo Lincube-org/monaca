@@ -3556,17 +3556,25 @@ impl Store {
     }
 
     /// Delete a connector, and with it every identity that used it; false when it did not exist.
+    /// Delete a connector and record it in one transaction.
     pub async fn delete_social_connector(
         &self,
         tenant: &TenantRow,
         connector_id: &str,
+        event: Option<&monaca_audit::AuditEvent>,
     ) -> Result<bool, StoreError> {
         let pool = self.tenant_pool(&tenant.db_name).await?;
+        let mut tx = pool.begin().await?;
         let result = sqlx::query("DELETE FROM tenant.social_connectors WHERE connector_id = $1")
             .bind(connector_id)
-            .execute(&pool)
+            .execute(&mut *tx)
             .await?;
-        Ok(result.rows_affected() > 0)
+        let deleted = result.rows_affected() > 0;
+        if deleted && let Some(event) = event {
+            self.audit_append(&mut *tx, "tenant", event).await?;
+        }
+        tx.commit().await?;
+        Ok(deleted)
     }
 
     /// The account a provider subject is linked to.
