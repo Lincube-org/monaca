@@ -2823,11 +2823,43 @@ impl Store {
         id: WebhookId,
     ) -> Result<bool, StoreError> {
         let pool = self.tenant_pool(&tenant.db_name).await?;
+        let mut tx = pool.begin().await?;
+        let deleted = self.delete_webhook_tx(&mut tx, id).await?;
+        tx.commit().await?;
+        Ok(deleted)
+    }
+
+    /// Delete a webhook on a caller's transaction; false when it did not exist.
+    pub async fn delete_webhook_tx(
+        &self,
+        tx: &mut PgConnection,
+        id: WebhookId,
+    ) -> Result<bool, StoreError> {
         let result = sqlx::query("DELETE FROM tenant.webhooks WHERE id = $1")
             .bind(id.uuid())
-            .execute(&pool)
+            .execute(&mut *tx)
             .await?;
         Ok(result.rows_affected() > 0)
+    }
+
+    /// Delete a webhook and append the deletion event in one transaction.
+    ///
+    /// A subscription that disappears without a record is worse than one that stays: the operator
+    /// cannot tell whether it was removed on purpose or never existed.
+    pub async fn delete_webhook_audited(
+        &self,
+        tenant: &TenantRow,
+        id: WebhookId,
+        event: &monaca_audit::AuditEvent,
+    ) -> Result<bool, StoreError> {
+        let pool = self.tenant_pool(&tenant.db_name).await?;
+        let mut tx = pool.begin().await?;
+        let deleted = self.delete_webhook_tx(&mut tx, id).await?;
+        if deleted {
+            self.audit_append(&mut *tx, "tenant", event).await?;
+        }
+        tx.commit().await?;
+        Ok(deleted)
     }
 
     /// Record the outcome of one delivery, after its last attempt.

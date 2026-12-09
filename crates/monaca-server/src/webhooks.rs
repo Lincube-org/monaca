@@ -317,10 +317,8 @@ pub async fn delete_webhook(
     )
     .await?;
     let id = parse_webhook_id(&id)?;
-    if !state.store.delete_webhook(&tenant, id).await? {
-        return Err(ApiError::not_found("webhook"));
-    }
-
+    // The row and its event leave together: a subscription that disappears without a record is
+    // worse than one that stays, because nobody can tell removal from never-existed.
     let event = AuditEvent {
         id: EventId::new(),
         at: state.now(),
@@ -335,9 +333,14 @@ pub async fn delete_webhook(
         jti: None,
         payload: json!({ "webhook_id": id.to_typed_string() }),
     };
-    if let Err(err) = state.audit_tenant(&tenant, &event).await {
-        tracing::warn!(%err, "could not append webhook.deleted audit event");
+    if !state
+        .store
+        .delete_webhook_audited(&tenant, id, &event)
+        .await?
+    {
+        return Err(ApiError::not_found("webhook"));
     }
+    state.audit_after_commit(&tenant, &event).await;
 
     Ok(StatusCode::NO_CONTENT)
 }
