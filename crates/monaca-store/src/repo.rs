@@ -4558,15 +4558,22 @@ impl Store {
     }
 
     /// Create a role; a name another row holds is `AlreadyExists { entity: "role" }`.
+    /// Create a role and append its event in one transaction.
+    ///
+    /// The event is optional so a caller without one keeps the old behaviour; the management API
+    /// passes one, because a role that grants permissions and left no record is the worst version
+    /// of the state P1-8 describes.
     pub async fn create_role(
         &self,
         tenant: &TenantRow,
         name: &str,
         description: &str,
         permissions: &[String],
+        event: Option<&monaca_audit::AuditEvent>,
     ) -> Result<RoleRow, StoreError> {
         let pool = self.tenant_pool(&tenant.db_name).await?;
-        sqlx::query_as::<_, RoleRow>(
+        let mut tx = pool.begin().await?;
+        let row = sqlx::query_as::<_, RoleRow>(
             "INSERT INTO tenant.roles (id, name, description, permissions)
              VALUES ($1,$2,$3,$4)
              RETURNING id, name, description, permissions, created_at, updated_at",
@@ -4575,9 +4582,14 @@ impl Store {
         .bind(name)
         .bind(description)
         .bind(permissions)
-        .fetch_one(&pool)
+        .fetch_one(&mut *tx)
         .await
-        .map_err(|err| unique_conflict(err, "role"))
+        .map_err(|err| unique_conflict(err, "role"))?;
+        if let Some(event) = event {
+            self.audit_append(&mut *tx, "tenant", event).await?;
+        }
+        tx.commit().await?;
+        Ok(row)
     }
 
     /// Change the fields the caller supplied and stamp `updated_at`; `None` leaves a field alone.

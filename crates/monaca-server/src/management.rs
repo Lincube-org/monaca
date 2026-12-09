@@ -2310,11 +2310,8 @@ pub async fn create_role(
         }
     }
 
-    let role = state
-        .store
-        .create_role(&tenant, name, body.description.trim(), &permissions)
-        .await?;
-
+    // The role and its event are one transaction: a role that grants permissions and left no
+    // record is the worst version of the state P1-8 describes.
     let event = AuditEvent {
         id: EventId::new(),
         at: state.now(),
@@ -2327,11 +2324,13 @@ pub async fn create_role(
         decision: AuditDecision::Allow,
         grant_id: None,
         jti: None,
-        payload: json!({ "name": role.name }),
+        payload: json!({ "name": name, "permissions": permissions }),
     };
-    if let Err(err) = state.audit_tenant(&tenant, &event).await {
-        tracing::warn!(%err, "could not append role.created audit event");
-    }
+    let role = state
+        .store
+        .create_role(&tenant, name, body.description.trim(), &permissions, Some(&event))
+        .await?;
+    state.audit_after_commit(&tenant, &event).await;
 
     Ok((StatusCode::CREATED, Json(role_json(&role))).into_response())
 }
