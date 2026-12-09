@@ -1905,15 +1905,14 @@ impl Store {
     ) -> Result<bool, StoreError> {
         let pool = self.tenant_pool(&tenant.db_name).await?;
         let mut tx = pool.begin().await?;
-        let changed = sqlx::query(
-            "UPDATE tenant.accounts SET state = $2, updated_at = now() WHERE id = $1",
-        )
-        .bind(account_id.uuid())
-        .bind(state)
-        .execute(&mut *tx)
-        .await?
-        .rows_affected()
-            > 0;
+        let changed =
+            sqlx::query("UPDATE tenant.accounts SET state = $2, updated_at = now() WHERE id = $1")
+                .bind(account_id.uuid())
+                .bind(state)
+                .execute(&mut *tx)
+                .await?
+                .rows_affected()
+                > 0;
         if !changed {
             tx.rollback().await?;
             return Ok(false);
