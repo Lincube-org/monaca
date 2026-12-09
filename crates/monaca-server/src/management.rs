@@ -2482,10 +2482,8 @@ pub async fn delete_role(
     let Some(row) = state.store.role_by_id(&tenant, role_id.uuid()).await? else {
         return Err(ApiError::not_found("role"));
     };
-    if !state.store.delete_role(&tenant, role_id.uuid()).await? {
-        return Err(ApiError::not_found("role"));
-    }
-
+    // The deletion and its record are one transaction; the payload is known before it, because the
+    // role was read above.
     let event = AuditEvent {
         id: EventId::new(),
         at: state.now(),
@@ -2500,9 +2498,14 @@ pub async fn delete_role(
         jti: None,
         payload: json!({ "name": row.name }),
     };
-    if let Err(err) = state.audit_tenant(&tenant, &event).await {
-        tracing::warn!(%err, "could not append role.deleted audit event");
+    if !state
+        .store
+        .delete_role(&tenant, role_id.uuid(), Some(&event))
+        .await?
+    {
+        return Err(ApiError::not_found("role"));
     }
+    state.audit_after_commit(&tenant, &event).await;
     Ok(StatusCode::NO_CONTENT)
 }
 

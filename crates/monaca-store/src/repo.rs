@@ -4622,17 +4622,30 @@ impl Store {
     }
 
     /// Delete a role, and with it every assignment; false when it did not exist.
-    pub async fn delete_role(&self, tenant: &TenantRow, role_id: Uuid) -> Result<bool, StoreError> {
+    /// Delete a role and record it in one transaction.
+    ///
+    /// The event is appended only when the row went away: a second delete changes nothing and must
+    /// not leave a record claiming it did.
+    pub async fn delete_role(
+        &self,
+        tenant: &TenantRow,
+        role_id: Uuid,
+        event: Option<&monaca_audit::AuditEvent>,
+    ) -> Result<bool, StoreError> {
         let pool = self.tenant_pool(&tenant.db_name).await?;
+        let mut tx = pool.begin().await?;
         let result = sqlx::query("DELETE FROM tenant.roles WHERE id = $1")
             .bind(role_id)
-            .execute(&pool)
+            .execute(&mut *tx)
             .await?;
-        Ok(result.rows_affected() > 0)
+        let deleted = result.rows_affected() > 0;
+        if deleted && let Some(event) = event {
+            self.audit_append(&mut *tx, "tenant", event).await?;
+        }
+        tx.commit().await?;
+        Ok(deleted)
     }
 
-    /// Assign a role to an account; the primary key makes a second assignment a no-op. Returns
-    /// whether this call actually added the row, so the caller audits only a real change.
     /// Grant a role and record the grant in one transaction.
     ///
     /// The event is appended only when the assignment is new: re-granting a role an account already
