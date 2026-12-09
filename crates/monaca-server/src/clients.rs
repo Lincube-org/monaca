@@ -390,7 +390,7 @@ pub async fn update_client(
 
     // The pin and the key set are validated here and applied inside the single update below, so a
     // PATCH that changes a credential and a name is still one transaction and one event.
-    let mut tls_pin: Option<Option<&str>> = None;
+    let mut tls_pin: Option<Option<String>> = None;
     let mut jwks_update: Option<Option<serde_json::Value>> = None;
 
     // The certificate pin is validated on its own even though it is applied with everything else:
@@ -406,12 +406,11 @@ pub async fn update_client(
                 "tls_client_cert_sha256 must be 64 hex characters",
             ));
         }
-        let pinned = if cleared {
+        tls_pin = Some(if cleared {
             None
         } else {
-            Some(fingerprint.as_str())
-        };
-        tls_pin = Some(pinned);
+            Some(fingerprint.clone())
+        });
     }
 
     let name = match body.name.as_deref().map(str::trim) {
@@ -476,7 +475,7 @@ pub async fn update_client(
             post_logout.as_deref(),
             cors_allowed_origins.as_deref(),
             custom_css.as_deref(),
-            tls_pin,
+            tls_pin.as_ref().map(|pin| pin.as_deref()),
             jwks_update.as_ref().map(|keys| keys.as_ref()),
             Some(&event),
         )
