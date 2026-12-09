@@ -200,21 +200,8 @@ pub async fn create_saml_connector(
         .filter(|name| !name.is_empty())
         .map(|name| attribute_name(Some(name), DEFAULT_EMAIL_ATTRIBUTE))
         .transpose()?;
-    let connector = state
-        .store
-        .create_saml_connector(
-            &tenant,
-            &connector_id,
-            display_name,
-            metadata_xml,
-            idp.entity_id().as_str(),
-            &email_domains,
-            &email_attribute,
-            role_attribute.as_deref(),
-            body.accept_encrypted_assertions.unwrap_or(false),
-        )
-        .await?;
-
+    // Both fields the event names are inputs, so it is built before the row exists and written
+    // with it.
     let event = AuditEvent {
         id: EventId::new(),
         at: state.now(),
@@ -228,14 +215,27 @@ pub async fn create_saml_connector(
         grant_id: None,
         jti: None,
         payload: json!({
-            "connector_id": connector.connector_id,
-            "email_domains": connector.email_domains,
+            "connector_id": connector_id,
+            "email_domains": email_domains,
             "protocol": "saml",
         }),
     };
-    if let Err(err) = state.audit_tenant(&tenant, &event).await {
-        tracing::warn!(%err, "could not append sso_connector.created audit event");
-    }
+    let connector = state
+        .store
+        .create_saml_connector(
+            &tenant,
+            &connector_id,
+            display_name,
+            metadata_xml,
+            idp.entity_id().as_str(),
+            &email_domains,
+            &email_attribute,
+            role_attribute.as_deref(),
+            body.accept_encrypted_assertions.unwrap_or(false),
+            Some(&event),
+        )
+        .await?;
+    state.audit_after_commit(&tenant, &event).await;
 
     Ok((
         StatusCode::CREATED,

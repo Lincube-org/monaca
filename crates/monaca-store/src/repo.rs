@@ -4018,6 +4018,7 @@ impl Store {
         email_attribute: &str,
         role_attribute: Option<&str>,
         accept_encrypted: bool,
+        event: Option<&monaca_audit::AuditEvent>,
     ) -> Result<SamlConnectorRow, StoreError> {
         let pool = self.tenant_pool(&tenant.db_name).await?;
         let mut tx = pool.begin().await?;
@@ -4078,11 +4079,13 @@ impl Store {
         .fetch_one(&mut *tx)
         .await
         .map_err(|err| unique_conflict(err, "sso connector"))?;
+        if let Some(event) = event {
+            self.audit_append(&mut *tx, "tenant", event).await?;
+        }
         tx.commit().await?;
         Ok(row)
     }
 
-    /// Delete a SAML connector, its pending requests and its replay keys.
     /// Delete a SAML connector and record it in one transaction.
     pub async fn delete_saml_connector(
         &self,
