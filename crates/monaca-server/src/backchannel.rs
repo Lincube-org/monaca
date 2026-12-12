@@ -168,14 +168,34 @@ pub async fn deliver_logout_token(
             return;
         }
     };
+    // The relying party's URI is tenant configuration, so it gets the same outbound screen as a
+    // webhook: resolve once, refuse non-public addresses in production, pin the checked addresses
+    // and follow no redirects.
+    let allow_private = state.config.allow_private_outbound || !state.config.production;
+    let guarded = match crate::outbound::guard(&uri, 443, allow_private).await {
+        Ok(guarded) => guarded,
+        Err(refusal) => {
+            tracing::warn!(
+                client = client.client_id.as_str(),
+                reason = refusal.detail(),
+                "back-channel logout endpoint refused"
+            );
+            return;
+        }
+    };
+    let http = match crate::outbound::client(&guarded, DELIVERY_TIMEOUT) {
+        Ok(client) => client,
+        Err(err) => {
+            tracing::warn!(client = client.client_id.as_str(), %err, "back-channel logout client failed");
+            return;
+        }
+    };
     // §2.5: the token travels in the form body, never the query string — a query string ends up in
     // proxy logs and Referer headers, and a logout token is a bearer of the fact that a session
     // ended for that subject.
     let response = tokio::time::timeout(
         DELIVERY_TIMEOUT,
-        state
-            .http
-            .post(&uri)
+        http.post(&uri)
             .header("content-type", "application/x-www-form-urlencoded")
             .header("user-agent", "monaca-backchannel-logout/0.1")
             .form(&[("logout_token", token.as_str())])

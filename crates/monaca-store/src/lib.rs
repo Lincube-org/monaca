@@ -26,6 +26,7 @@ mod migrate;
 mod provision;
 mod repo;
 mod runtime_state;
+mod scim;
 mod templates;
 mod workload_trust;
 

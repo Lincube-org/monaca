@@ -18,7 +18,7 @@ use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use monaca_audit::{AuditActor, AuditActorType, AuditDecision, AuditEvent, AuditSubject};
-use monaca_crypto::seal;
+use monaca_crypto::{encode_base64url, generate_challenge, seal};
 use monaca_oidc::is_absolute_http_url;
 use monaca_store::{AccountRow, SsoConnectorRow, TenantRow};
 use monaca_types::{AccountId, EventId, TypedId};
@@ -331,6 +331,8 @@ pub async fn sso_authorize(
             &tenant,
             &connector_id,
             &query.interaction,
+            Some(&verifier_enc),
+            Some(&nonce),
             state.now() + Duration::seconds(SSO_STATE_TTL_SECS),
         )
         .await?;
@@ -339,6 +341,8 @@ pub async fn sso_authorize(
         &connector,
         &state_id,
         &tenant.slug,
+        Some(&challenge),
+        Some(&nonce),
     ))
 }
 
@@ -416,14 +420,28 @@ pub async fn sso_callback(
         .map_err(ApiError::internal)?;
     let secret = String::from_utf8(secret).map_err(ApiError::internal)?;
     let redirect_uri = callback_url(&state, &tenant.slug, &connector_id);
+    // The verifier is sealed with the tenant DEK; a state minted before this migration has none,
+    // and the exchange refuses rather than sending a request the provider would reject anyway.
+    let verifier = pending
+        .code_verifier_enc
+        .as_deref()
+        .map(|sealed| {
+            state
+                .open_tenant(&tenant, sealed)
+                .map_err(ApiError::internal)
+        })
+        .transpose()?;
+    let verifier = verifier
+        .map(|bytes| String::from_utf8(bytes).map_err(ApiError::internal))
+        .transpose()?;
     let userinfo = exchange_code(
-        &connector.connector_id,
-        &connector.client_id,
-        &connector.token_url,
-        &connector.userinfo_url,
+        &state,
+        &connector,
         &secret,
         code,
         &redirect_uri,
+        verifier.as_deref(),
+        pending.nonce.as_deref(),
     )
     .await?;
 
@@ -619,6 +637,8 @@ fn provider_redirect(
     connector: &SsoConnectorRow,
     state_id: &Uuid,
     tenant_slug: &str,
+    challenge: Option<&str>,
+    nonce: Option<&str>,
 ) -> Response {
     let redirect_uri = callback_url(state, tenant_slug, &connector.connector_id);
     let scope = connector.scopes.join(" ");
@@ -631,6 +651,13 @@ fn provider_redirect(
     ];
     if !scope.is_empty() {
         params.push(("scope", scope.as_str()));
+    }
+    if let Some(challenge) = challenge {
+        params.push(("code_challenge", challenge));
+        params.push(("code_challenge_method", "S256"));
+    }
+    if let Some(nonce) = nonce {
+        params.push(("nonce", nonce));
     }
     let mut response = found(&crate::protocol::append_query(
         &connector.authorize_url,

@@ -406,21 +406,18 @@ pub async fn authorize(
             .await?
             .filter(|account| account.state == "active")
         {
-            if request.requires_consent(client.is_third_party) {
-                // A remembered grant lets a returning user through without the screen.
-                // `prompt=consent` overrides it, and a first-party client never records one.
-                let grant =
-                    remember_consent(&state, &tenant, account.account_id(), client.id).await?;
-                let approved = !request.forces_consent()
-                    && client.is_third_party
-                    && grant
-                        .as_ref()
-                        .is_some_and(|grant| consent_covers(grant, &request.scopes));
-                if approved {
-                    silent_approved = true;
-                    silent_interaction = grant
-                        .as_ref()
-                        .and_then(|grant| grant.interaction_id.clone());
+            // A session proves *an* authentication, but not how strong it was: the row does not
+            // record `acr`/`amr`. `acr_values=2` therefore cannot be satisfied by reuse — the
+            // browser has to pass the interactive path, where `finish_sign_in` enforces MFA.
+            let acr_requires_multi = requests_multi_factor_acr(request.acr_values.as_deref());
+            if acr_requires_multi {
+                if request.is_silent() {
+                    // `prompt=none` cannot open the page that would satisfy the request.
+                    return Ok(redirect_error(
+                        &request.redirect_uri,
+                        "interaction_required",
+                        &request.state,
+                    ));
                 }
                 if !approved {
                     // `prompt=none` may not open a page; with a session but no recorded consent the
@@ -428,7 +425,7 @@ pub async fn authorize(
                     if request.is_silent() {
                         return Ok(redirect_error(
                             &request.redirect_uri,
-                            "consent_required",
+                            "access_denied",
                             &request.state,
                         ));
                     }
@@ -481,25 +478,49 @@ pub async fn authorize(
                     audit_consent_granted(
                         &state,
                         &tenant,
-                        account.account_id(),
-                        &client.client_id,
-                        &client.name,
+                        client.id,
+                        account.id,
+                        org.id,
+                        &request.redirect_uri,
                         &request.scopes,
+                        &request.code_challenge,
+                        request.nonce.as_deref(),
+                        request.resource.as_deref(),
+                        Some(session.id),
+                        request.dpop_jkt.as_deref(),
+                        session.issued_at,
+                        // The reused session predates this flow and its strength is not recorded, so the
+                        // token omits acr/amr rather than claiming a password sign-in that did not happen.
+                        None,
+                        None,
+                        client.client_id.as_str(),
                         true,
-                        "silent",
-                        silent_interaction.as_deref(),
                     )
-                    .await;
+                    .await?;
+                    if silent_approved {
+                        audit_consent_granted(
+                            &state,
+                            &tenant,
+                            account.account_id(),
+                            &client.client_id,
+                            &client.name,
+                            &request.scopes,
+                            true,
+                            "silent",
+                            silent_interaction.as_deref(),
+                        )
+                        .await;
+                    }
+                    return Ok(found(&append_query(
+                        &request.redirect_uri,
+                        &[("code", code.as_str()), ("state", request.state.as_str())],
+                    )));
                 }
-                return Ok(found(&append_query(
-                    &request.redirect_uri,
-                    &[("code", code.as_str()), ("state", request.state.as_str())],
-                )));
+                let _ = state
+                    .store
+                    .mark_session_idle_expired(&tenant, session.id, now)
+                    .await;
             }
-            let _ = state
-                .store
-                .mark_session_idle_expired(&tenant, session.id, now)
-                .await;
         }
     }
 
@@ -853,13 +874,15 @@ pub async fn sign_in(
     finish_sign_in(state, tenant, interaction, &iid, &headers, account).await
 }
 
-/// Merge a `pre-token` hook's claims into a token body.
+/// Whether a client's `acr_values` asks for a second factor.
 ///
-/// A hook may add claims, not rewrite the token: a name that already carries meaning — the issuer,
-/// the audience, the subject, the expiry, the scope, the signature binding — is **dropped** rather
-/// than overwritten, because letting a hook change `sub` or `aud` would let it mint a token for a
-/// different principal. Dropping is silent on purpose: the alternative is failing a sign-in the
-/// hook explicitly allowed, and the audit row already records that the hook ran.
+/// `acr_values` is a space-separated preference list (OIDC Core §3.1.2.1), so `"1 2"` requests
+/// multi-factor just as `"2"` does. An exact-string comparison silently downgraded every client
+/// that sent more than one acceptable class.
+fn requests_multi_factor_acr(acr_values: Option<&str>) -> bool {
+    acr_values.is_some_and(|values| values.split_ascii_whitespace().any(|value| value == "2"))
+}
+
 /// The strength this interaction actually reached — R1-05.
 ///
 /// `mfa_satisfied` is the only record of a second factor, so the mapping is deliberately coarse:
@@ -900,6 +923,13 @@ fn merge_acr(target: &mut Value, acr: Option<&str>, amr: Option<&[String]>) {
     }
 }
 
+/// Merge a `pre-token` hook's claims into a token body.
+///
+/// A hook may add claims, not rewrite the token: a name that already carries meaning — the issuer,
+/// the audience, the subject, the expiry, the scope, the signature binding — is **dropped** rather
+/// than overwritten, because letting a hook change `sub` or `aud` would let it mint a token for a
+/// different principal. Dropping is silent on purpose: the alternative is failing a sign-in the
+/// hook explicitly allowed, and the audit row already records that the hook ran.
 fn merge_enrichment(target: &mut Value, claims: &serde_json::Map<String, Value>) {
     const RESERVED: &[&str] = &[
         "iss",
@@ -916,6 +946,7 @@ fn merge_enrichment(target: &mut Value, claims: &serde_json::Map<String, Value>)
         "at_hash",
         "azp",
         "act",
+        "grant_id",
         "cnf",
         "sid",
         "auth_time",
@@ -1061,7 +1092,7 @@ pub(crate) async fn finish_sign_in(
     // R1-05: `acr_values` is the client's requirement for this flow, `mfa_enabled` is the tenant's
     // policy. The stricter of the two wins — a relying party that asks for a second factor must get
     // one even where the tenant has not made MFA mandatory.
-    let acr_requires_multi = interaction.acr_values.as_deref() == Some("2");
+    let acr_requires_multi = requests_multi_factor_acr(interaction.acr_values.as_deref());
     // R2-04: in adaptive mode a sign-in stops only when the browser is one this account has not
     // chosen to remember. The stronger signal — an address this account never signed in from —
     // needs the peer address, which lives in the request extensions and not in the headers this
@@ -1161,6 +1192,104 @@ fn email_domain(email: &str) -> Option<String> {
     (!domain.is_empty()).then_some(domain)
 }
 
+/// Ensure the account may sign into `org`, joining it through the two tenant-level admissions when
+/// it is not a member yet.
+///
+/// A pending invitation naming the account's primary email (with the role it carries), or a
+/// registered email domain (as `member`), can admit a non-member (§6.2). The invitation is checked
+/// first so an invited admin is not downgraded by a domain rule; both record the join on the org
+/// chain, and the invitation also gets its own acceptance mark. A removed member has neither, so
+/// this is also the check a reused SSO session has to pass before it may mint another code.
+async fn admit_org_membership(
+    state: &Arc<AppState>,
+    tenant: &TenantRow,
+    org: &OrgRow,
+    account: &AccountRow,
+    org_slug: &str,
+) -> Result<(), ApiError> {
+    let org_ctx = org.ctx(tenant);
+    let mut tx = state.store.begin_org(&org_ctx).await?;
+    let role = state
+        .store
+        .org_member_role(&mut *tx, account.account_id())
+        .await?;
+    tx.rollback().await?;
+    if role.is_some() {
+        return Ok(());
+    }
+
+    let email = account.primary_email.trim().to_ascii_lowercase();
+    let invitation = state
+        .store
+        .pending_org_invitation(tenant, org.org_id(), &email)
+        .await?;
+    let join_role = match &invitation {
+        Some((_, invited_role)) => invited_role.clone(),
+        None => {
+            let admitted = match email_domain(&account.primary_email) {
+                Some(domain) => {
+                    state
+                        .store
+                        .has_org_email_domain(tenant, org.org_id(), &domain)
+                        .await?
+                }
+                None => false,
+            };
+            if !admitted {
+                return Err(ApiError::problem(
+                    kinds::INSUFFICIENT_SCOPE,
+                    format!("account is not a member of `{org_slug}`"),
+                ));
+            }
+            "member".to_owned()
+        }
+    };
+
+    let mut tx = state.store.begin_org(&org_ctx).await?;
+    state
+        .store
+        .org_member_add(&mut *tx, account.account_id(), &join_role)
+        .await?;
+    let mut payload = json!({
+        "org": org_slug,
+        "role": join_role,
+        "jit": invitation.is_none(),
+    });
+    if let Some((id, _)) = &invitation {
+        payload["invitation"] = json!(OrgInvitationId::from_uuid(*id).to_typed_string());
+    }
+    let event = AuditEvent {
+        id: EventId::new(),
+        at: state.now(),
+        action: "org.member.added".into(),
+        actor_chain: vec![AuditActor::account(account.account_id())],
+        subject: AuditSubject {
+            subject_type: AuditActorType::Account,
+            id: Some(account.account_id().to_typed_string()),
+        },
+        decision: AuditDecision::Allow,
+        grant_id: None,
+        jti: None,
+        payload,
+    };
+    state
+        .store
+        .audit_append(&mut *tx, &org_ctx.schema_name, &event)
+        .await?;
+    tx.commit().await?;
+
+    // `tenant.organization_invitations` is outside the org role's privileges, so the mark is a
+    // separate tenant-level write after the membership commits. A failure here leaves a live
+    // invitation pointing at a member, which only the expiry cleans up — the join itself is
+    // already correct, so this is a warning rather than a failed sign-in.
+    if let Some((id, _)) = invitation
+        && let Err(err) = state.store.accept_org_invitation(tenant, id).await
+    {
+        tracing::warn!(%err, "could not mark the organization invitation accepted");
+    }
+    Ok(())
+}
+
 /// Sign-in with every factor satisfied: membership check, SSO session, consent pause or code mint.
 ///
 /// Sign-in is only *recorded* here when the client demands consent; otherwise the interaction is
@@ -1175,90 +1304,7 @@ async fn complete_sign_in(
 ) -> Result<Response, ApiError> {
     let org_slug = interaction.organization.clone();
     let org = state.store.org_by_slug(&tenant, &org_slug).await?;
-    let org_ctx = org.ctx(&tenant);
-
-    // The account must be a member of the org the flow issues into. Two tenant-level rules can
-    // admit a non-member (§6.2): a pending invitation naming the account's primary email (with the
-    // role it carries), or a registered email domain (as `member`). The invitation is checked
-    // first so an invited admin is not downgraded by a domain rule; both record the join on the
-    // org chain, and the invitation also gets its own acceptance mark.
-    let mut tx = state.store.begin_org(&org_ctx).await?;
-    let role = state
-        .store
-        .org_member_role(&mut *tx, account.account_id())
-        .await?;
-    tx.rollback().await?;
-    if role.is_none() {
-        let email = account.primary_email.trim().to_ascii_lowercase();
-        let invitation = state
-            .store
-            .pending_org_invitation(&tenant, org.org_id(), &email)
-            .await?;
-        let join_role = match &invitation {
-            Some((_, invited_role)) => invited_role.clone(),
-            None => {
-                let admitted = match email_domain(&account.primary_email) {
-                    Some(domain) => {
-                        state
-                            .store
-                            .has_org_email_domain(&tenant, org.org_id(), &domain)
-                            .await?
-                    }
-                    None => false,
-                };
-                if !admitted {
-                    return Err(ApiError::problem(
-                        kinds::INSUFFICIENT_SCOPE,
-                        format!("account is not a member of `{org_slug}`"),
-                    ));
-                }
-                "member".to_owned()
-            }
-        };
-
-        let mut tx = state.store.begin_org(&org_ctx).await?;
-        state
-            .store
-            .org_member_add(&mut *tx, account.account_id(), &join_role)
-            .await?;
-        let mut payload = json!({
-            "org": org_slug,
-            "role": join_role,
-            "jit": invitation.is_none(),
-        });
-        if let Some((id, _)) = &invitation {
-            payload["invitation"] = json!(OrgInvitationId::from_uuid(*id).to_typed_string());
-        }
-        let event = AuditEvent {
-            id: EventId::new(),
-            at: state.now(),
-            action: "org.member.added".into(),
-            actor_chain: vec![AuditActor::account(account.account_id())],
-            subject: AuditSubject {
-                subject_type: AuditActorType::Account,
-                id: Some(account.account_id().to_typed_string()),
-            },
-            decision: AuditDecision::Allow,
-            grant_id: None,
-            jti: None,
-            payload,
-        };
-        state
-            .store
-            .audit_append(&mut *tx, &org_ctx.schema_name, &event)
-            .await?;
-        tx.commit().await?;
-
-        // `tenant.organization_invitations` is outside the org role's privileges, so the mark is
-        // a separate tenant-level write after the membership commits. A failure here leaves a
-        // live invitation pointing at a member, which only the expiry cleans up — the join itself
-        // is already correct, so this is a warning rather than a failed sign-in.
-        if let Some((id, _)) = invitation
-            && let Err(err) = state.store.accept_org_invitation(&tenant, id).await
-        {
-            tracing::warn!(%err, "could not mark the organization invitation accepted");
-        }
-    }
+    admit_org_membership(&state, &tenant, &org, &account, &org_slug).await?;
 
     // Establish (or reuse) the cross-application session before the code is minted, so the browser
     // leaves sign-in with the SSO cookie and the next application skips the password page. The
@@ -5241,14 +5287,17 @@ async fn mint_agent_token(
         jti: Uuid::parse_str(&claims.jti).ok(),
         payload: json!({ "scope": narrowed.scopes, "aud": claims.aud }),
     };
-    if let Err(err) = state.audit_org(&org_ctx, &event).await {
-        tracing::warn!(%err, "could not append token.issued audit event");
-    }
+    // A token whose issuance the audit chain does not record must not be handed out. The MCP
+    // guard already fails closed on a missing audit row; token minting has to use the same rule,
+    // or the forensic chain can be told a token exists while having no record of its creation.
+    state.audit_org(&org_ctx, &event).await?;
 
     Ok(Json(json!({
         "access_token": access_token,
         "token_type": "Bearer",
-        "expires_in": monaca_agent::DELEGATED_TOKEN_TTL_SECS,
+        // The grant may expire before the delegated TTL; reporting the fixed TTL would tell the
+        // client its token lives longer than it does.
+        "expires_in": (child_expiry - now).whole_seconds(),
         "scope": narrowed.scopes,
     }))
     .into_response())
@@ -5496,7 +5545,9 @@ async fn token_exchange_grant(
             .get("grant_id")
             .and_then(Value::as_str)
             .map(str::to_owned),
-        cnf: None,
+        // Sender-constraining survives a hop: dropping `cnf` would turn a DPoP/mTLS-bound token
+        // into a bearer token that anyone holding the child could replay.
+        cnf: claims.get("cnf").cloned(),
         sid: None,
     };
     let access_token = key
@@ -5528,15 +5579,15 @@ async fn token_exchange_grant(
             "parent_jti": jti.to_string(),
         }),
     };
-    if let Err(err) = state.audit_tenant(&tenant, &event).await {
-        tracing::warn!(%err, "could not append token.exchanged audit event");
-    }
+    // Same rule as minting: no audit row, no token.
+    state.audit_tenant(&tenant, &event).await?;
 
     Ok(Json(json!({
         "access_token": access_token,
         "issued_token_type": "urn:ietf:params:oauth:token-type:access_token",
         "token_type": "Bearer",
-        "expires_in": monaca_agent::DELEGATED_TOKEN_TTL_SECS,
+        // The child is capped by the parent's expiry, not by the nominal TTL.
+        "expires_in": (child_expiry - now).whole_seconds(),
         "scope": hop.permission.scopes,
     }))
     .into_response())
@@ -6112,5 +6163,25 @@ mod scope_grant_tests {
         let requested = v(&["a:read", "b:write"]);
         let decision = first_ungranted_scope(&requested, &[], &[], &[]);
         assert_eq!(decision.map(String::as_str), Some("a:read"));
+    }
+}
+
+#[cfg(test)]
+mod acr_request_tests {
+    use super::requests_multi_factor_acr;
+
+    /// `acr_values` is a preference list, not a single value: "1 2" still accepts a second factor.
+    #[test]
+    fn a_multi_factor_class_anywhere_in_the_list_is_honoured() {
+        assert!(requests_multi_factor_acr(Some("2")));
+        assert!(requests_multi_factor_acr(Some("1 2")));
+        assert!(requests_multi_factor_acr(Some("urn:mace:incommon:iap:silver 2")));
+    }
+
+    #[test]
+    fn a_single_factor_request_does_not_demand_mfa() {
+        assert!(!requests_multi_factor_acr(None));
+        assert!(!requests_multi_factor_acr(Some("1")));
+        assert!(!requests_multi_factor_acr(Some("0")));
     }
 }

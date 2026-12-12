@@ -59,8 +59,6 @@ export interface CedarToolPolicyOptions {
    * silently evaluating to `false`.
    */
   readonly schema?: unknown;
-  /** Principal entity type. Defaults to `Agent`. */
-  readonly principalType?: string;
   /** Resource entity type. Defaults to `Tool`. */
   readonly resourceType?: string;
   /** Called with a message whenever an evaluation error is turned into a denial. */
@@ -76,13 +74,11 @@ export interface CedarToolPolicyOptions {
  */
 export class CedarToolPolicy implements ToolPolicyAuthorizer {
   private readonly policySetId: string;
-  private readonly principalType: string;
   private readonly resourceType: string;
   private readonly schema: unknown;
   private readonly onError: ((message: string) => void) | undefined;
 
   constructor(options: CedarToolPolicyOptions) {
-    this.principalType = options.principalType ?? "Agent";
     this.resourceType = options.resourceType ?? "Tool";
     this.schema = options.schema;
     this.onError = options.onError;
@@ -111,7 +107,10 @@ export class CedarToolPolicy implements ToolPolicyAuthorizer {
     const resource = query.resource ?? { type: this.resourceType, id: query.tool };
     try {
       const answer = statefulIsAuthorized({
-        principal: { type: this.principalType, id: query.principal.id },
+        // The guard knows whether the token names an Agent or an Account. Substituting the
+        // configured default here would evaluate every ordinary user token as an Agent and make
+        // `principal is Account` policies unenforceable.
+        principal: { type: query.principal.type, id: query.principal.id },
         action: this.actionUid(query.tool),
         resource,
         context: (query.context ?? {}) as never,

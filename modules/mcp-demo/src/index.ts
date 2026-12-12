@@ -19,7 +19,13 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { createToken, defineModule, type Module, type ModuleContext } from "@monaca/kernel";
-import { MCP_GUARD_KEY, resourceGuard, type ToolAuditSink } from "@monaca/mcp";
+import {
+  CedarToolPolicy,
+  MCP_GUARD_KEY,
+  resourceGuard,
+  type RevocationLookup,
+  type ToolAuditSink,
+} from "@monaca/mcp";
 import { type Context } from "hono";
 import { z } from "zod";
 
@@ -30,6 +36,25 @@ import { z } from "zod";
  * an unaudited tool call must never be possible (fail closed by construction).
  */
 export const AUDIT_SINK_TOKEN = createToken<ToolAuditSink>("mcp-demo:audit-sink");
+
+/**
+ * The live revocation set the gateway feeds from `/internal/tenants/{slug}/revocations`.
+ *
+ * The guard already knows how to consult one; the demo has to be handed it, or every revoked
+ * grant keeps working for the full delegated-token TTL. Optional so a unit-test kernel without a
+ * server can still mount the module.
+ */
+export const REVOCATIONS_TOKEN = createToken<RevocationLookup>("mcp-demo:revocations");
+
+/**
+ * The default tool policy. It is deliberately principal-aware: an ordinary user token and an
+ * agent token are different entity types, which is what makes the guard's `act` reading testable.
+ * A deployment replaces it through `MONACA_MCP_DEMO_CEDAR_POLICY`, or disables it with `off`.
+ */
+const DEFAULT_TOOL_POLICY = `
+permit(principal is Agent, action, resource);
+permit(principal is Account, action, resource);
+`;
 
 /** The fixed M0 tool → scope map (contract §9). An empty list would mean "any authenticated caller". */
 export const DEMO_TOOL_SCOPES = {
@@ -83,18 +108,22 @@ interface DemoConfig {
   readonly issuer: string;
   readonly audience: string;
   readonly resourceMetadataUrl: string;
+  readonly toolPolicies: CedarToolPolicy | undefined;
 }
 
 function demoConfig(ctx: ModuleContext): DemoConfig {
   const publicBaseUrl = ctx.config.getOr("MONACA_PUBLIC_BASE_URL", "http://localhost:8080").replace(/\/+$/, "");
   const tenant = ctx.config.getOr("MONACA_MCP_DEMO_TENANT", "demo");
   const audience = ctx.config.getOr("MONACA_MCP_DEMO_RESOURCE", `${publicBaseUrl}${ctx.mountPath}`);
+  const policyText = ctx.config.getOr("MONACA_MCP_DEMO_CEDAR_POLICY", DEFAULT_TOOL_POLICY);
   return {
     mountPath: ctx.mountPath,
     issuer: `${publicBaseUrl}/t/${tenant}`,
     audience,
     // RFC 9728: the metadata document lives at this well-known path for the resource.
     resourceMetadataUrl: `${publicBaseUrl}/.well-known/oauth-protected-resource${ctx.mountPath}`,
+    toolPolicies:
+      policyText === "off" ? undefined : new CedarToolPolicy({ policies: policyText }),
   };
 }
 
@@ -146,6 +175,7 @@ export const mcpDemoModule: Module = defineModule({
   routes(app, ctx): void {
     const config = demoConfig(ctx);
     const auditSink = ctx.registry.resolve(AUDIT_SINK_TOKEN);
+    const revocations = ctx.registry.tryResolve(REVOCATIONS_TOKEN);
 
     app.use(
       "*",
@@ -155,6 +185,8 @@ export const mcpDemoModule: Module = defineModule({
         resourceMetadataUrl: config.resourceMetadataUrl,
         expect: { issuer: config.issuer, audience: config.audience },
         auditSink,
+        ...(revocations === undefined ? {} : { revocations }),
+        ...(config.toolPolicies === undefined ? {} : { toolPolicies: config.toolPolicies }),
         logger: ctx.logger,
       }),
     );

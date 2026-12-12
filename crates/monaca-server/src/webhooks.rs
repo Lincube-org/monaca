@@ -92,6 +92,9 @@ const MAX_ATTEMPTS: u32 = 3;
 /// Pause before the second and third attempt.
 const RETRY_DELAYS_MS: [u64; 2] = [500, 1_500];
 
+/// Per-attempt budget of the pinned delivery client.
+const DELIVERY_TIMEOUT: Duration = Duration::from_secs(10);
+
 /// The header carrying `sha256=<hex HMAC of the raw body>`.
 pub const SIGNATURE_HEADER: &str = "x-monaca-signature";
 
@@ -477,7 +480,6 @@ pub async fn replay_webhook_delivery(
     //
     // The stored payload already names its delivery, so re-sending it byte for byte preserves the
     // idempotency key — which is exactly what makes a replay safe for a receiver that deduplicates.
-    let http = state.http.clone();
     let store = Arc::clone(&state.store);
     let db_name = tenant.db_name.clone();
     let url = hook.url.clone();
@@ -485,7 +487,6 @@ pub async fn replay_webhook_delivery(
     let allow_private = state.config.allow_private_outbound || !state.config.production;
     tokio::spawn(async move {
         deliver(
-            http,
             store,
             db_name,
             url,
@@ -644,7 +645,6 @@ pub async fn dispatch(
             }
         };
 
-        let http = state.http.clone();
         let store = Arc::clone(&state.store);
         let db_name = db_name.to_owned();
         let url = hook.url.clone();
@@ -653,7 +653,6 @@ pub async fn dispatch(
         let allow_private = state.config.allow_private_outbound || !state.config.production;
         tokio::spawn(async move {
             deliver(
-                http,
                 store,
                 db_name,
                 url,
@@ -677,7 +676,6 @@ pub async fn dispatch(
 /// every attempt and every replay, so a receiver can deduplicate.
 #[allow(clippy::too_many_arguments)]
 async fn deliver(
-    http: reqwest::Client,
     store: Arc<Store>,
     db_name: String,
     url: String,
@@ -687,7 +685,7 @@ async fn deliver(
     event: String,
     delivery_id: Uuid,
     replay_of: Option<Uuid>,
-    _allow_private: bool,
+    allow_private: bool,
 ) {
     // The delivery id is the receiver's deduplication key: it is stable across the internal retries
     // and every replay because it names this delivery, not this attempt.
@@ -698,9 +696,26 @@ async fn deliver(
     let mut success = false;
     let mut attempts = 0;
 
-    // The delivery client is the shared one for now: the outbound screen runs where a URL is
-    // accepted from a tenant (client metadata), and wiring it into delivery is the next step.
-    let screened = Some(http);
+    // The screen runs again at delivery time: the URL was checked when it was registered, but a
+    // name can resolve to a public address then and to a metadata service now (DNS rebinding), and
+    // the shared client follows redirects the registration check never saw. The pinned client
+    // refuses both.
+    let screened = match crate::outbound::guard(&url, 443, allow_private).await {
+        Ok(guarded) => match crate::outbound::client(&guarded, DELIVERY_TIMEOUT) {
+            Ok(client) => Some(client),
+            Err(err) => {
+                error = Some(format!("the delivery client could not be built: {err}"));
+                None
+            }
+        },
+        Err(refusal) => {
+            error = Some(format!(
+                "the outbound endpoint was refused: {}",
+                refusal.detail()
+            ));
+            None
+        }
+    };
     if let Some(http) = screened {
         for attempt in 0..MAX_ATTEMPTS {
             attempts += 1;

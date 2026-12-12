@@ -260,12 +260,46 @@ pub async fn run(
 /// the hook's `fail_policy`. The one thing that never happens is treating a failure as an allow
 /// under `fail_closed`.
 async fn call(
-    http: &reqwest::Client,
+    allow_private: bool,
     hook: &HookRow,
     secret: Option<&str>,
     payload: &[u8],
 ) -> (HookDecision, Enrichment) {
     let budget = Duration::from_millis(u64::try_from(hook.timeout_ms).unwrap_or(2000));
+    let fail_closed = hook.fail_policy != "fail_open";
+    let failure = |reason: String| {
+        if fail_closed {
+            (
+                HookDecision::Deny {
+                    code: None,
+                    message: format!(
+                        "the {} hook could not be reached: {reason}",
+                        hook.hook_point
+                    ),
+                },
+                Enrichment::default(),
+            )
+        } else {
+            (HookDecision::Allow, Enrichment::default())
+        }
+    };
+
+    // Registration checked the URL once; this check is the one that binds the request to the
+    // addresses it just resolved. A hook runs inside sign-in, so an unchecked URL here is the most
+    // direct route from the login path to an internal service.
+    let guarded = match crate::outbound::guard(&hook.url, 443, allow_private).await {
+        Ok(guarded) => guarded,
+        Err(refusal) => {
+            return failure(format!(
+                "the outbound endpoint was refused: {}",
+                refusal.detail()
+            ));
+        }
+    };
+    let http = match crate::outbound::client(&guarded, budget) {
+        Ok(client) => client,
+        Err(err) => return failure(format!("the delivery client could not be built: {err}")),
+    };
     let mut request = http
         .post(&hook.url)
         .timeout(budget)
@@ -293,24 +327,6 @@ async fn call(
             .header(SECRET_HEADER, secret)
             .header(SIGNATURE_HEADER, signature(secret, payload));
     }
-
-    let fail_closed = hook.fail_policy != "fail_open";
-    let failure = |reason: String| {
-        if fail_closed {
-            (
-                HookDecision::Deny {
-                    code: None,
-                    message: format!(
-                        "the {} hook could not be reached: {reason}",
-                        hook.hook_point
-                    ),
-                },
-                Enrichment::default(),
-            )
-        } else {
-            (HookDecision::Allow, Enrichment::default())
-        }
-    };
 
     // The budget is enforced around the whole exchange, not just the socket: `RequestBuilder::timeout`
     // bounds how long the client waits for the response, but a body that trickles can still exceed

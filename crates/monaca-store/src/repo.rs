@@ -521,6 +521,10 @@ pub struct SsoStateRow {
     pub connector: String,
     /// The interaction the provider is authenticating for.
     pub interaction_id: String,
+    /// The sealed PKCE verifier that must accompany the code exchange.
+    pub code_verifier_enc: Option<Vec<u8>>,
+    /// The OIDC nonce the ID token must echo.
+    pub nonce: Option<String>,
 }
 
 /// An enterprise SSO (SAML 2.0) connector in `tenant.saml_connectors` (§6.1).
@@ -4329,22 +4333,28 @@ impl Store {
     }
 
     /// Mint a single-use SSO `state` bound to an interaction; returns the uuid to send.
+    #[allow(clippy::too_many_arguments)]
     pub async fn insert_sso_state(
         &self,
         tenant: &TenantRow,
         connector: &str,
         interaction_id: &str,
+        code_verifier_enc: Option<&[u8]>,
+        nonce: Option<&str>,
         expires_at: OffsetDateTime,
     ) -> Result<Uuid, StoreError> {
         let pool = self.tenant_pool(&tenant.db_name).await?;
         let id = Uuid::now_v7();
         sqlx::query(
-            "INSERT INTO tenant.sso_states (id, connector, interaction_id, expires_at)
-             VALUES ($1,$2,$3,$4)",
+            "INSERT INTO tenant.sso_states
+                (id, connector, interaction_id, code_verifier_enc, nonce, expires_at)
+             VALUES ($1,$2,$3,$4,$5,$6)",
         )
         .bind(id)
         .bind(connector)
         .bind(interaction_id)
+        .bind(code_verifier_enc)
+        .bind(nonce)
         .bind(expires_at)
         .execute(&pool)
         .await?;
@@ -4362,7 +4372,7 @@ impl Store {
         Ok(sqlx::query_as::<_, SsoStateRow>(
             "UPDATE tenant.sso_states SET consumed_at = now()
              WHERE id = $1 AND consumed_at IS NULL AND expires_at > now()
-             RETURNING connector, interaction_id",
+             RETURNING connector, interaction_id, code_verifier_enc, nonce",
         )
         .bind(state_id)
         .fetch_optional(&pool)

@@ -588,11 +588,10 @@ mod user_resource_tests {
 
 /// `POST /t/{tenant}/scim/v2/Users`.
 ///
-/// Authentication today requires a **full management** API key, which is broader than the
-/// `scim:users` scope ADR-0007 specifies. That narrowing is a follow-up: the key path
-/// (`principal_from_key`) maps a key to a management tier, and adding a SCIM tier touches the tier
-/// enum used by every other endpoint. Shipping the wider check first keeps the endpoint honest about
-/// what it currently accepts rather than advertising a scope it does not enforce.
+/// Authentication accepts ADR-0007's `scim:users` key (or the broader `monaca:admin:scim`
+/// family), at `write` access for this route. A read-only key can list and read but not create.
+/// An administrator's management token reaches the same surface, which is what lets the committed
+/// API client and the console use SCIM without minting a second credential.
 #[utoipa::path(
     post,
     path = "/t/{tenant}/scim/v2/Users",
@@ -609,29 +608,25 @@ pub async fn create_user(
     Path(slug): Path<String>,
     Json(body): Json<Value>,
 ) -> Result<Response, ApiError> {
-    let (tenant, admin) = crate::api_keys::principal_from_key(
+    let (tenant, _admin) = scim_admin(
         &state,
         &headers,
-        crate::management::ManagementAccess::Full,
-        false,
+        &slug,
+        crate::management::ManagementAccess::Write,
     )
     .await?;
-    crate::management::require_family(&admin, crate::management::ManagementFamily::Scim)?;
-    // The key's tenant and the path's tenant must be the same fact stated twice. A mismatch is a
-    // configuration error on the client side, and answering 401 is what ADR-0007 §2 requires.
-    if tenant.slug != slug {
-        return Err(ApiError::problem(
-            crate::error::kinds::UNAUTHORIZED,
-            "this key does not belong to that tenant",
-        ));
-    }
     let input = parse_user_create(&body)
         .map_err(|error| ApiError::problem(crate::error::kinds::INVALID_REQUEST, error.detail))?;
-    let account = state
+    // The account and its `externalId` are one commit: an IdP that reads the user back after a
+    // create must not see a row whose correlation id was lost on the way in.
+    let mut tx = state.store.begin_tenant(&tenant).await?;
+    let account_id = monaca_types::AccountId::new();
+    let mut account = state
         .store
-        .create_account(
+        .create_account_tx(
+            &mut *tx,
             &tenant,
-            monaca_types::AccountId::new(),
+            account_id,
             &input.user_name,
             input.display_name.as_deref().unwrap_or(""),
             None,
@@ -646,11 +641,43 @@ pub async fn create_user(
                 crate::error::kinds::ACCOUNT_EXISTS,
                 "a user with this userName already exists",
             ),
-            other => other.into(),
+            other => ApiError::from(other),
         })?;
-    // Report the state the database actually holds rather than the requested one: if a future rule
-    // creates accounts in `disabled`, echoing back `active:true` would tell the IdP a lie it will act
-    // on. `active:false` on create is honoured by the deactivation path, not here.
+    state
+        .store
+        .set_scim_external_id_tx(&mut *tx, account.account_id(), input.external_id.as_deref())
+        .await
+        .map_err(|err| match err {
+            monaca_store::StoreError::AlreadyExists { .. } => ApiError::problem(
+                crate::error::kinds::ACCOUNT_EXISTS,
+                "a user with this externalId already exists",
+            ),
+            other => ApiError::from(other),
+        })?;
+    tx.commit().await?;
+
+    // `active:false` on create is a deactivation, and it has to revoke what the just-created
+    // account could otherwise still use.
+    if input.active == Some(false) {
+        if !state
+            .store
+            .set_account_state(&tenant, account.account_id(), "disabled")
+            .await?
+        {
+            return Err(ApiError::not_found("user"));
+        }
+        state
+            .store
+            .revoke_account_sessions(&tenant, account.account_id())
+            .await?;
+        state
+            .store
+            .revoke_account_refresh_tokens(&tenant, account.account_id())
+            .await?;
+        account.state = "disabled".to_owned();
+    }
+
+    // Report the state the database actually holds rather than the requested one.
     let resource = user_resource(
         &monaca_types::AccountId::from_uuid(account.id).to_typed_string(),
         &account.primary_email,
@@ -691,7 +718,13 @@ pub async fn list_users(
     Path(slug): Path<String>,
     Query(query): Query<UsersQuery>,
 ) -> Result<Response, ApiError> {
-    let (tenant, _admin) = scim_admin(&state, &headers, &slug).await?;
+    let (tenant, _admin) = scim_admin(
+        &state,
+        &headers,
+        &slug,
+        crate::management::ManagementAccess::Read,
+    )
+    .await?;
     let filter = query.filter.as_deref().unwrap_or("");
     let Some(user_name) = parse_user_name_filter(filter) else {
         return Err(ApiError::problem(
@@ -701,13 +734,19 @@ pub async fn list_users(
     };
     let found = state.store.account_by_email(&tenant, &user_name).await?;
     let resources = match found {
-        Some((account, _hash)) => vec![user_resource(
-            &monaca_types::AccountId::from_uuid(account.id).to_typed_string(),
-            &account.primary_email,
-            account.display_name.as_str(),
-            account.state == "active",
-            None,
-        )],
+        Some((account, _hash)) => {
+            let external_id = state
+                .store
+                .scim_external_id(&tenant, monaca_types::AccountId::from_uuid(account.id))
+                .await?;
+            vec![user_resource(
+                &monaca_types::AccountId::from_uuid(account.id).to_typed_string(),
+                &account.primary_email,
+                account.display_name.as_str(),
+                account.state == "active",
+                external_id.as_deref(),
+            )]
+        }
         None => Vec::new(),
     };
     let total = resources.len();
@@ -747,8 +786,9 @@ async fn scim_admin(
     state: &Arc<AppState>,
     headers: &HeaderMap,
     slug: &str,
+    required: crate::management::ManagementAccess,
 ) -> Result<(monaca_store::TenantRow, crate::management::AdminPrincipal), ApiError> {
-    let (tenant, admin, _org) = scim_binding(state, headers, slug).await?;
+    let (tenant, admin, _org) = scim_binding(state, headers, slug, required).await?;
     Ok((tenant, admin))
 }
 
@@ -769,14 +809,30 @@ async fn scim_binding(
     state: &Arc<AppState>,
     headers: &HeaderMap,
     slug: &str,
+    required: crate::management::ManagementAccess,
 ) -> Result<ScimAuth, ApiError> {
-    let (tenant, admin) = crate::api_keys::principal_from_key(
-        state,
-        headers,
-        crate::management::ManagementAccess::Full,
-        false,
-    )
-    .await?;
+    // A provisioning credential is normally an API key (`scim:users` / `monaca:admin:scim`), but
+    // an administrator's management token must reach the same surface, exactly as it does for the
+    // non-SCIM management routes. The key path wins so its organisation binding is preserved.
+    let keyed = crate::api_keys::principal_from_key(state, headers, required, false).await;
+    let (tenant, admin) = match keyed {
+        Ok(pair) => pair,
+        Err(key_error) => {
+            match crate::management::authorize_admin_family(
+                state,
+                headers,
+                required,
+                crate::management::ManagementFamily::Scim,
+            )
+            .await
+            {
+                Ok(pair) => pair,
+                // The key-shaped error is the better answer for a SCIM client: a JWT-shaped token
+                // sent to a key-only surface should not reveal which check failed.
+                Err(_) => return Err(key_error),
+            }
+        }
+    };
     crate::management::require_family(&admin, crate::management::ManagementFamily::Scim)?;
     if tenant.slug != slug {
         return Err(ApiError::problem(
@@ -807,8 +863,9 @@ async fn scim_org(
     state: &Arc<AppState>,
     headers: &HeaderMap,
     slug: &str,
+    required: crate::management::ManagementAccess,
 ) -> Result<(monaca_store::TenantRow, monaca_store::OrgRow), ApiError> {
-    let (tenant, _admin, bound) = scim_binding(state, headers, slug).await?;
+    let (tenant, _admin, bound) = scim_binding(state, headers, slug, required).await?;
     let bound = bound.ok_or_else(|| {
         ApiError::problem(
             crate::error::kinds::INVALID_REQUEST,
@@ -838,7 +895,13 @@ pub async fn list_scim_groups(
     headers: HeaderMap,
     Path(slug): Path<String>,
 ) -> Result<Response, ApiError> {
-    let (tenant, org) = scim_org(&state, &headers, &slug).await?;
+    let (tenant, org) = scim_org(
+        &state,
+        &headers,
+        &slug,
+        crate::management::ManagementAccess::Read,
+    )
+    .await?;
     let groups = state.store.groups(&tenant, &org).await?;
     let mut resources = Vec::with_capacity(groups.len());
     for group in groups {
@@ -876,7 +939,13 @@ pub async fn get_scim_group(
     headers: HeaderMap,
     Path((slug, id)): Path<(String, String)>,
 ) -> Result<axum::Json<Value>, ApiError> {
-    let (tenant, org) = scim_org(&state, &headers, &slug).await?;
+    let (tenant, org) = scim_org(
+        &state,
+        &headers,
+        &slug,
+        crate::management::ManagementAccess::Read,
+    )
+    .await?;
     let group_id = monaca_types::GroupId::parse(&id).map_err(|_| ApiError::not_found("group"))?;
     let group = state
         .store
@@ -911,7 +980,13 @@ pub async fn patch_scim_group(
     Path((slug, id)): Path<(String, String)>,
     Json(body): Json<Value>,
 ) -> Result<axum::Json<Value>, ApiError> {
-    let (tenant, org) = scim_org(&state, &headers, &slug).await?;
+    let (tenant, org) = scim_org(
+        &state,
+        &headers,
+        &slug,
+        crate::management::ManagementAccess::Write,
+    )
+    .await?;
     let group_id = monaca_types::GroupId::parse(&id).map_err(|_| ApiError::not_found("group"))?;
     let group = state
         .store
@@ -1018,7 +1093,13 @@ pub async fn create_scim_group(
     Path(slug): Path<String>,
     Json(body): Json<Value>,
 ) -> Result<Response, ApiError> {
-    let (tenant, org) = scim_org(&state, &headers, &slug).await?;
+    let (tenant, org) = scim_org(
+        &state,
+        &headers,
+        &slug,
+        crate::management::ManagementAccess::Write,
+    )
+    .await?;
     let input = parse_group_create(&body)
         .map_err(|error| ApiError::problem(crate::error::kinds::INVALID_REQUEST, error.detail))?;
     // Validate every member before creating anything. A stale member id must not leave a group
@@ -1074,11 +1155,17 @@ pub async fn delete_scim_group(
     headers: HeaderMap,
     Path((slug, id)): Path<(String, String)>,
 ) -> Result<Response, ApiError> {
-    let (tenant, org) = scim_org(&state, &headers, &slug).await?;
-    let group = monaca_types::GroupId::parse(&id).map_err(|_| ApiError::not_found("group"))?;
+    let (tenant, org) = scim_org(
+        &state,
+        &headers,
+        &slug,
+        crate::management::ManagementAccess::Write,
+    )
+    .await?;
+    let group_id = monaca_types::GroupId::parse(&id).map_err(|_| ApiError::not_found("group"))?;
     if !state
         .store
-        .delete_group(&tenant, &org, group.uuid())
+        .delete_group(&tenant, &org, group_id.uuid())
         .await?
     {
         return Err(ApiError::not_found("group"));
@@ -1111,7 +1198,13 @@ pub async fn patch_user(
     Path((slug, id)): Path<(String, String)>,
     Json(body): Json<Value>,
 ) -> Result<Response, ApiError> {
-    let (tenant, _admin) = scim_admin(&state, &headers, &slug).await?;
+    let (tenant, _admin) = scim_admin(
+        &state,
+        &headers,
+        &slug,
+        crate::management::ManagementAccess::Write,
+    )
+    .await?;
     let account_id =
         monaca_types::AccountId::parse(&id).map_err(|_| ApiError::not_found("user"))?;
     let active = active_from_patch(&body).ok_or_else(|| {
@@ -1152,12 +1245,13 @@ pub async fn patch_user(
         .account_by_id(&tenant, account_id)
         .await?
         .ok_or_else(|| ApiError::not_found("user"))?;
+    let external_id = state.store.scim_external_id(&tenant, account_id).await?;
     let resource = user_resource(
         &monaca_types::AccountId::from_uuid(account.id).to_typed_string(),
         &account.primary_email,
         account.display_name.as_str(),
         account.state == "active",
-        None,
+        external_id.as_deref(),
     );
     Ok(axum::Json(resource).into_response())
 }
@@ -1172,7 +1266,13 @@ pub async fn get_user(
     headers: HeaderMap,
     Path((slug, id)): Path<(String, String)>,
 ) -> Result<axum::Json<Value>, ApiError> {
-    let (tenant, _admin) = scim_admin(&state, &headers, &slug).await?;
+    let (tenant, _admin) = scim_admin(
+        &state,
+        &headers,
+        &slug,
+        crate::management::ManagementAccess::Read,
+    )
+    .await?;
     let account_id =
         monaca_types::AccountId::parse(&id).map_err(|_| ApiError::not_found("user"))?;
     let account = state
@@ -1180,12 +1280,13 @@ pub async fn get_user(
         .account_by_id(&tenant, account_id)
         .await?
         .ok_or_else(|| ApiError::not_found("user"))?;
+    let external_id = state.store.scim_external_id(&tenant, account_id).await?;
     Ok(axum::Json(user_resource(
         &monaca_types::AccountId::from_uuid(account.id).to_typed_string(),
         &account.primary_email,
         account.display_name.as_str(),
         account.state == "active",
-        None,
+        external_id.as_deref(),
     )))
 }
 
@@ -1227,7 +1328,13 @@ pub async fn delete_user(
     headers: HeaderMap,
     Path((slug, id)): Path<(String, String)>,
 ) -> Result<Response, ApiError> {
-    let (tenant, _admin) = scim_admin(&state, &headers, &slug).await?;
+    let (tenant, _admin) = scim_admin(
+        &state,
+        &headers,
+        &slug,
+        crate::management::ManagementAccess::Write,
+    )
+    .await?;
     let account_id =
         monaca_types::AccountId::parse(&id).map_err(|_| ApiError::not_found("user"))?;
     let existing = state

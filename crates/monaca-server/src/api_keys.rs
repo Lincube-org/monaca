@@ -364,6 +364,9 @@ fn is_universal_scope(scope: &str) -> bool {
             | "monaca:admin:agents"
             | "monaca:admin:audit"
             | "monaca:admin:api-keys"
+            // ADR-0007's SCIM scope. It is the provisioning credential's own narrow scope, not a
+            // role permission, so an account-owned key may name it without being stale.
+            | "scim:users"
     )
 }
 

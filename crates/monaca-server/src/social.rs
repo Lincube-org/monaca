@@ -28,10 +28,10 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use monaca_audit::{AuditActor, AuditActorType, AuditDecision, AuditEvent, AuditSubject};
 use monaca_crypto::{
-    decode_unverified, encode_base64url, generate_challenge, seal, verify_rs256_jws,
+    decode_unverified, encode_base64url, generate_challenge, seal, verify_jws, verify_rs256_jws,
 };
 use monaca_oidc::is_absolute_http_url;
-use monaca_store::{AccountRow, SocialConnectorRow, StoreError, TenantRow};
+use monaca_store::{AccountRow, SocialConnectorRow, SsoConnectorRow, StoreError, TenantRow};
 use monaca_types::{AccountId, EventId, TypedId};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -1687,28 +1687,32 @@ pub(crate) fn provider_error(detail: &str) -> ApiError {
 /// The enterprise SSO variant: the ordinary OAuth2 code grant plus an OIDC-shaped userinfo read.
 /// SSO keeps its own connector table, so this stays independent of the social presets.
 pub(crate) async fn exchange_code(
-    connector_id: &str,
-    client_id: &str,
-    token_url: &str,
-    userinfo_url: &str,
+    state: &AppState,
+    connector: &SsoConnectorRow,
     secret: &str,
     code: &str,
     redirect_uri: &str,
+    code_verifier: Option<&str>,
+    expected_nonce: Option<&str>,
 ) -> Result<Value, ApiError> {
+    let connector_id = connector.connector_id.as_str();
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(PROVIDER_TIMEOUT_SECS))
         .build()
         .map_err(ApiError::internal)?;
 
-    let form = [
+    let mut form = vec![
         ("grant_type", "authorization_code"),
         ("code", code),
         ("redirect_uri", redirect_uri),
-        ("client_id", client_id),
+        ("client_id", connector.client_id.as_str()),
         ("client_secret", secret),
     ];
+    if let Some(verifier) = code_verifier {
+        form.push(("code_verifier", verifier));
+    }
     let response = client
-        .post(token_url)
+        .post(&connector.token_url)
         .header(header::ACCEPT, "application/json")
         .form(&form)
         .send()
@@ -1736,9 +1740,48 @@ pub(crate) async fn exchange_code(
     else {
         return Err(provider_error("the provider returned no access token"));
     };
+    let Some(id_token) = body
+        .get("id_token")
+        .and_then(Value::as_str)
+        .filter(|value| !value.is_empty())
+    else {
+        return Err(provider_error("the provider returned no identity token"));
+    };
+
+    let mut keys = oidc_signing_keys(state, connector, false).await?;
+    // A provider that rotated since the cached copy was fetched names a `kid` this set does not
+    // hold; refresh once, exactly like the Google connector.
+    let kid = decode_unverified(id_token)
+        .ok()
+        .and_then(|(header, _)| header.get("kid").and_then(Value::as_str).map(str::to_owned));
+    if let Some(kid) = kid.as_deref()
+        && !keys
+            .iter()
+            .any(|key| key.get("kid").and_then(Value::as_str) == Some(kid))
+    {
+        let discovery = oidc_signing_keys(state, connector, true).await?;
+        if discovery
+            .iter()
+            .any(|key| key.get("kid").and_then(Value::as_str) == Some(kid))
+        {
+            keys = discovery;
+        }
+    }
+    let claims = verify_provider_id_token(id_token, &keys)?;
+    provider_id_token_claims(
+        &claims,
+        &connector.issuer,
+        &connector.client_id,
+        expected_nonce,
+        state.now().unix_timestamp(),
+    )
+    .map_err(|detail| {
+        tracing::warn!(connector = %connector_id, detail, "provider id_token claims refused");
+        provider_error("the provider's identity token is not for this sign-in")
+    })?;
 
     let response = client
-        .get(userinfo_url)
+        .get(&connector.userinfo_url)
         .bearer_auth(token)
         .header(header::ACCEPT, "application/json")
         .send()
@@ -1755,7 +1798,7 @@ pub(crate) async fn exchange_code(
         );
         return Err(provider_error("the provider refused the userinfo request"));
     }
-    response.json().await.map_err(|err| {
+    let userinfo: Value = response.json().await.map_err(|err| {
         tracing::warn!(%err, connector = %connector_id, "provider userinfo is not JSON");
         provider_error("the provider's userinfo document is not usable")
     })

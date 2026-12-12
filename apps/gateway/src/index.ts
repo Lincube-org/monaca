@@ -23,8 +23,8 @@ import {
   type Module,
 } from "@monaca/kernel";
 import { getConnInfo } from "hono/bun";
-import { AUDIT_SINK_TOKEN, mcpDemoModule } from "@monaca/module-mcp-demo";
-import type { ToolAuditSink } from "@monaca/mcp";
+import { AUDIT_SINK_TOKEN, REVOCATIONS_TOKEN, mcpDemoModule } from "@monaca/module-mcp-demo";
+import { RevocationLog, streamRevocations, type ToolAuditSink } from "@monaca/mcp";
 import { createHttpAuditSink } from "./audit.ts";
 import { registerBffRoutes } from "./bff.ts";
 import { resolveGatewayConfig, type GatewayConfig } from "./config.ts";
@@ -76,6 +76,13 @@ export function createGateway(options: GatewayOptions = {}): Gateway {
   // hands it to the module over the registry (§6.3, §9).
   kernel.registry.provide(AUDIT_SINK_TOKEN, options.auditSink ?? createHttpAuditSink({ config }));
 
+  // The guard's local revocation set. It is provided before boot so the demo module can resolve it
+  // while mounting routes; the stream that fills it starts in `listen()`.
+  const revocations = new RevocationLog();
+  kernel.registry.provide(REVOCATIONS_TOKEN, revocations);
+  let revocationAbort: AbortController | undefined;
+  let revocationLoop: Promise<void> | undefined;
+
   const sessions = new SessionStore(config.sessionTtlSecs);
 
   // Liveness and readiness first, then the BFF; module routes mount during boot; the dev proxy goes last.
@@ -124,6 +131,28 @@ export function createGateway(options: GatewayOptions = {}): Gateway {
         }
       }
 
+      // Server-pushed revocations are what make a revoked grant stop working before its delegated
+      // token's TTL drains. Without the internal secret the endpoint is unreachable; the guard then
+      // falls back to the TTL, which is the documented degraded mode.
+      if (config.internalSecret !== "" && revocationLoop === undefined) {
+        revocationAbort = new AbortController();
+        revocationLoop = streamRevocations({
+          url: `${config.serverUrl}/internal/tenants/${config.mcpDemoTenant}/revocations`,
+          secret: config.internalSecret,
+          log: revocations,
+          signal: revocationAbort.signal,
+          onReconnect: (info) =>
+            logger.warn("revocation stream reconnecting", {
+              attempt: info.attempt,
+              error: info.error instanceof Error ? info.error.message : undefined,
+            }),
+        }).catch((error: unknown) => {
+          logger.error("revocation stream stopped", {
+            error: error instanceof Error ? error.message : String(error),
+          });
+        });
+      }
+
       if (config.devProxy) {
         // The dev proxy is registered last on purpose (§9): the module routes mounted by the
         // boot above — including `/.well-known/oauth-protected-resource/mcp/demo` — must win
@@ -164,6 +193,12 @@ export function createGateway(options: GatewayOptions = {}): Gateway {
     async close(): Promise<void> {
       syncer?.stop();
       syncer = undefined;
+      revocationAbort?.abort();
+      if (revocationLoop !== undefined) {
+        await revocationLoop.catch(() => undefined);
+      }
+      revocationAbort = undefined;
+      revocationLoop = undefined;
       sessions.stopSweep();
       server?.stop(true);
       server = undefined;

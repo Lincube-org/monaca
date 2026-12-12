@@ -1,0 +1,85 @@
+//! SCIM-side account metadata — R3-01.
+//!
+//! `externalId` is the identity provider's own correlation id. It belongs to the SCIM surface, not
+//! to the account, so it lives in its own table and the account row every other query reads stays
+//! untouched.
+
+use monaca_types::AccountId;
+use sqlx::PgConnection;
+
+use crate::provision::TenantRow;
+use crate::repo::unique_conflict;
+use crate::{Store, StoreError};
+
+impl Store {
+    /// The provider's correlation id for an account, when one was recorded.
+    pub async fn scim_external_id(
+        &self,
+        tenant: &TenantRow,
+        account_id: AccountId,
+    ) -> Result<Option<String>, StoreError> {
+        let pool = self.tenant_pool(&tenant.db_name).await?;
+        Ok(sqlx::query_scalar(
+            "SELECT external_id FROM tenant.scim_user_external_ids WHERE account_id = $1",
+        )
+        .bind(account_id.uuid())
+        .fetch_optional(&pool)
+        .await?)
+    }
+
+    /// Store or clear an account's `externalId`.
+    pub async fn set_scim_external_id(
+        &self,
+        tenant: &TenantRow,
+        account_id: AccountId,
+        external_id: Option<&str>,
+    ) -> Result<(), StoreError> {
+        let pool = self.tenant_pool(&tenant.db_name).await?;
+        let mut tx = pool.begin().await?;
+        sqlx::query("SET LOCAL search_path = tenant")
+            .execute(&mut *tx)
+            .await?;
+        set_scim_external_id_tx(&mut *tx, account_id, external_id).await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// The same write on a caller's transaction, so a user and its `externalId` are one commit.
+    pub async fn set_scim_external_id_tx(
+        &self,
+        tx: &mut PgConnection,
+        account_id: AccountId,
+        external_id: Option<&str>,
+    ) -> Result<(), StoreError> {
+        set_scim_external_id_tx(tx, account_id, external_id).await
+    }
+}
+
+async fn set_scim_external_id_tx(
+    tx: &mut PgConnection,
+    account_id: AccountId,
+    external_id: Option<&str>,
+) -> Result<(), StoreError> {
+    match external_id {
+        Some(value) => {
+            sqlx::query(
+                "INSERT INTO tenant.scim_user_external_ids (account_id, external_id)
+                 VALUES ($1,$2)
+                 ON CONFLICT (account_id) DO UPDATE
+                   SET external_id = EXCLUDED.external_id, updated_at = now()",
+            )
+            .bind(account_id.uuid())
+            .bind(value)
+            .execute(&mut *tx)
+            .await
+            .map_err(|err| unique_conflict(err, "scim_external_id"))?;
+        }
+        None => {
+            sqlx::query("DELETE FROM tenant.scim_user_external_ids WHERE account_id = $1")
+                .bind(account_id.uuid())
+                .execute(&mut *tx)
+                .await?;
+        }
+    }
+    Ok(())
+}

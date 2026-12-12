@@ -501,6 +501,16 @@ const TENANT: &[(i64, &str, &str)] = &[
         "per-connector acceptance of encrypted assertions (R4-04)",
         include_str!("../migrations/tenant_88.sql"),
     ),
+    (
+        89,
+        "SSO state carries the PKCE verifier and OIDC nonce (P0 OIDC validation)",
+        include_str!("../migrations/tenant_89.sql"),
+    ),
+    (
+        90,
+        "SCIM externalId persistence (R3-01)",
+        include_str!("../migrations/tenant_90.sql"),
+    ),
 ];
 
 /// The org template (§5.7). Applied to a fresh `org_<oshort>` schema and replayed on every
@@ -744,13 +754,17 @@ mod tests {
     }
 
     #[test]
-    fn tenant_migrations_are_sequential_through_88() {
+    fn tenant_migrations_are_sequential_through_90() {
         for (idx, (version, _, _)) in TENANT.iter().enumerate() {
             assert_eq!(*version, (idx + 1) as i64);
         }
-        assert_eq!(TENANT.last().map(|t| t.0), Some(88));
+        assert_eq!(TENANT.last().map(|t| t.0), Some(90));
         // R4-04: acceptance of encrypted assertions is a per-connector column that defaults to off.
         assert!(TENANT[87].2.contains("accept_encrypted_assertions"));
+        // P0: the SSO round-trip must have a verifier to send and a nonce to compare.
+        assert!(TENANT[88].2.contains("code_verifier_enc"));
+        assert!(TENANT[88].2.contains("nonce"));
+        assert!(TENANT[89].2.contains("scim_user_external_ids"));
         assert!(TENANT[57].2.contains("client_assertion_replays"));
         assert!(TENANT[57].2.contains("is_active"));
         assert!(TENANT[58].2.contains("session_idle_timeout_secs"));

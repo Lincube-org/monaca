@@ -585,6 +585,12 @@ pub fn require_family(
     if ceiling.iter().any(|scope| scope == &wanted) {
         return Ok(());
     }
+    // ADR-0007 names the SCIM credential's scope `scim:users`, and that is what the discovery
+    // document advertises. A key carrying it must reach the SCIM family, not be refused because
+    // the family happens to have a second, broader spelling.
+    if family == ManagementFamily::Scim && ceiling.iter().any(|scope| scope == "scim:users") {
+        return Ok(());
+    }
     Err(ApiError::problem(
         kinds::INSUFFICIENT_SCOPE,
         format!(

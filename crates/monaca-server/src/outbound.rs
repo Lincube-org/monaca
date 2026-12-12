@@ -108,9 +108,13 @@ pub async fn guard(
     if resolved.is_empty() {
         return Err(OutboundRefusal::Unresolvable);
     }
-    if !resolved
-        .iter()
-        .all(|address| is_public_address(address.ip()))
+    // The switch exists for development and for deployments whose own services live on a private
+    // network. It never changes the address set that gets pinned, so a rebinding name still cannot
+    // move the request after the screen.
+    if !allow_private
+        && !resolved
+            .iter()
+            .all(|address| is_public_address(address.ip()))
     {
         return Err(OutboundRefusal::NonPublic);
     }

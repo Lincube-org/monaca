@@ -10,6 +10,16 @@ describe("CedarToolPolicy: the engine decides per tool", () => {
     expect(policy.authorize({ tool: "list_notes", principal: { type: "Agent", id: "agt_1" } })).toBe("allow");
   });
 
+  // The entity type in the query is the caller's real type: a guard that verified an ordinary
+  // access token says Account, and a policy that only permits Accounts must see it.
+  test("an Account principal is evaluated as an Account, not as the default Agent", () => {
+    const policy = cedarToolPolicy({
+      policies: `permit(principal is Account, action == Action::"list_notes", resource);`,
+    });
+    expect(policy.authorize({ tool: "list_notes", principal: { type: "Account", id: "acc_1" } })).toBe("allow");
+    expect(policy.authorize({ tool: "list_notes", principal: { type: "Agent", id: "agt_1" } })).toBe("deny");
+  });
+
   // Cedar's default deny is the whole safety property: an unlisted tool is an unconsidered tool.
   test("a tool with no matching permit is denied", () => {
     const policy = cedarToolPolicy({ policies: LIST_ONLY });
