@@ -24,6 +24,7 @@ use monaca_store::{AccountRow, SsoConnectorRow, TenantRow};
 use monaca_types::{AccountId, EventId, TypedId};
 use serde::Deserialize;
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use time::{Duration, format_description::well_known::Rfc3339};
 use uuid::Uuid;
 
@@ -325,6 +326,14 @@ pub async fn sso_authorize(
         ));
     }
 
+    // A real OIDC authorization request: PKCE stops a stolen code from being exchanged by another
+    // client, and the nonce ties the ID token the provider returns to this browser round-trip. The
+    // verifier is a credential, so it is sealed like every other one.
+    let verifier = encode_base64url(&generate_challenge());
+    let verifier_enc =
+        seal(&state.tenant_dek(&tenant)?, verifier.as_bytes()).map_err(ApiError::internal)?;
+    let challenge = encode_base64url(&Sha256::digest(verifier.as_bytes()));
+    let nonce = encode_base64url(&generate_challenge());
     let state_id = state
         .store
         .insert_sso_state(

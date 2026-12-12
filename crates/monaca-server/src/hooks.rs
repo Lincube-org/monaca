@@ -192,7 +192,8 @@ pub async fn run(
         });
         let payload = serde_json::to_vec(&body).map_err(ApiError::internal)?;
 
-        let (decision, enrichment) = call(&state.http, &hook, secret.as_deref(), &payload).await;
+        let allow_private = state.config.allow_private_outbound || !state.config.production;
+        let (decision, enrichment) = call(allow_private, &hook, secret.as_deref(), &payload).await;
 
         // The outcome is audited either way: a hook that refused a sign-in is exactly the event an
         // operator needs to see, and a hook that timed out is the one they need to notice.

@@ -1684,8 +1684,150 @@ pub(crate) fn provider_error(detail: &str) -> ApiError {
     ApiError::problem(kinds::SOCIAL_PROVIDER_ERROR, detail)
 }
 
-/// The enterprise SSO variant: the ordinary OAuth2 code grant plus an OIDC-shaped userinfo read.
-/// SSO keeps its own connector table, so this stays independent of the social presets.
+/// How old an ID token's `iat` may be at the callback.
+const ID_TOKEN_MAX_AGE_SECS: i64 = 300;
+
+/// Check the claims an OIDC ID token must carry for this connector and round-trip.
+///
+/// Signature verification alone is not authentication: a token signed by the right issuer for a
+/// different application, or a replayed token from an earlier flow, would pass it. The nonce is the
+/// round-trip binding; `iss`/`aud` are the tenant and client binding; `iat` bounds replay.
+pub(crate) fn provider_id_token_claims(
+    claims: &Value,
+    expected_issuer: &str,
+    expected_audience: &str,
+    expected_nonce: Option<&str>,
+    now: i64,
+) -> Result<(), &'static str> {
+    let issuer = claims
+        .get("iss")
+        .and_then(Value::as_str)
+        .ok_or("the ID token has no issuer")?;
+    if issuer.trim_end_matches('/') != expected_issuer.trim_end_matches('/') {
+        return Err("the ID token issuer does not match the connector");
+    }
+    let audience = claims.get("aud").ok_or("the ID token has no audience")?;
+    let audience_matches = match audience {
+        Value::String(value) => value == expected_audience,
+        Value::Array(values) => values
+            .iter()
+            .any(|value| value.as_str() == Some(expected_audience)),
+        _ => false,
+    };
+    if !audience_matches {
+        return Err("the ID token audience does not name this client");
+    }
+    // With several audiences the authorized-party claim says which one this token was minted for.
+    if let Some(azp) = claims.get("azp").and_then(Value::as_str)
+        && azp != expected_audience
+    {
+        return Err("the ID token authorized party is another client");
+    }
+    if let Some(expected) = expected_nonce
+        && claims.get("nonce").and_then(Value::as_str) != Some(expected)
+    {
+        return Err("the ID token nonce does not match this round-trip");
+    }
+    let issued_at = claims
+        .get("iat")
+        .and_then(Value::as_i64)
+        .ok_or("the ID token has no issued-at time")?;
+    if issued_at > now + 60 || issued_at < now - ID_TOKEN_MAX_AGE_SECS {
+        return Err("the ID token was not issued for this round-trip");
+    }
+    if claims
+        .get("sub")
+        .and_then(Value::as_str)
+        .is_none_or(str::is_empty)
+    {
+        return Err("the ID token has no subject");
+    }
+    Ok(())
+}
+
+/// The issuer's signing keys, discovered from its OIDC metadata rather than guessed.
+///
+/// `jwks_uri` is read only from a document served by the tenant-configured issuer, and the document
+/// must name that same issuer, so a compromised discovery document cannot point the server at a
+/// different key set.
+async fn oidc_signing_keys(
+    state: &AppState,
+    connector: &SsoConnectorRow,
+    force_refresh: bool,
+) -> Result<Arc<Vec<Value>>, ApiError> {
+    let discovery_url = format!(
+        "{}/.well-known/openid-configuration",
+        connector.issuer.trim_end_matches('/')
+    );
+    let response = state
+        .http
+        .get(&discovery_url)
+        .header(header::ACCEPT, "application/json")
+        .send()
+        .await
+        .map_err(|err| {
+            tracing::warn!(%err, connector = %connector.connector_id, "OIDC discovery unreachable");
+            provider_error("the provider's discovery document could not be fetched")
+        })?;
+    if !response.status().is_success() {
+        tracing::warn!(
+            status = %response.status(),
+            connector = %connector.connector_id,
+            "OIDC discovery refused"
+        );
+        return Err(provider_error(
+            "the provider refused its discovery document",
+        ));
+    }
+    let document: Value = response.json().await.map_err(|err| {
+        tracing::warn!(%err, connector = %connector.connector_id, "OIDC discovery is not JSON");
+        provider_error("the provider's discovery document is not usable")
+    })?;
+    let discovered_issuer = document
+        .get("issuer")
+        .and_then(Value::as_str)
+        .ok_or_else(|| provider_error("the provider's discovery document has no issuer"))?;
+    if discovered_issuer.trim_end_matches('/') != connector.issuer.trim_end_matches('/') {
+        tracing::warn!(connector = %connector.connector_id, "OIDC discovery issuer mismatch");
+        return Err(provider_error(
+            "the provider's discovery document names another issuer",
+        ));
+    }
+    let jwks_uri = document
+        .get("jwks_uri")
+        .and_then(Value::as_str)
+        .filter(|url| is_absolute_http_url(url))
+        .ok_or_else(|| provider_error("the provider published no usable JWKS URL"))?;
+    state.jwks_at(jwks_uri, force_refresh).await
+}
+
+/// Verify a provider ID token with the algorithm its header names, from the allowlist.
+///
+/// Only RS256 and ES256 are accepted: both are asymmetric and implemented below. Anything else —
+/// including `none` and the HMAC algorithms — is refused before a key is selected.
+fn verify_provider_id_token(token: &str, keys: &[Value]) -> Result<Value, ApiError> {
+    let (header, _) = decode_unverified(token).map_err(|err| {
+        tracing::warn!(%err, "provider id_token is malformed");
+        provider_error("the provider's identity token is not valid")
+    })?;
+    match header.get("alg").and_then(Value::as_str) {
+        Some("RS256") => verify_rs256_jws(token, keys, Some("JWT")),
+        Some("ES256") => verify_jws(token, keys, "JWT"),
+        other => Err(monaca_crypto::CryptoError::BadSignature(format!(
+            "provider id_token alg is {other:?}"
+        ))),
+    }
+    .map_err(|err| {
+        tracing::warn!(%err, "provider id_token did not verify");
+        provider_error("the provider's identity token is not valid")
+    })
+}
+
+/// The enterprise SSO variant: a complete OIDC authorization-code exchange.
+///
+/// The callback used to read only userinfo, so a provider that answered 200 was trusted without its
+/// ID token ever being verified. This performs the four checks OIDC Core §3.1.3.7 asks for — PKCE,
+/// signature, issuer/audience, and nonce — and only then reads the profile document.
 pub(crate) async fn exchange_code(
     state: &AppState,
     connector: &SsoConnectorRow,
@@ -1801,7 +1943,106 @@ pub(crate) async fn exchange_code(
     let userinfo: Value = response.json().await.map_err(|err| {
         tracing::warn!(%err, connector = %connector_id, "provider userinfo is not JSON");
         provider_error("the provider's userinfo document is not usable")
-    })
+    })?;
+    // The userinfo document is an assertion about the same subject as the verified ID token; a
+    // mismatch means the two documents do not describe one authentication.
+    let token_subject = claims.get("sub").and_then(Value::as_str);
+    if let Some(userinfo_subject) = userinfo.get("sub").and_then(Value::as_str)
+        && token_subject != Some(userinfo_subject)
+    {
+        tracing::warn!(connector = %connector_id, "userinfo subject differs from the ID token");
+        return Err(provider_error(
+            "the provider's documents describe different subjects",
+        ));
+    }
+    Ok(userinfo)
+}
+
+#[cfg(test)]
+mod provider_id_token_tests {
+    use super::*;
+
+    fn claims() -> Value {
+        json!({
+            "iss": "https://idp.example.com",
+            "aud": "client-1",
+            "sub": "user-1",
+            "iat": 1_700_000_000,
+            "nonce": "n-1",
+        })
+    }
+
+    #[test]
+    fn a_matching_token_passes() {
+        assert_eq!(
+            provider_id_token_claims(
+                &claims(),
+                "https://idp.example.com",
+                "client-1",
+                Some("n-1"),
+                1_700_000_010
+            ),
+            Ok(())
+        );
+    }
+
+    #[test]
+    fn a_token_for_another_client_or_nonce_is_refused() {
+        assert!(
+            provider_id_token_claims(
+                &claims(),
+                "https://idp.example.com",
+                "client-2",
+                Some("n-1"),
+                1_700_000_010
+            )
+            .is_err()
+        );
+        assert!(
+            provider_id_token_claims(
+                &claims(),
+                "https://idp.example.com",
+                "client-1",
+                Some("n-2"),
+                1_700_000_010
+            )
+            .is_err()
+        );
+        assert!(
+            provider_id_token_claims(
+                &claims(),
+                "https://other.example.com",
+                "client-1",
+                Some("n-1"),
+                1_700_000_010
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn a_stale_or_future_token_is_refused() {
+        assert!(
+            provider_id_token_claims(
+                &claims(),
+                "https://idp.example.com",
+                "client-1",
+                Some("n-1"),
+                1_700_000_400
+            )
+            .is_err()
+        );
+        assert!(
+            provider_id_token_claims(
+                &claims(),
+                "https://idp.example.com",
+                "client-1",
+                Some("n-1"),
+                1_699_999_900
+            )
+            .is_err()
+        );
+    }
 }
 
 /// Where the provider sends the browser back to.

@@ -419,63 +419,90 @@ pub async fn authorize(
                         &request.state,
                     ));
                 }
-                if !approved {
-                    // `prompt=none` may not open a page; with a session but no recorded consent the
-                    // only compliant answer is the `consent_required` error (OIDC Core §3.1.2.6).
-                    if request.is_silent() {
+            } else {
+                if request.requires_consent(client.is_third_party) {
+                    // A remembered grant lets a returning user through without the screen.
+                    // `prompt=consent` overrides it, and a first-party client never records one.
+                    let grant =
+                        remember_consent(&state, &tenant, account.account_id(), client.id).await?;
+                    let approved = !request.forces_consent()
+                        && client.is_third_party
+                        && grant
+                            .as_ref()
+                            .is_some_and(|grant| consent_covers(grant, &request.scopes));
+                    if approved {
+                        silent_approved = true;
+                        silent_interaction = grant
+                            .as_ref()
+                            .and_then(|grant| grant.interaction_id.clone());
+                    }
+                    if !approved {
+                        // `prompt=none` may not open a page; with a session but no recorded consent the
+                        // only compliant answer is the `consent_required` error (OIDC Core §3.1.2.6).
+                        if request.is_silent() {
+                            return Ok(redirect_error(
+                                &request.redirect_uri,
+                                "consent_required",
+                                &request.state,
+                            ));
+                        }
+                        // Consent still has to be shown, but not the password form: record the session as
+                        // this interaction's authentication, and let the page render its consent step.
+                        let interaction =
+                            build_interaction(&state, &tenant, &client, &request, &org, true);
+                        state.put_interaction(&tenant, interaction.clone()).await?;
+                        state
+                            .mark_interaction_signed_in(
+                                &tenant,
+                                &interaction.interaction_id.to_string(),
+                                account.id,
+                                session.id,
+                            )
+                            .await
+                            .map_err(ApiError::Interaction)?;
+                        return Ok(found(&sign_in_location(&state, &tenant, &interaction)));
+                    }
+                }
+
+                if state
+                    .store
+                    .touch_session(&tenant, session.id, now, idle_timeout_secs)
+                    .await?
+                {
+                    // A reused session is still authority: membership and role grants may have been
+                    // revoked since it was issued, so both are re-read before another code is
+                    // minted. Skipping this let a removed member exchange an old SSO cookie for a
+                    // fresh token.
+                    if let Err(err) =
+                        admit_org_membership(&state, &tenant, &org, &account, &org_slug).await
+                    {
+                        tracing::warn!(
+                            %err,
+                            account = %account.account_id().to_typed_string(),
+                            org = %org_slug,
+                            "silent SSO refused: the account may not sign into this organization"
+                        );
                         return Ok(redirect_error(
                             &request.redirect_uri,
                             "access_denied",
                             &request.state,
                         ));
                     }
-                    // Consent still has to be shown, but not the password form: record the session as
-                    // this interaction's authentication, and let the page render its consent step.
-                    let interaction =
-                        build_interaction(&state, &tenant, &client, &request, &org, true);
-                    state.put_interaction(&tenant, interaction.clone()).await?;
-                    state
-                        .mark_interaction_signed_in(
-                            &tenant,
-                            &interaction.interaction_id.to_string(),
-                            account.id,
-                            session.id,
-                        )
-                        .await
-                        .map_err(ApiError::Interaction)?;
-                    return Ok(found(&sign_in_location(&state, &tenant, &interaction)));
-                }
-            }
-
-            if state
-                .store
-                .touch_session(&tenant, session.id, now, idle_timeout_secs)
-                .await?
-            {
-                let code = issue_code(
-                    &state,
-                    &tenant,
-                    client.id,
-                    account.id,
-                    org.id,
-                    &request.redirect_uri,
-                    &request.scopes,
-                    &request.code_challenge,
-                    request.nonce.as_deref(),
-                    request.resource.as_deref(),
-                    Some(session.id),
-                    request.dpop_jkt.as_deref(),
-                    session.issued_at,
-                    // The reused session predates this flow and its strength is not recorded, so the
-                    // token omits acr/amr rather than claiming a password sign-in that did not happen.
-                    None,
-                    None,
-                    client.client_id.as_str(),
-                    true,
-                )
-                .await?;
-                if silent_approved {
-                    audit_consent_granted(
+                    if let Err(err) =
+                        check_scope_grants(&state, &tenant, &account, &org, &request.scopes).await
+                    {
+                        tracing::warn!(
+                            %err,
+                            account = %account.account_id().to_typed_string(),
+                            "silent SSO refused: the requested scopes are no longer granted"
+                        );
+                        return Ok(redirect_error(
+                            &request.redirect_uri,
+                            "access_denied",
+                            &request.state,
+                        ));
+                    }
+                    let code = issue_code(
                         &state,
                         &tenant,
                         client.id,
@@ -5155,6 +5182,14 @@ async fn workload_token(
         .map_err(|_| invalid("the issuer signing keys could not be fetched"))?;
     let claims = monaca_crypto::verify_jws(assertion, &keys, "JWT")
         .map_err(|err| invalid(&format!("assertion did not verify: {err}")))?;
+    // The row was selected from the *unverified* `iss`; the verified claim must still equal it.
+    // Without this, a key published by the trusted issuer could sign for a different `iss` and
+    // inherit this row's agent grant.
+    if claims.get("iss").and_then(Value::as_str) != Some(trust.issuer.as_str()) {
+        return Err(invalid(
+            "assertion issuer does not match the trust relationship",
+        ));
+    }
     if audience_of(&claims) != trust.audience {
         return Err(invalid("assertion audience does not match"));
     }
