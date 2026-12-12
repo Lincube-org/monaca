@@ -143,11 +143,13 @@ impl Store {
     /// Every registered server, by name.
     pub async fn mcp_servers(&self, tenant: &TenantRow) -> Result<Vec<McpServerRow>, StoreError> {
         let pool = self.tenant_pool(&tenant.db_name).await?;
-        Ok(sqlx::query_as::<_, McpServerRow>(sqlx::AssertSqlSafe(format!(
-            "SELECT {SERVER_COLUMNS} FROM tenant.mcp_servers ORDER BY name"
-        )))
-        .fetch_all(&pool)
-        .await?)
+        Ok(
+            sqlx::query_as::<_, McpServerRow>(sqlx::AssertSqlSafe(format!(
+                "SELECT {SERVER_COLUMNS} FROM tenant.mcp_servers ORDER BY name"
+            )))
+            .fetch_all(&pool)
+            .await?,
+        )
     }
 
     /// One server by its slug.
@@ -157,12 +159,14 @@ impl Store {
         name: &str,
     ) -> Result<Option<McpServerRow>, StoreError> {
         let pool = self.tenant_pool(&tenant.db_name).await?;
-        Ok(sqlx::query_as::<_, McpServerRow>(sqlx::AssertSqlSafe(format!(
-            "SELECT {SERVER_COLUMNS} FROM tenant.mcp_servers WHERE name = $1"
-        )))
-        .bind(name)
-        .fetch_optional(&pool)
-        .await?)
+        Ok(
+            sqlx::query_as::<_, McpServerRow>(sqlx::AssertSqlSafe(format!(
+                "SELECT {SERVER_COLUMNS} FROM tenant.mcp_servers WHERE name = $1"
+            )))
+            .bind(name)
+            .fetch_optional(&pool)
+            .await?,
+        )
     }
 
     /// Register a server. A duplicate slug is `AlreadyExists`.
@@ -208,31 +212,33 @@ impl Store {
         new: &NewMcpServer,
     ) -> Result<Option<McpServerRow>, StoreError> {
         let pool = self.tenant_pool(&tenant.db_name).await?;
-        Ok(sqlx::query_as::<_, McpServerRow>(sqlx::AssertSqlSafe(format!(
-            "UPDATE tenant.mcp_servers
+        Ok(
+            sqlx::query_as::<_, McpServerRow>(sqlx::AssertSqlSafe(format!(
+                "UPDATE tenant.mcp_servers
              SET display_name = $2, url = $3, transport = $4, enabled = $5, upstream_auth = $6,
                  static_headers_enc = $7, oauth_authorization_endpoint = $8,
                  oauth_token_endpoint = $9, oauth_client_id = $10, oauth_client_secret_enc = $11,
                  oauth_scopes = $12, identity_mode = $13, tool_scopes = $14, updated_at = now()
              WHERE name = $1
              RETURNING {SERVER_COLUMNS}"
-        )))
-        .bind(name)
-        .bind(&new.display_name)
-        .bind(&new.url)
-        .bind(&new.transport)
-        .bind(new.enabled)
-        .bind(&new.upstream_auth)
-        .bind(new.static_headers_enc.as_deref())
-        .bind(new.oauth_authorization_endpoint.as_deref())
-        .bind(new.oauth_token_endpoint.as_deref())
-        .bind(new.oauth_client_id.as_deref())
-        .bind(new.oauth_client_secret_enc.as_deref())
-        .bind(&new.oauth_scopes)
-        .bind(&new.identity_mode)
-        .bind(&new.tool_scopes)
-        .fetch_optional(&pool)
-        .await?)
+            )))
+            .bind(name)
+            .bind(&new.display_name)
+            .bind(&new.url)
+            .bind(&new.transport)
+            .bind(new.enabled)
+            .bind(&new.upstream_auth)
+            .bind(new.static_headers_enc.as_deref())
+            .bind(new.oauth_authorization_endpoint.as_deref())
+            .bind(new.oauth_token_endpoint.as_deref())
+            .bind(new.oauth_client_id.as_deref())
+            .bind(new.oauth_client_secret_enc.as_deref())
+            .bind(&new.oauth_scopes)
+            .bind(&new.identity_mode)
+            .bind(&new.tool_scopes)
+            .fetch_optional(&pool)
+            .await?,
+        )
     }
 
     /// Delete a server; its tokens and pending connects cascade. `false` when it did not exist.
@@ -345,11 +351,9 @@ impl Store {
         expires_at: OffsetDateTime,
     ) -> Result<(), StoreError> {
         let pool = self.tenant_pool(&tenant.db_name).await?;
-        sqlx::query(
-            "DELETE FROM tenant.mcp_oauth_states WHERE expires_at <= now()",
-        )
-        .execute(&pool)
-        .await?;
+        sqlx::query("DELETE FROM tenant.mcp_oauth_states WHERE expires_at <= now()")
+            .execute(&pool)
+            .await?;
         sqlx::query(
             "INSERT INTO tenant.mcp_oauth_states
                (id, server_id, account_id, nonce, code_verifier_enc, expires_at)

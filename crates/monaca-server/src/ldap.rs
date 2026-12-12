@@ -908,8 +908,9 @@ async fn tls_wrap(
 ) -> Result<LdapStream, LdapError> {
     let config = tls_config(row)?;
     let connector = tokio_rustls::TlsConnector::from(Arc::new(config));
-    let name = rustls::pki_types::ServerName::try_from(host.to_owned())
-        .map_err(|_| LdapError::Tls("the connector URL host is not a usable TLS name".to_owned()))?;
+    let name = rustls::pki_types::ServerName::try_from(host.to_owned()).map_err(|_| {
+        LdapError::Tls("the connector URL host is not a usable TLS name".to_owned())
+    })?;
     match tokio::time::timeout(CONNECT_TIMEOUT, connector.connect(name, plain)).await {
         Ok(Ok(stream)) => Ok(LdapStream::Tls(Box::new(stream))),
         // A handshake failure is final: there is no downgrade path and no skip-verify option.
@@ -976,7 +977,10 @@ fn pem_certificates(pem: &str) -> Result<Vec<Vec<u8>>, LdapError> {
                 "tls_ca_pem has a certificate block without an end marker".to_owned(),
             ));
         };
-        let body: String = after[..end].chars().filter(|c| !c.is_whitespace()).collect();
+        let body: String = after[..end]
+            .chars()
+            .filter(|c| !c.is_whitespace())
+            .collect();
         let der = data_encoding::BASE64.decode(body.as_bytes()).map_err(|_| {
             LdapError::Tls("tls_ca_pem has a certificate block that is not base64".to_owned())
         })?;
@@ -1021,7 +1025,9 @@ async fn start_tls(
     let FramedStream { stream, buffer } = framed;
     if !buffer.is_empty() {
         // A server that pipelined plaintext past the StartTLS response is not one to trust.
-        return Err(LdapError::Malformed("data arrived before the TLS handshake"));
+        return Err(LdapError::Malformed(
+            "data arrived before the TLS handshake",
+        ));
     }
     let LdapStream::Plain(plain) = stream else {
         return Err(LdapError::Malformed("StartTLS on an encrypted stream"));
@@ -1753,7 +1759,12 @@ fn parse_connector_fields(
         },
     };
 
-    if use_start_tls && url.trim_start().to_ascii_lowercase().starts_with("ldaps://") {
+    if use_start_tls
+        && url
+            .trim_start()
+            .to_ascii_lowercase()
+            .starts_with("ldaps://")
+    {
         // `ldaps://` is already encrypted; a StartTLS flag beside it is a configuration mistake,
         // and honouring it silently would mean the operator never learns the flag does nothing.
         return Err(invalid(

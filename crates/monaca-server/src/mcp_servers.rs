@@ -111,9 +111,10 @@ pub async fn create_mcp_server(
         .create_mcp_server(&tenant, &new)
         .await
         .map_err(|err| match err {
-            monaca_store::StoreError::AlreadyExists { .. } => {
-                ApiError::problem(kinds::INVALID_REQUEST, "an MCP server with this name exists")
-            }
+            monaca_store::StoreError::AlreadyExists { .. } => ApiError::problem(
+                kinds::INVALID_REQUEST,
+                "an MCP server with this name exists",
+            ),
             other => ApiError::from(other),
         })?;
     audit_mcp_server(&state, &tenant, &admin, "mcp_server.created", &row).await;
@@ -399,7 +400,9 @@ fn parse_server(
     let upstream_auth = match object.get("upstream_auth").and_then(Value::as_str) {
         Some(raw) => {
             if !UPSTREAM_AUTH.contains(&raw) {
-                return Err(invalid("upstream_auth must be none, static_header or oauth"));
+                return Err(invalid(
+                    "upstream_auth must be none, static_header or oauth",
+                ));
             }
             raw.to_owned()
         }
@@ -435,12 +438,14 @@ fn parse_server(
                     return Err(invalid("a static header name is not usable"));
                 }
                 if value.chars().any(char::is_control) {
-                    return Err(invalid("a static header value must not contain NUL or newlines"));
+                    return Err(invalid(
+                        "a static header value must not contain NUL or newlines",
+                    ));
                 }
                 sealed_headers.insert(key.clone(), json!(value));
             }
-            let plaintext = serde_json::to_vec(&Value::Object(sealed_headers))
-                .map_err(ApiError::internal)?;
+            let plaintext =
+                serde_json::to_vec(&Value::Object(sealed_headers)).map_err(ApiError::internal)?;
             Some(seal(&dek, &plaintext).map_err(ApiError::internal)?)
         }
         Some(_) => return Err(invalid("static_headers must be an object of string values")),
@@ -458,7 +463,9 @@ fn parse_server(
     let oauth_authorization_endpoint = match oauth_field("authorization_endpoint") {
         Some(raw) => {
             if !is_absolute_http_url(&raw) {
-                return Err(invalid("oauth.authorization_endpoint must be an absolute http(s) URL"));
+                return Err(invalid(
+                    "oauth.authorization_endpoint must be an absolute http(s) URL",
+                ));
             }
             Some(raw)
         }
@@ -467,7 +474,9 @@ fn parse_server(
     let oauth_token_endpoint = match oauth_field("token_endpoint") {
         Some(raw) => {
             if !is_absolute_http_url(&raw) {
-                return Err(invalid("oauth.token_endpoint must be an absolute http(s) URL"));
+                return Err(invalid(
+                    "oauth.token_endpoint must be an absolute http(s) URL",
+                ));
             }
             Some(raw)
         }

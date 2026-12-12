@@ -743,11 +743,7 @@ const SURFACE: &[(&str, &[&str], &str)] = &[
         &["post"],
         "Set a temporary password and force a change",
     ),
-    (
-        "/v1/mcp-servers",
-        &["get", "post"],
-        "External MCP servers",
-    ),
+    ("/v1/mcp-servers", &["get", "post"], "External MCP servers"),
     (
         "/v1/mcp-servers/{name}",
         &["get", "patch", "delete"],
@@ -1231,11 +1227,7 @@ fn schemes_value() -> serde_json::Value {
 /// the contract actually shapes, so a generator can type the result instead of falling back to
 /// `unknown`. Every name here must resolve — `every_response_schema_reference_resolves` says so.
 const RESPONSE_SCHEMAS: &[(&str, &str, &str)] = &[
-    (
-        "/v1/sign-in-experience",
-        "patch",
-        "SignInExperienceView",
-    ),
+    ("/v1/sign-in-experience", "patch", "SignInExperienceView"),
     (
         "/v1/clients/{client}/access-rules",
         "get",
@@ -1250,7 +1242,11 @@ const RESPONSE_SCHEMAS: &[(&str, &str, &str)] = &[
     ("/v1/mcp-servers", "post", "McpServerView"),
     ("/v1/mcp-servers/{name}", "get", "McpServerView"),
     ("/v1/mcp-servers/{name}", "patch", "McpServerView"),
-    ("/t/{tenant}/account/mcp/{server}/callback", "get", "McpTokenView"),
+    (
+        "/t/{tenant}/account/mcp/{server}/callback",
+        "get",
+        "McpTokenView",
+    ),
     ("/t/{tenant}/scim/v2/Users/{id}", "get", "ScimUser"),
     ("/t/{tenant}/scim/v2/Users/{id}", "put", "ScimUser"),
     ("/t/{tenant}/scim/v2/Groups/{id}", "get", "ScimGroup"),

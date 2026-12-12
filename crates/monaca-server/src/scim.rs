@@ -824,7 +824,10 @@ pub async fn list_users(
             .await?;
         let mut resources = Vec::with_capacity(rows.len());
         for row in &rows {
-            let external_id = state.store.scim_external_id(&tenant, row.account_id()).await?;
+            let external_id = state
+                .store
+                .scim_external_id(&tenant, row.account_id())
+                .await?;
             resources.push(user_resource(
                 &monaca_types::AccountId::from_uuid(row.id).to_typed_string(),
                 &row.primary_email,
@@ -845,10 +848,12 @@ pub async fn list_users(
             .account_by_email(&tenant, &user_name)
             .await?
             .map(|(account, _hash)| account),
-        Ok(ScimFilter::ExternalId(external_id)) => state
-            .store
-            .account_by_scim_external_id(&tenant, &external_id)
-            .await?,
+        Ok(ScimFilter::ExternalId(external_id)) => {
+            state
+                .store
+                .account_by_scim_external_id(&tenant, &external_id)
+                .await?
+        }
         Err(()) => {
             return Ok(scim_invalid(
                 "invalidFilter",
@@ -858,7 +863,10 @@ pub async fn list_users(
     };
     let mut resources = Vec::new();
     if let Some(account) = found {
-        let external_id = state.store.scim_external_id(&tenant, account.account_id()).await?;
+        let external_id = state
+            .store
+            .scim_external_id(&tenant, account.account_id())
+            .await?;
         resources.push(user_resource(
             &monaca_types::AccountId::from_uuid(account.id).to_typed_string(),
             &account.primary_email,
@@ -1034,7 +1042,11 @@ pub async fn list_scim_groups(
     let groups = state.store.groups(&tenant, &org).await?;
     let total = groups.len();
     let mut resources = Vec::with_capacity(count as usize);
-    for group in groups.into_iter().skip((start_index - 1) as usize).take(count as usize) {
+    for group in groups
+        .into_iter()
+        .skip((start_index - 1) as usize)
+        .take(count as usize)
+    {
         // A SCIM list is how an IdP reconciles membership. Omitting `members` here makes every
         // group look empty, so the connector either removes everybody or re-adds them on every
         // sweep. Read membership from `group_members`; an empty group then legitimately omits
@@ -1271,7 +1283,9 @@ pub async fn create_scim_group(
     {
         Ok(group) => group,
         Err(monaca_store::StoreError::AlreadyExists { .. }) => {
-            return Ok(scim_conflict("a group with this displayName already exists"));
+            return Ok(scim_conflict(
+                "a group with this displayName already exists",
+            ));
         }
         Err(other) => return Err(ApiError::from(other)),
     };
@@ -1503,9 +1517,7 @@ fn external_id_from_patch(body: &Value) -> Option<Option<String>> {
             continue;
         };
         if !path.eq_ignore_ascii_case("externalId")
-            && !path
-                .to_ascii_lowercase()
-                .ends_with(":user:externalid")
+            && !path.to_ascii_lowercase().ends_with(":user:externalid")
         {
             continue;
         }
@@ -1585,7 +1597,10 @@ pub async fn put_user(
         Ok(input) => input,
         Err(error) => return Ok(scim_invalid(error.scim_type, &error.detail)),
     };
-    if !existing.primary_email.eq_ignore_ascii_case(&input.user_name) {
+    if !existing
+        .primary_email
+        .eq_ignore_ascii_case(&input.user_name)
+    {
         return Ok(scim_invalid("invalidValue", "userName cannot be changed"));
     }
 
@@ -1686,7 +1701,9 @@ pub async fn put_scim_group(
         Ok(Some(group)) => group,
         Ok(None) => return Ok(scim_missing("no such group")),
         Err(monaca_store::StoreError::AlreadyExists { .. }) => {
-            return Ok(scim_conflict("a group with this displayName already exists"));
+            return Ok(scim_conflict(
+                "a group with this displayName already exists",
+            ));
         }
         Err(other) => return Err(ApiError::from(other)),
     };
@@ -1862,7 +1879,11 @@ mod filter_and_patch_tests {
     /// The envelope a SCIM client parses carries `schemas`, `status` and `scimType`.
     #[test]
     fn the_scim_error_envelope_names_its_schema_and_status() {
-        let doc = error_document(400, "only userName and externalId filters", Some("invalidFilter"));
+        let doc = error_document(
+            400,
+            "only userName and externalId filters",
+            Some("invalidFilter"),
+        );
         assert_eq!(
             doc["schemas"][0],
             "urn:ietf:params:scim:api:messages:2.0:Error"

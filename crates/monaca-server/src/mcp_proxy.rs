@@ -82,7 +82,10 @@ pub async fn proxy_root(
     query: RawQuery,
     body: Bytes,
 ) -> Result<Response, ApiError> {
-    forward(&state, &tenant, &server, "", &method, &headers, query, &body).await
+    forward(
+        &state, &tenant, &server, "", &method, &headers, query, &body,
+    )
+    .await
 }
 
 /// `ANY /t/{tenant}/mcp/{server}/{*path}`.
@@ -94,7 +97,10 @@ pub async fn proxy_path(
     query: RawQuery,
     body: Bytes,
 ) -> Result<Response, ApiError> {
-    forward(&state, &tenant, &server, &rest, &method, &headers, query, &body).await
+    forward(
+        &state, &tenant, &server, &rest, &method, &headers, query, &body,
+    )
+    .await
 }
 
 async fn forward(
@@ -262,9 +268,8 @@ async fn forward(
         .map_err(ApiError::internal)?;
 
     let mut request = client.request(
-        reqwest::Method::from_bytes(method.as_str().as_bytes()).map_err(|_| {
-            ApiError::problem(kinds::INVALID_REQUEST, "unsupported HTTP method")
-        })?,
+        reqwest::Method::from_bytes(method.as_str().as_bytes())
+            .map_err(|_| ApiError::problem(kinds::INVALID_REQUEST, "unsupported HTTP method"))?,
         guarded.url.clone(),
     );
     for (name, value) in headers.iter() {
@@ -358,13 +363,7 @@ async fn authenticate(
     tenant: &TenantRow,
     headers: &HeaderMap,
 ) -> Result<Caller, ApiError> {
-    let refusal = || {
-        ApiError::bearer(
-            401,
-            "invalid_token",
-            "a valid access token is required",
-        )
-    };
+    let refusal = || ApiError::bearer(401, "invalid_token", "a valid access token is required");
     let token = headers
         .get(axum::http::header::AUTHORIZATION)
         .and_then(|value| value.to_str().ok())
@@ -377,8 +376,7 @@ async fn authenticate(
         .filter(|token| !token.is_empty())
         .ok_or_else(refusal)?;
     let jwks = state.jwks(tenant).await?;
-    let claims =
-        monaca_crypto::verify_jws(token, &jwks, "at+jwt").map_err(|_| refusal())?;
+    let claims = monaca_crypto::verify_jws(token, &jwks, "at+jwt").map_err(|_| refusal())?;
     if claims.get("iss").and_then(Value::as_str) != Some(tenant.issuer.as_str()) {
         return Err(refusal());
     }
@@ -494,8 +492,7 @@ async fn upstream_token(
         };
         let refresh = String::from_utf8(state.open_tenant(tenant, refresh_sealed)?)
             .map_err(|err| ApiError::internal(format!("refresh token: {err}")))?;
-        let granted =
-            crate::mcp_connect::refresh_upstream(state, tenant, server, &refresh).await?;
+        let granted = crate::mcp_connect::refresh_upstream(state, tenant, server, &refresh).await?;
         state
             .store
             .upsert_mcp_upstream_token(

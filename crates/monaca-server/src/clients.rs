@@ -741,7 +741,10 @@ fn access_rule_json(rule: &ClientAccessRuleRow) -> serde_json::Value {
         );
     }
     if let Some(id) = rule.org_id {
-        object.insert("org_id".into(), json!(OrgId::from_uuid(id).to_typed_string()));
+        object.insert(
+            "org_id".into(),
+            json!(OrgId::from_uuid(id).to_typed_string()),
+        );
     }
     if let Some(id) = rule.group_id {
         object.insert(

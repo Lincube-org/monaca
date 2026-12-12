@@ -121,7 +121,10 @@ pub async fn mcp_authorize(
         urlencode(&redirect_uri(&state, &tenant, &row.name))
     ));
     if !row.oauth_scopes.is_empty() {
-        url.push_str(&format!("&scope={}", urlencode(&row.oauth_scopes.join(" "))));
+        url.push_str(&format!(
+            "&scope={}",
+            urlencode(&row.oauth_scopes.join(" "))
+        ));
     }
     url.push_str(&format!("&state={}", urlencode(&nonce)));
     url.push_str("&code_challenge_method=S256");
@@ -189,8 +192,15 @@ pub async fn mcp_callback(
     form.insert("code", code);
     form.insert("redirect_uri", callback.as_str());
     form.insert("code_verifier", verifier.as_str());
-    let granted = exchange_code(&state, &tenant, token_endpoint, &client_id, &client_secret, &form)
-        .await?;
+    let granted = exchange_code(
+        &state,
+        &tenant,
+        token_endpoint,
+        &client_id,
+        &client_secret,
+        &form,
+    )
+    .await?;
 
     state
         .store
@@ -407,18 +417,14 @@ async fn post_form(
     authorization: &str,
     form: &HashMap<&str, &str>,
 ) -> Result<PostOutcome, ApiError> {
-    let guarded = crate::outbound::guard(
-        token_endpoint,
-        443,
-        state.config.allow_private_outbound,
-    )
-    .await
-    .map_err(|refusal| {
-        ApiError::problem(
-            kinds::INVALID_REQUEST,
-            format!("oauth.token_endpoint: {}", refusal.detail()),
-        )
-    })?;
+    let guarded = crate::outbound::guard(token_endpoint, 443, state.config.allow_private_outbound)
+        .await
+        .map_err(|refusal| {
+            ApiError::problem(
+                kinds::INVALID_REQUEST,
+                format!("oauth.token_endpoint: {}", refusal.detail()),
+            )
+        })?;
     let client = crate::outbound::client(&guarded, state.config.mcp_proxy_timeout)
         .map_err(ApiError::internal)?;
     let mut request = client

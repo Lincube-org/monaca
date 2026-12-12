@@ -5044,12 +5044,16 @@ impl Store {
         if rules.is_empty() {
             return Ok(true);
         }
-        if rules.iter().any(|rule| {
-            rule.kind == "account" && rule.account_id == Some(account_id.uuid())
-        }) {
+        if rules
+            .iter()
+            .any(|rule| rule.kind == "account" && rule.account_id == Some(account_id.uuid()))
+        {
             return Ok(true);
         }
-        if rules.iter().any(|rule| rule.kind == "org" && rule.org_id == Some(org_id)) {
+        if rules
+            .iter()
+            .any(|rule| rule.kind == "org" && rule.org_id == Some(org_id))
+        {
             return Ok(true);
         }
 
@@ -5064,10 +5068,9 @@ impl Store {
         } else {
             Vec::new()
         };
-        if rules
-            .iter()
-            .any(|rule| rule.kind == "role" && rule.role_id.is_some_and(|id| tenant_roles.contains(&id)))
-        {
+        if rules.iter().any(|rule| {
+            rule.kind == "role" && rule.role_id.is_some_and(|id| tenant_roles.contains(&id))
+        }) {
             return Ok(true);
         }
 
@@ -5114,8 +5117,7 @@ impl Store {
                     && rule.role_id.is_some_and(|id| org_roles.contains(&id))
             }
             "group" => {
-                rule.org_id == Some(org_id)
-                    && rule.group_id.is_some_and(|id| groups.contains(&id))
+                rule.org_id == Some(org_id) && rule.group_id.is_some_and(|id| groups.contains(&id))
             }
             _ => false,
         }))

@@ -104,12 +104,8 @@ pub mod kinds {
     );
     /// The MCP tool the caller named is not in the server's scope map, so it may not be called at
     /// all — a different answer from "you lack the scope for it".
-    pub const TOOL_UNKNOWN: ProblemKind = ProblemKind::new(
-        "tool_unknown",
-        "MONACA_TOOL_UNKNOWN",
-        "Unknown tool",
-        403,
-    );
+    pub const TOOL_UNKNOWN: ProblemKind =
+        ProblemKind::new("tool_unknown", "MONACA_TOOL_UNKNOWN", "Unknown tool", 403);
     /// The account has not connected its upstream MCP credential yet.
     pub const MCP_UPSTREAM_NOT_CONNECTED: ProblemKind = ProblemKind::new(
         "mcp_upstream_not_connected",
