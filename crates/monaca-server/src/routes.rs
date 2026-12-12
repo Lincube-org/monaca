@@ -1189,51 +1189,41 @@ pub fn openapi_value() -> serde_json::Value {
 /// The schemes the document declares. Every operation names one of these, or `[]` where the
 /// protocol authenticates the caller inside the request (the token, PAR, device and authorize
 /// endpoints), so a generated client never has to guess how to authenticate.
-const SECURITY_SCHEMES: &[(&str, serde_json::Value)] = &[
-    (
-        "adminBearer",
-        serde_json::json!({
+///
+/// A function rather than a `const`: `serde_json::json!` allocates, so the values cannot be built
+/// in a constant context.
+fn schemes_value() -> serde_json::Value {
+    serde_json::json!({
+        "adminBearer": {
             "type": "http",
             "scheme": "bearer",
             "description": "A management API key (`monaca_sk_…`), sent as `Authorization: Bearer`.",
-        }),
-    ),
-    (
-        "adminSession",
-        serde_json::json!({
+        },
+        "adminSession": {
             "type": "apiKey",
             "in": "cookie",
             "name": "monaca_admin_session",
             "description": "The console's `__Host`-prefixed admin session cookie.",
-        }),
-    ),
-    (
-        "ssoSession",
-        serde_json::json!({
+        },
+        "ssoSession": {
             "type": "apiKey",
             "in": "cookie",
             "name": "monaca_session",
             "description": "The end user's SSO session cookie, issued by the sign-in interaction.",
-        }),
-    ),
-    (
-        "accessToken",
-        serde_json::json!({
+        },
+        "accessToken": {
             "type": "http",
             "scheme": "bearer",
             "bearerFormat": "JWT",
             "description": "A tenant access token (`at+jwt`). DPoP-bound tokens present `DPoP` instead.",
-        }),
-    ),
-    (
-        "clientCredentials",
-        serde_json::json!({
+        },
+        "clientCredentials": {
             "type": "http",
             "scheme": "basic",
             "description": "The client's `client_id` and secret, or its `private_key_jwt` assertion — both are carried in the request body per RFC 6749 §2.3.1, so this entry documents rather than decorates.",
-        }),
-    ),
-];
+        },
+    })
+}
 
 /// Operations that answer with a schema from `components.schemas`.
 ///
@@ -1302,7 +1292,10 @@ fn apply_contract_surface(value: &mut serde_json::Value) {
     let schemes = schemes_value();
     components.insert("securitySchemes".to_owned(), schemes);
     let inline = crate::openapi::inline_schemas();
-    let schemas = components["schemas"]
+    // `Map` has no `IndexMut`, so the entry API is what reaches the nested object.
+    let schemas = components
+        .entry("schemas".to_owned())
+        .or_insert_with(|| serde_json::Value::Object(serde_json::Map::new()))
         .as_object_mut()
         .expect("the generated document has components.schemas");
     for (name, schema) in inline {
@@ -1340,14 +1333,6 @@ fn apply_contract_surface(value: &mut serde_json::Value) {
             }
         });
     }
-}
-
-fn schemes_value() -> serde_json::Value {
-    let mut map = serde_json::Map::new();
-    for (name, scheme) in SECURITY_SCHEMES {
-        map.insert((*name).to_owned(), scheme.clone());
-    }
-    serde_json::Value::Object(map)
 }
 
 /// `/healthz`, `/readyz`, `/version` and the Prometheus scrape endpoint — §6.4.

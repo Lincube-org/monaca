@@ -766,6 +766,7 @@ fn is_loopback(host: &str) -> bool {
 ///
 /// An enum rather than a boxed trait object so the plaintext path costs no allocation and so the
 /// type records which one a connection actually is — the StartTLS upgrade replaces the variant.
+#[derive(Debug)]
 enum LdapStream {
     Plain(TcpStream),
     Tls(Box<tokio_rustls::client::TlsStream<TcpStream>>),

@@ -5086,7 +5086,7 @@ impl Store {
         };
         let mut tx = self.begin_org(&org_row.ctx(tenant)).await?;
         let org_roles: Vec<Uuid> = if rules.iter().any(|rule| rule.kind == "org_role") {
-            self.org_member_roles(&mut tx, account_id)
+            self.org_member_roles(&mut *tx, account_id)
                 .await?
                 .into_iter()
                 .map(|role| role.id)

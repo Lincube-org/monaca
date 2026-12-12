@@ -51,7 +51,7 @@ pub struct McpServerRow {
     pub oauth_scopes: Vec<String>,
     /// `none` | `jwt` — whether the proxy mints `X-Monaca-Identity`.
     pub identity_mode: String,
-    /// Tenure policy: tool name → the scopes an access token must carry to call it.
+    /// The tool → scopes map: what an access token must carry to call each named tool.
     pub tool_scopes: Value,
     /// Creation time.
     pub created_at: OffsetDateTime,

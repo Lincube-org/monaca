@@ -20,7 +20,6 @@
 //! proxy that dies mid-flight still left evidence of what it was about to do, and a failed append is
 //! a `503` — the same rule the governed agent-tool path follows.
 
-use std::collections::HashMap;
 use std::sync::Arc;
 
 use axum::body::Bytes;
@@ -599,7 +598,7 @@ fn tool_event(
             AuditDecision::Allow
         },
         grant_id: None,
-        jti: Some(caller.jti.clone()),
+        jti: Uuid::parse_str(&caller.jti).ok(),
         payload,
     }
 }
