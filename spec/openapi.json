@@ -499,7 +499,7 @@
           "scim"
         ],
         "summary": "Create a user",
-        "description": "Authentication today requires a **full management** API key, which is broader than the\n`scim:users` scope ADR-0007 specifies. That narrowing is a follow-up: the key path\n(`principal_from_key`) maps a key to a management tier, and adding a SCIM tier touches the tier\nenum used by every other endpoint. Shipping the wider check first keeps the endpoint honest about\nwhat it currently accepts rather than advertising a scope it does not enforce.",
+        "description": "Authentication accepts ADR-0007's `scim:users` key (or the broader `monaca:admin:scim`\nfamily), at `write` access for this route. A read-only key can list and read but not create.\nAn administrator's management token reaches the same surface, which is what lets the committed\nAPI client and the console use SCIM without minting a second credential.",
         "operationId": "create_user",
         "parameters": [
           {
