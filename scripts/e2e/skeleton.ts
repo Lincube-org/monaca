@@ -3405,7 +3405,7 @@ async function socialFlow(
   const headers = managementHeaders(adminToken);
   const checks: [string, boolean][] = [];
   let detail = "";
-  const provider = startMockProvider();
+  const provider = await startMockProvider();
 
   const fail = (why: string): StepResult => ({
     step: "15",
@@ -11110,7 +11110,7 @@ async function ssoFlow(base: string, adminToken: string): Promise<StepResult> {
   const intruderEmail = `intruder@${domain}`;
   const checks: [string, boolean][] = [];
   let detail = "";
-  const provider = startMockProvider();
+  const provider = await startMockProvider();
 
   // Assigned once the authorize redirect is seen; the failure message reports whether it arrived.
   let ssoCookie = "";
@@ -11213,7 +11213,9 @@ async function ssoFlow(base: string, adminToken: string): Promise<StepResult> {
     // --- registering the connector -------------------------------------------------------------
     const body = {
       display_name: "Acme Okta",
-      issuer: "https://acme.okta.example",
+      // The callback discovers JWKS from this issuer, so it has to be the mock's real origin
+      // (the provider is an OIDC server now, not just a pair of token/userinfo endpoints).
+      issuer: provider.url,
       authorize_url: `${provider.url}/authorize?sub=sub-${runId}&email=${encodeURIComponent(email)}&verified=1&name=SSO+User`,
       token_url: `${provider.url}/token`,
       userinfo_url: `${provider.url}/userinfo`,
@@ -13288,6 +13290,30 @@ async function consentSemanticsFlow(
       headers,
       body: JSON.stringify({ account_id: accountId, role: "member" }),
     });
+
+    // `projects:read` is a governed scope: the consent screen may only issue it because the
+    // account holds a role that grants it. Without this the incremental approval (and the silent
+    // request that follows) would be a role bypass, which the server now refuses.
+    const scopeRole = await call(`${base}/v1/roles`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ name: `consent-scope-${runId}`, permissions: ["projects:read"] }),
+    });
+    const scopeRoleId = (scopeRole.body as { id?: unknown } | undefined)?.id;
+    if (scopeRole.status !== 201 || typeof scopeRoleId !== "string") {
+      return consentSemanticsFail(
+        t,
+        `POST /v1/roles → ${scopeRole.status} ${text(scopeRole.body)}`,
+      );
+    }
+    const assigned = await call(`${base}/v1/accounts/${accountId}/roles/${scopeRoleId}`, {
+      method: "POST",
+      headers,
+    });
+    checks.push([
+      "the account holds a role for the incremental scope",
+      assigned.status === 204,
+    ]);
 
     const makeClient = (id: string, name: string): Promise<HttpResult> =>
       call(`${base}/v1/clients`, {
@@ -16504,13 +16530,59 @@ function base64UrlDecode(value: string): Uint8Array {
  * `/userinfo` decodes it: no state lives in the mock, which is what lets the walk-through run
  * without a provider service.
  */
-function startMockProvider(): { url: string; stop: () => void } {
+async function startMockProvider(): Promise<{ url: string; stop: () => void }> {
+  // The provider publishes an OIDC discovery document and a real RSA key, and signs the
+  // id_token it returns. The enterprise SSO callback now verifies both, so a mock that only
+  // echoes a userinfo document would be testing a path the server no longer accepts.
+  const pair = (await crypto.subtle.generateKey(
+    {
+      name: "RSASSA-PKCS1-v1_5",
+      modulusLength: 2048,
+      publicExponent: new Uint8Array([1, 0, 1]),
+      hash: "SHA-256",
+    },
+    true,
+    ["sign", "verify"],
+  )) as CryptoKeyPair;
+  const kid = "mock-oidc-key";
+  const publicJwk = (await crypto.subtle.exportKey("jwk", pair.publicKey)) as Record<
+    string,
+    unknown
+  >;
+  const signIdToken = async (claims: Record<string, unknown>): Promise<string> => {
+    const header = base64UrlJson({ alg: "RS256", kid, typ: "JWT" });
+    const payload = base64UrlJson(claims);
+    const signature = new Uint8Array(
+      await crypto.subtle.sign(
+        "RSASSA-PKCS1-v1_5",
+        pair.privateKey,
+        new TextEncoder().encode(`${header}.${payload}`),
+      ),
+    );
+    return `${header}.${payload}.${base64Url(signature)}`;
+  };
+
   // port 0: this one asks the OS for a free port, so it can never race with a previous step.
   const server = Bun.serve({
     port: 0,
     hostname: "127.0.0.1",
     async fetch(request) {
       const url = new URL(request.url);
+      const issuer = url.origin;
+      if (url.pathname === "/.well-known/openid-configuration") {
+        return Response.json({
+          issuer,
+          authorization_endpoint: `${issuer}/authorize`,
+          token_endpoint: `${issuer}/token`,
+          userinfo_endpoint: `${issuer}/userinfo`,
+          jwks_uri: `${issuer}/jwks`,
+        });
+      }
+      if (url.pathname === "/jwks") {
+        return Response.json({
+          keys: [{ ...publicJwk, kid, alg: "RS256", use: "sig" }],
+        });
+      }
       if (url.pathname === "/authorize") {
         const target = new URL(url.searchParams.get("redirect_uri") ?? "");
         target.searchParams.set(
@@ -16520,6 +16592,7 @@ function startMockProvider(): { url: string; stop: () => void } {
             email: url.searchParams.get("email") ?? "",
             email_verified: url.searchParams.get("verified") === "1",
             name: url.searchParams.get("name") ?? "",
+            nonce: url.searchParams.get("nonce") ?? "",
           }),
         );
         target.searchParams.set("state", url.searchParams.get("state") ?? "");
@@ -16529,7 +16602,27 @@ function startMockProvider(): { url: string; stop: () => void } {
         const form = await request.formData();
         const code = String(form.get("code") ?? "");
         if (code === "") return Response.json({ error: "invalid_grant" }, { status: 400 });
-        return Response.json({ access_token: code, token_type: "Bearer", expires_in: 600 });
+        const identity = JSON.parse(
+          new TextDecoder().decode(base64UrlDecode(code)),
+        ) as Record<string, unknown>;
+        const now = Math.floor(Date.now() / 1000);
+        const idToken = await signIdToken({
+          iss: issuer,
+          aud: String(form.get("client_id") ?? ""),
+          sub: identity.sub,
+          email: identity.email,
+          email_verified: identity.email_verified,
+          name: identity.name,
+          nonce: identity.nonce,
+          iat: now,
+          exp: now + 600,
+        });
+        return Response.json({
+          access_token: code,
+          token_type: "Bearer",
+          expires_in: 600,
+          id_token: idToken,
+        });
       }
       if (url.pathname === "/userinfo") {
         const token = (request.headers.get("authorization") ?? "").replace(/^Bearer /, "");

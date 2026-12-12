@@ -3673,6 +3673,11 @@ async fn approve_interaction(
     let scopes = approved_scopes.unwrap_or(&interaction.scopes);
     let org_slug = interaction.organization.clone();
     let org = state.store.org_by_slug(&tenant, &org_slug).await?;
+    // The consent screen must not mint authority the account's roles do not hold. The silent
+    // path and the interactive first sign-in already check this; the consent pause is a third
+    // way to reach `issue_code`, and it used to narrow to the approved scopes without asking
+    // whether the account was allowed to carry them at all.
+    check_scope_grants(&state, &tenant, &account, &org, scopes).await?;
     let existing = remember_consent(
         &state,
         &tenant,
