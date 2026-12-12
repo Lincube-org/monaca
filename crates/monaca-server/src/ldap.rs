@@ -1576,18 +1576,18 @@ fn validate_domain(raw: &str) -> Result<String, ApiError> {
     Ok(domain)
 }
 
-fn validate_connector_url(raw: &str) -> Result<String, ApiError> {
+/// A connector URL is accepted when the traffic it carries can be encrypted.
+///
+/// `ldaps://` encrypts from the first byte; `ldap://` with `use_start_tls` encrypts before the
+/// service bind; plaintext `ldap://` is still confined to loopback, because a remote plaintext
+/// directory is a password on the wire and no feature needs one (ADR 0020 §3).
+fn validate_connector_url(raw: &str, use_start_tls: bool) -> Result<String, ApiError> {
     let url = raw.trim();
     let endpoint =
         parse_ldap_url(url).map_err(|why| invalid(format!("url: {}", why.describe())))?;
-    if endpoint.scheme == "ldaps" {
+    if endpoint.scheme == "ldap" && !use_start_tls && !is_loopback(&endpoint.host) {
         return Err(invalid(
-            "ldaps:// is not available in this build: no TLS client is linked (ADR-0008 section 6). Terminate TLS in a loopback proxy and use ldap://127.0.0.1:<port>",
-        ));
-    }
-    if !is_loopback(&endpoint.host) {
-        return Err(invalid(
-            "plaintext ldap:// is only allowed to a loopback host; a non-loopback directory must be reached through a local TLS terminator (ADR-0008 section 6)",
+            "plaintext ldap:// is only allowed to a loopback host; use ldaps://, set use_start_tls, or terminate TLS in a loopback proxy (ADR 0020 section 3)",
         ));
     }
     Ok(url.to_owned())
@@ -1683,8 +1683,11 @@ fn parse_connector_fields(
             .unwrap_or_else(|| connector_id.clone()),
     };
 
+    let use_start_tls = field_bool(body, "use_start_tls")
+        .or_else(|| existing.map(|row| row.use_start_tls))
+        .unwrap_or(false);
     let url = match field_str(body, "url") {
-        Some(raw) => validate_connector_url(raw)?,
+        Some(raw) => validate_connector_url(raw, use_start_tls)?,
         None => match existing {
             Some(row) => row.url.clone(),
             None => return Err(invalid("url is required")),
@@ -1750,9 +1753,6 @@ fn parse_connector_fields(
         },
     };
 
-    let use_start_tls = field_bool(body, "use_start_tls")
-        .or_else(|| existing.map(|row| row.use_start_tls))
-        .unwrap_or(false);
     if use_start_tls && url.trim_start().to_ascii_lowercase().starts_with("ldaps://") {
         // `ldaps://` is already encrypted; a StartTLS flag beside it is a configuration mistake,
         // and honouring it silently would mean the operator never learns the flag does nothing.

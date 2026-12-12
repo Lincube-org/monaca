@@ -128,7 +128,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** SCIM read, patch or delete a group */
+        /** SCIM read, replace, patch or delete a group */
         get: {
             parameters: {
                 query?: never;
@@ -143,17 +143,25 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["ScimGroup"];
+                    };
                 };
             };
         };
-        put?: never;
+        /**
+         * Replace a group
+         * @description `displayName` is the group's name in this service, and `members` replaces the membership
+         *     exactly: a member the body does not name is removed. Every named account must already belong to
+         *     the organisation, which is the same rule the create and patch paths apply.
+         */
+        put: operations["put_scim_group"];
         post?: never;
         /** Delete a group */
         delete: operations["delete_scim_group"];
         options?: never;
         head?: never;
-        /** SCIM read, patch or delete a group */
+        /** SCIM read, replace, patch or delete a group */
         patch: {
             parameters: {
                 query?: never;
@@ -239,10 +247,10 @@ export interface paths {
         };
         /**
          * List or look up users
-         * @description Only `userName eq "…"` is supported, because it is the one query an IdP runs before creating a
-         *     user — "does this person exist already". A filter the service does not implement is refused with
-         *     `invalidFilter` rather than ignored: silently ignoring an operator would turn "look up this user"
-         *     into "return the first user", and an IdP would then update the wrong account.
+         * @description A filter answers the one lookup an IdP runs before creating a user — "does this person exist
+         *     already" — by either `userName` or `externalId`. Without a filter the whole directory pages,
+         *     ordered by `primary_email` so a sync that walks the pages sees a stable order. A filter the
+         *     service does not implement is refused with `invalidFilter` rather than ignored.
          */
         get: operations["list_users"];
         put?: never;
@@ -267,7 +275,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** SCIM read, update or deactivate a user */
+        /** SCIM read, replace, update or deactivate a user */
         get: {
             parameters: {
                 query?: never;
@@ -282,11 +290,21 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["ScimUser"];
+                    };
                 };
             };
         };
-        put?: never;
+        /**
+         * Replace a user
+         * @description `userName` is immutable here. It is the account's verified email, and letting a provisioning
+         *     sync rewrite it would both free an address for an unrelated account and bypass the verified
+         *     change flow; the reference IdPs send the same `userName` on every replace, so refusing a
+         *     difference costs nothing and prevents that. `displayName`, `active` and `externalId` are
+         *     replaced, with `externalId` absent meaning "no correlation id".
+         */
+        put: operations["put_user"];
         post?: never;
         /**
          * Deactivate a user
@@ -782,6 +800,43 @@ export interface paths {
         head?: never;
         /** Update an LDAP/AD connector */
         patch: operations["update_ldap_connector"];
+        trace?: never;
+    };
+    "/v1/mcp-servers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List the registered MCP servers */
+        get: operations["list_mcp_servers"];
+        put?: never;
+        /** Register an external MCP server */
+        post: operations["create_mcp_server"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/mcp-servers/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read one MCP server */
+        get: operations["get_mcp_server"];
+        put?: never;
+        post?: never;
+        /** Delete one MCP server */
+        delete: operations["delete_mcp_server"];
+        options?: never;
+        head?: never;
+        /** Update one MCP server */
+        patch: operations["update_mcp_server"];
         trace?: never;
     };
     "/v1/me": {
@@ -2384,6 +2439,40 @@ export interface paths {
         get?: never;
         put?: never;
         /** Reset a password */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description See docs/contracts/m0.md for the body. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/t/{tenant}/interaction/{iid}/change-password": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Change a password a paused sign-in requires */
         post: {
             parameters: {
                 query?: never;
@@ -4220,6 +4309,356 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/accounts/{id}/password-reset": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Set a temporary password and force a change */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description See docs/contracts/m0.md for the body. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/t/{tenant}/mcp/{server}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** MCP data plane (governed reverse proxy) */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description See docs/contracts/m0.md for the body. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        /** MCP data plane (governed reverse proxy) */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description See docs/contracts/m0.md for the body. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        /** MCP data plane (governed reverse proxy) */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description See docs/contracts/m0.md for the body. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        /** MCP data plane (governed reverse proxy) */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description See docs/contracts/m0.md for the body. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        /** MCP data plane (governed reverse proxy) */
+        patch: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description See docs/contracts/m0.md for the body. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        trace?: never;
+    };
+    "/t/{tenant}/mcp/{server}/{path}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** MCP data plane, sub-path */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description See docs/contracts/m0.md for the body. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        /** MCP data plane, sub-path */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description See docs/contracts/m0.md for the body. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        /** MCP data plane, sub-path */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description See docs/contracts/m0.md for the body. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        /** MCP data plane, sub-path */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description See docs/contracts/m0.md for the body. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        /** MCP data plane, sub-path */
+        patch: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description See docs/contracts/m0.md for the body. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        trace?: never;
+    };
+    "/t/{tenant}/account/mcp/{server}/authorize": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Connect an upstream MCP credential (Token Vault) */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description See docs/contracts/m0.md for the body. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/t/{tenant}/account/mcp/{server}/callback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Finish the upstream MCP credential connect */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description See docs/contracts/m0.md for the body. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["McpTokenView"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/t/{tenant}/account/mcp/{server}/disconnect": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Forget the upstream MCP credential */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description See docs/contracts/m0.md for the body. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/accounts/{id}/mfa": {
         parameters: {
             query?: never;
@@ -5508,6 +5947,62 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/clients/{client}/access-rules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** An application's access rules */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description See docs/contracts/m0.md for the body. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ClientAccessRuleList"];
+                    };
+                };
+            };
+        };
+        /** An application's access rules */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description See docs/contracts/m0.md for the body. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ClientAccessRuleList"];
+                    };
+                };
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/sign-in-experience": {
         parameters: {
             query?: never;
@@ -5554,7 +6049,9 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["SignInExperienceView"];
+                    };
                 };
             };
         };
@@ -7111,6 +7608,57 @@ export interface components {
              */
             window_secs: number;
         };
+        /** @description The list envelope every collection uses. */
+        McpServerList: {
+            /** @description The registered servers. */
+            items: components["schemas"]["McpServerView"][];
+            /** @description Always `null`: the registry is not paginated. */
+            next?: string | null;
+        };
+        /** @description One MCP server as the API renders it: configuration plus presence flags, never a secret. */
+        McpServerView: {
+            /** @description Whether an OAuth client secret is configured. The value itself is never returned. */
+            client_secret_set: boolean;
+            /** @description The tenant-relative path a browser visits to connect its own upstream account. */
+            connect_path: string;
+            /** @description Creation time. */
+            created_at: string;
+            /** @description Human-readable label. */
+            display_name: string;
+            /** @description Whether the proxy may use it. */
+            enabled: boolean;
+            /** @description `none` | `jwt` — whether `X-Monaca-Identity` is minted. */
+            identity_mode: string;
+            /** @description The slug in `/t/{tenant}/mcp/{name}`. */
+            name: string;
+            /** @description The provider's authorization endpoint. */
+            oauth_authorization_endpoint?: string | null;
+            /** @description The client id registered with the provider. */
+            oauth_client_id?: string | null;
+            /** @description Scopes requested at connect time. */
+            oauth_scopes: string[];
+            /** @description The provider's token endpoint. */
+            oauth_token_endpoint?: string | null;
+            /** @description Whether a static header set is configured. The value itself is never returned. */
+            secret_set: boolean;
+            /** @description Tool → the scopes a token must carry to call it. */
+            tool_scopes: unknown;
+            /** @description `streamable_http`. */
+            transport: string;
+            /** @description Last write time. */
+            updated_at: string;
+            /** @description `none` | `static_header` | `oauth`. */
+            upstream_auth: string;
+            /** @description The upstream base URL. */
+            url: string;
+        };
+        /** @description One organization membership as `/v1/me` reports it. */
+        MeOrgView: {
+            /** @description `owner`, `admin` or `member`. */
+            role: string;
+            /** @description The organization's slug, which is what every route addresses. */
+            slug: string;
+        };
         /** @description A role as `/v1/me` reports it to its holder. */
         MeRoleView: {
             /** @description The `rol_…` id. */
@@ -7132,6 +7680,8 @@ export interface components {
             is_tenant_admin: boolean;
             /** @description `none`, `read`, `write` or `full`. */
             management: string;
+            /** @description Every organization this account is a member of, with its role there. */
+            orgs: components["schemas"]["MeOrgView"][];
             /** @description The tenant roles the account holds. */
             roles: components["schemas"]["MeRoleView"][];
             /** @description `active` or `disabled`. */
@@ -7629,6 +8179,78 @@ export interface components {
             /** @description The version it was built from. */
             version: string;
         };
+        /** @description The tenant's sign-in policy as the public page reads it. `password_history_depth` is included because it is a policy an operator publishes, not an oracle: it says how many past passwords are refused, never which. */
+        SignInExperienceView: {
+            password_min_length?: number;
+            password_min_character_types?: number;
+            password_reject_breached?: boolean;
+            password_reject_user_info?: boolean;
+            /** @description 0 never expires. */
+            password_expiry_days?: number;
+            password_history_depth?: number;
+            sign_up_enabled?: boolean;
+            social_sign_in_enabled?: boolean;
+            passkey_enabled?: boolean;
+            totp_enabled?: boolean;
+            identifiers?: string[];
+        };
+        /** @description A partial update. Omitted fields keep their stored value; the fields that are not listed here are not writable. */
+        SignInExperiencePatch: {
+            password_min_length?: number;
+            password_min_character_types?: number;
+            password_reject_breached?: boolean;
+            password_reject_user_info?: boolean;
+            password_expiry_days?: number;
+            password_history_depth?: number;
+        };
+        /** @description The client's allowlist. An empty list means every active account of the tenant may use the application; a non-empty list means only a matching account, tenant role, org, org role or group may. */
+        ClientAccessRuleList: {
+            items: {
+                /** @description `car_` typed id. */
+                id: string;
+                /** @enum {string} */
+                kind: "account" | "role" | "org" | "org_role" | "group";
+                /** @description `acc_` typed id. */
+                account_id?: string | null;
+                /** @description `rol_` typed id. */
+                role_id?: string | null;
+                /** @description `org_` typed id. */
+                org_id?: string | null;
+                /** @description `grp_` typed id. */
+                group_id?: string | null;
+            }[];
+        };
+        /** @description The Token Vault's reply when the caller asked for JSON instead of a redirect. Never carries the token itself. */
+        McpTokenView: {
+            server: string;
+            connected: boolean;
+            scopes?: string[];
+            /** Format: date-time */
+            expires_at?: string | null;
+        };
+        /** @description RFC 7643 §4.1 resource. `externalId` is unique per tenant and is written through `PATCH` or `PUT`. */
+        ScimUser: {
+            schemas: string[];
+            id: string;
+            externalId?: string | null;
+            userName: string;
+            name?: {
+                formatted?: string;
+            };
+            displayName?: string;
+            active: boolean;
+            emails?: Record<string, never>[];
+            meta?: Record<string, never>;
+        };
+        /** @description RFC 7643 §4.2 resource. `members` is the org's group membership, and a member must be an active member of the org. */
+        ScimGroup: {
+            schemas: string[];
+            id: string;
+            externalId?: string | null;
+            displayName: string;
+            members?: Record<string, never>[];
+            meta?: Record<string, never>;
+        };
     };
     responses: never;
     parameters: never;
@@ -7805,7 +8427,14 @@ export interface operations {
     };
     list_scim_groups: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Refused: groups support no filter */
+                filter?: string;
+                /** @description 1-based page start; default 1 */
+                startIndex?: number;
+                /** @description Page size; default 100, max 200 */
+                count?: number;
+            };
             header?: never;
             path: {
                 tenant: string;
@@ -7823,7 +8452,7 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description The key is not bound to an organisation. */
+            /** @description The key is not bound to an organisation, or a filter was sent. */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -7860,6 +8489,60 @@ export interface operations {
             };
             /** @description An invalid body, or an unbound key. */
             400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description A group with this displayName already exists. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
+    put_scim_group: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tenant: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": unknown;
+            };
+        };
+        responses: {
+            /** @description The group as it now stands. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScimGroup"];
+                };
+            };
+            /** @description An invalid body, or a member outside the organisation. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description No such group in this organisation. */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -7979,8 +8662,12 @@ export interface operations {
     list_users: {
         parameters: {
             query?: {
-                /** @description userName eq "…" */
+                /** @description userName eq "…" or externalId eq "…" */
                 filter?: string;
+                /** @description 1-based page start; default 1 */
+                startIndex?: number;
+                /** @description Page size; default 100, max 200 */
+                count?: number;
             };
             header?: never;
             path: {
@@ -7990,7 +8677,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description A ListResponse with the matching user, or none. */
+            /** @description A ListResponse with the matching users, or none. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -8036,6 +8723,51 @@ export interface operations {
             };
             /** @description A user with this userName already exists. */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
+    put_user: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tenant: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": unknown;
+            };
+        };
+        responses: {
+            /** @description The user as it now stands. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScimUser"];
+                };
+            };
+            /** @description An invalid body, or a changed userName. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description No such user in this tenant. */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -9433,6 +10165,165 @@ export interface operations {
                 content: {
                     "application/json": unknown;
                 };
+            };
+        };
+    };
+    list_mcp_servers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The registry. Secrets are reported as presence only. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["McpServerList"];
+                };
+            };
+        };
+    };
+    create_mcp_server: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": unknown;
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["McpServerView"];
+                };
+            };
+            /** @description The registered server. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["McpServerView"];
+                };
+            };
+            /** @description An invalid name, URL, transport or secret configuration. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    get_mcp_server: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The registry name. */
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The server. Secrets are reported as presence only. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["McpServerView"];
+                };
+            };
+            /** @description No such server in this tenant. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    delete_mcp_server: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The registry name. */
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The server, its tokens and pending connects are gone. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No such server in this tenant. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    update_mcp_server: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The registry name. */
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": unknown;
+            };
+        };
+        responses: {
+            /** @description The updated server. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["McpServerView"];
+                };
+            };
+            /** @description An invalid field, or an attempt to change the name. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No such server in this tenant. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

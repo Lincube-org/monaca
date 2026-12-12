@@ -10,7 +10,7 @@
       "name": "Apache-2.0",
       "identifier": "Apache-2.0"
     },
-    "version": "0.0.0"
+    "version": "1.0.0"
   },
   "paths": {
     "/healthz": {
@@ -32,7 +32,8 @@
               }
             }
           }
-        }
+        },
+        "security": []
       }
     },
     "/metrics": {
@@ -50,7 +51,8 @@
               "text/plain": {}
             }
           }
-        }
+        },
+        "security": []
       }
     },
     "/readyz": {
@@ -82,7 +84,8 @@
               }
             }
           }
-        }
+        },
+        "security": []
       }
     },
     "/t/{tenant}/account/custom-fields": {
@@ -123,7 +126,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "ssoSession": []
+          }
+        ]
       }
     },
     "/t/{tenant}/interaction/{iid}/ldap/{connector}": {
@@ -208,7 +216,8 @@
               }
             }
           }
-        }
+        },
+        "security": []
       }
     },
     "/t/{tenant}/scim/v2/Groups": {
@@ -219,6 +228,35 @@
         "summary": "List the groups of the key's organisation",
         "operationId": "list_scim_groups",
         "parameters": [
+          {
+            "name": "filter",
+            "in": "query",
+            "description": "Refused: groups support no filter",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "startIndex",
+            "in": "query",
+            "description": "1-based page start; default 1",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "count",
+            "in": "query",
+            "description": "Page size; default 100, max 200",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
           {
             "name": "tenant",
             "in": "path",
@@ -238,14 +276,19 @@
             }
           },
           "400": {
-            "description": "The key is not bound to an organisation.",
+            "description": "The key is not bound to an organisation, or a filter was sent.",
             "content": {
               "application/json": {
                 "schema": {}
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          }
+        ]
       },
       "post": {
         "tags": [
@@ -296,10 +339,90 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          }
+        ]
       }
     },
     "/t/{tenant}/scim/v2/Groups/{id}": {
+      "put": {
+        "tags": [
+          "scim"
+        ],
+        "summary": "Replace a group",
+        "description": "`displayName` is the group's name in this service, and `members` replaces the membership\nexactly: a member the body does not name is removed. Every named account must already belong to\nthe organisation, which is the same rule the create and patch paths apply.",
+        "operationId": "put_scim_group",
+        "parameters": [
+          {
+            "name": "tenant",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {}
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The group as it now stands.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScimGroup"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "An invalid body, or a member outside the organisation.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "404": {
+            "description": "No such group in this organisation.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "409": {
+            "description": "A group with this displayName already exists.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          }
+        ]
+      },
       "delete": {
         "tags": [
           "scim"
@@ -341,23 +464,45 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          }
+        ]
       },
       "get": {
-        "summary": "SCIM read, patch or delete a group",
+        "summary": "SCIM read, replace, patch or delete a group",
         "responses": {
           "200": {
-            "description": "See docs/contracts/m0.md for the body."
+            "description": "See docs/contracts/m0.md for the body.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScimGroup"
+                }
+              }
+            }
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          }
+        ]
       },
       "patch": {
-        "summary": "SCIM read, patch or delete a group",
+        "summary": "SCIM read, replace, patch or delete a group",
         "responses": {
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          }
+        ]
       }
     },
     "/t/{tenant}/scim/v2/ResourceTypes": {
@@ -386,7 +531,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          }
+        ]
       }
     },
     "/t/{tenant}/scim/v2/Schemas": {
@@ -415,7 +565,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          }
+        ]
       }
     },
     "/t/{tenant}/scim/v2/ServiceProviderConfig": {
@@ -445,7 +600,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          }
+        ]
       }
     },
     "/t/{tenant}/scim/v2/Users": {
@@ -454,16 +614,36 @@
           "scim"
         ],
         "summary": "List or look up users",
-        "description": "Only `userName eq \"…\"` is supported, because it is the one query an IdP runs before creating a\nuser — \"does this person exist already\". A filter the service does not implement is refused with\n`invalidFilter` rather than ignored: silently ignoring an operator would turn \"look up this user\"\ninto \"return the first user\", and an IdP would then update the wrong account.",
+        "description": "A filter answers the one lookup an IdP runs before creating a user — \"does this person exist\nalready\" — by either `userName` or `externalId`. Without a filter the whole directory pages,\nordered by `primary_email` so a sync that walks the pages sees a stable order. A filter the\nservice does not implement is refused with `invalidFilter` rather than ignored.",
         "operationId": "list_users",
         "parameters": [
           {
             "name": "filter",
             "in": "query",
-            "description": "userName eq \"…\"",
+            "description": "userName eq \"…\" or externalId eq \"…\"",
             "required": false,
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "name": "startIndex",
+            "in": "query",
+            "description": "1-based page start; default 1",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "count",
+            "in": "query",
+            "description": "Page size; default 100, max 200",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
             }
           },
           {
@@ -477,7 +657,7 @@
         ],
         "responses": {
           "200": {
-            "description": "A ListResponse with the matching user, or none.",
+            "description": "A ListResponse with the matching users, or none.",
             "content": {
               "application/json": {
                 "schema": {}
@@ -492,7 +672,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          }
+        ]
       },
       "post": {
         "tags": [
@@ -536,10 +721,82 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          }
+        ]
       }
     },
     "/t/{tenant}/scim/v2/Users/{id}": {
+      "put": {
+        "tags": [
+          "scim"
+        ],
+        "summary": "Replace a user",
+        "description": "`userName` is immutable here. It is the account's verified email, and letting a provisioning\nsync rewrite it would both free an address for an unrelated account and bypass the verified\nchange flow; the reference IdPs send the same `userName` on every replace, so refusing a\ndifference costs nothing and prevents that. `displayName`, `active` and `externalId` are\nreplaced, with `externalId` absent meaning \"no correlation id\".",
+        "operationId": "put_user",
+        "parameters": [
+          {
+            "name": "tenant",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {}
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The user as it now stands.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScimUser"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "An invalid body, or a changed userName.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "404": {
+            "description": "No such user in this tenant.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          }
+        ]
+      },
       "delete": {
         "tags": [
           "scim"
@@ -582,7 +839,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          }
+        ]
       },
       "patch": {
         "tags": [
@@ -634,15 +896,32 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          }
+        ]
       },
       "get": {
-        "summary": "SCIM read, update or deactivate a user",
+        "summary": "SCIM read, replace, update or deactivate a user",
         "responses": {
           "200": {
-            "description": "See docs/contracts/m0.md for the body."
+            "description": "See docs/contracts/m0.md for the body.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScimUser"
+                }
+              }
+            }
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          }
+        ]
       }
     },
     "/v1/accounts": {
@@ -690,7 +969,15 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       },
       "post": {
         "tags": [
@@ -722,7 +1009,15 @@
           "400": {
             "description": "The email, display name or password is invalid."
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       }
     },
     "/v1/accounts/export": {
@@ -760,7 +1055,15 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       }
     },
     "/v1/accounts/import": {
@@ -823,7 +1126,15 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       }
     },
     "/v1/accounts/imports/{job}": {
@@ -861,7 +1172,15 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       }
     },
     "/v1/accounts/{id}": {
@@ -896,7 +1215,15 @@
           "404": {
             "description": "No such account."
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       },
       "patch": {
         "tags": [
@@ -943,7 +1270,15 @@
           "404": {
             "description": "No such account."
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       },
       "delete": {
         "summary": "Read, update or delete an account",
@@ -951,7 +1286,15 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       }
     },
     "/v1/accounts/{id}/custom-fields": {
@@ -1007,7 +1350,15 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       },
       "put": {
         "tags": [
@@ -1072,7 +1423,15 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       }
     },
     "/v1/accounts/{id}/sessions": {
@@ -1107,7 +1466,15 @@
           "404": {
             "description": "No such account."
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       },
       "delete": {
         "tags": [
@@ -1140,7 +1507,15 @@
           "404": {
             "description": "No such account."
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       }
     },
     "/v1/accounts/{id}/sessions/{session}": {
@@ -1177,7 +1552,15 @@
           "404": {
             "description": "No such session for this account."
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       }
     },
     "/v1/api-keys": {
@@ -1198,7 +1581,15 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       },
       "post": {
         "tags": [
@@ -1231,7 +1622,15 @@
           "400": {
             "description": "A blank or over-long name, an empty or duplicated scope list, an invalid scope, an unknown access tier, or an out-of-range expiry."
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       }
     },
     "/v1/api-keys/{key}": {
@@ -1266,7 +1665,15 @@
           "404": {
             "description": "No such key."
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       },
       "delete": {
         "tags": [
@@ -1292,7 +1699,15 @@
           "404": {
             "description": "No such key, or it was already revoked."
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       }
     },
     "/v1/api-keys/{key}/rotate": {
@@ -1328,7 +1743,15 @@
           "404": {
             "description": "No such key, or it was revoked."
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       }
     },
     "/v1/clients": {
@@ -1349,7 +1772,15 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       },
       "post": {
         "tags": [
@@ -1384,7 +1815,15 @@
           "409": {
             "description": "The client id is already registered."
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       }
     },
     "/v1/clients/{client}": {
@@ -1419,7 +1858,15 @@
           "404": {
             "description": "No such application."
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       },
       "patch": {
         "tags": [
@@ -1465,7 +1912,15 @@
           "404": {
             "description": "No such application."
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       },
       "delete": {
         "summary": "One OAuth client",
@@ -1473,7 +1928,15 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       }
     },
     "/v1/clients/{client}/secret": {
@@ -1511,7 +1974,15 @@
           "404": {
             "description": "No such application."
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       }
     },
     "/v1/connectors": {
@@ -1532,7 +2003,15 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       },
       "post": {
         "tags": [
@@ -1567,7 +2046,15 @@
           "409": {
             "description": "The connector id is already in use."
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       }
     },
     "/v1/connectors/{connector}": {
@@ -1615,7 +2102,15 @@
           "404": {
             "description": "No such connector."
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       },
       "delete": {
         "summary": "One social connector",
@@ -1623,7 +2118,15 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       }
     },
     "/v1/custom-fields": {
@@ -1660,7 +2163,15 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       },
       "post": {
         "tags": [
@@ -1713,7 +2224,15 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       }
     },
     "/v1/custom-fields/{key}": {
@@ -1759,7 +2278,15 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       },
       "patch": {
         "tags": [
@@ -1824,7 +2351,15 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       }
     },
     "/v1/hooks": {
@@ -1838,7 +2373,15 @@
           "200": {
             "description": "Every hook, grouped by point."
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       },
       "post": {
         "tags": [
@@ -1866,7 +2409,15 @@
           "409": {
             "description": "A hook is already enabled at this point."
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       }
     },
     "/v1/hooks/{hook}": {
@@ -1894,7 +2445,15 @@
           "404": {
             "description": "No such hook."
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       },
       "patch": {
         "tags": [
@@ -1936,7 +2495,15 @@
           "409": {
             "description": "Enabling it would put two hooks at one point."
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       }
     },
     "/v1/ldap-connectors": {
@@ -1955,7 +2522,15 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       },
       "post": {
         "tags": [
@@ -1996,7 +2571,15 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       }
     },
     "/v1/ldap-connectors/{connector}": {
@@ -2033,7 +2616,15 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       },
       "delete": {
         "tags": [
@@ -2060,7 +2651,15 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       },
       "patch": {
         "tags": [
@@ -2119,7 +2718,221 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
+      }
+    },
+    "/v1/mcp-servers": {
+      "get": {
+        "tags": [
+          "mcp"
+        ],
+        "summary": "List the registered MCP servers",
+        "operationId": "list_mcp_servers",
+        "responses": {
+          "200": {
+            "description": "The registry. Secrets are reported as presence only.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/McpServerList"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "mcp"
+        ],
+        "summary": "Register an external MCP server",
+        "operationId": "create_mcp_server",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {}
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "The registered server.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/McpServerView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "An invalid name, URL, transport or secret configuration."
+          },
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/McpServerView"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
+      }
+    },
+    "/v1/mcp-servers/{name}": {
+      "get": {
+        "tags": [
+          "mcp"
+        ],
+        "summary": "Read one MCP server",
+        "operationId": "get_mcp_server",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "description": "The registry name.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The server. Secrets are reported as presence only.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/McpServerView"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such server in this tenant."
+          }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "mcp"
+        ],
+        "summary": "Delete one MCP server",
+        "operationId": "delete_mcp_server",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "description": "The registry name.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The server, its tokens and pending connects are gone."
+          },
+          "404": {
+            "description": "No such server in this tenant."
+          }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "mcp"
+        ],
+        "summary": "Update one MCP server",
+        "operationId": "update_mcp_server",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "description": "The registry name.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {}
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The updated server.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/McpServerView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "An invalid field, or an attempt to change the name."
+          },
+          "404": {
+            "description": "No such server in this tenant."
+          }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       }
     },
     "/v1/me": {
@@ -2143,7 +2956,15 @@
           "403": {
             "description": "An automation client has no account identity."
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       }
     },
     "/v1/orgs": {
@@ -2164,7 +2985,15 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       },
       "post": {
         "tags": [
@@ -2199,7 +3028,15 @@
           "409": {
             "description": "The slug is already in use."
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       }
     },
     "/v1/orgs/{org}": {
@@ -2234,7 +3071,15 @@
           "404": {
             "description": "No such organization."
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       },
       "patch": {
         "tags": [
@@ -2280,7 +3125,15 @@
           "404": {
             "description": "No such organization."
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       }
     },
     "/v1/orgs/{org}/groups": {
@@ -2311,7 +3164,15 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       },
       "post": {
         "tags": [
@@ -2350,7 +3211,15 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       }
     },
     "/v1/orgs/{org}/groups/{group}": {
@@ -2382,7 +3251,15 @@
           "204": {
             "description": "The group and its bindings are gone."
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       }
     },
     "/v1/orgs/{org}/groups/{group}/members": {
@@ -2421,7 +3298,15 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       }
     },
     "/v1/orgs/{org}/groups/{group}/members/{account}": {
@@ -2462,7 +3347,15 @@
           "204": {
             "description": "The account is in the group."
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       },
       "delete": {
         "tags": [
@@ -2500,7 +3393,15 @@
           "204": {
             "description": "The account is no longer in the group."
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       }
     },
     "/v1/orgs/{org}/groups/{group}/roles/{role}": {
@@ -2540,7 +3441,15 @@
           "204": {
             "description": "The role is bound to the group."
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       },
       "delete": {
         "tags": [
@@ -2578,7 +3487,15 @@
           "204": {
             "description": "The role is no longer bound."
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       }
     },
     "/v1/rate-limits": {
@@ -2600,7 +3517,15 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       },
       "patch": {
         "tags": [
@@ -2633,7 +3558,15 @@
           "400": {
             "description": "An endpoint, limit, window or client id is invalid."
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       }
     },
     "/v1/resources": {
@@ -2654,7 +3587,15 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       },
       "post": {
         "summary": "API resources",
@@ -2662,7 +3603,15 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       }
     },
     "/v1/resources/{resource}": {
@@ -2697,7 +3646,15 @@
           "404": {
             "description": "No such resource."
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       },
       "patch": {
         "tags": [
@@ -2743,7 +3700,15 @@
           "404": {
             "description": "No such resource."
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       },
       "delete": {
         "summary": "One API resource",
@@ -2751,7 +3716,15 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       }
     },
     "/v1/roles": {
@@ -2772,7 +3745,15 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       },
       "post": {
         "tags": [
@@ -2804,7 +3785,15 @@
           "400": {
             "description": "The name or a permission is invalid."
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       }
     },
     "/v1/roles/{role}": {
@@ -2851,7 +3840,15 @@
           "404": {
             "description": "No such role."
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       },
       "delete": {
         "summary": "One tenant role",
@@ -2859,7 +3856,15 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       }
     },
     "/v1/signing-keys": {
@@ -2880,7 +3885,15 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       }
     },
     "/v1/signing-keys/rotate": {
@@ -2920,7 +3933,15 @@
           "400": {
             "description": "Invalid overlap window."
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       }
     },
     "/v1/signing-keys/{key}": {
@@ -2951,7 +3972,15 @@
           "409": {
             "description": "Cannot retire the active signing key."
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       }
     },
     "/v1/signing-keys/{key}/retire": {
@@ -2989,7 +4018,15 @@
           "409": {
             "description": "Cannot retire the active signing key."
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       }
     },
     "/v1/tenant": {
@@ -3010,7 +4047,15 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       },
       "patch": {
         "tags": [
@@ -3045,7 +4090,15 @@
           "403": {
             "description": "The caller does not hold full management."
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       }
     },
     "/v1/tenant-domains": {
@@ -3066,7 +4119,15 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       },
       "post": {
         "tags": [
@@ -3101,7 +4162,15 @@
           "409": {
             "description": "Another tenant or this tenant already owns the host."
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       }
     },
     "/v1/tenant-domains/{host}": {
@@ -3136,7 +4205,15 @@
           "404": {
             "description": "No such binding in this tenant."
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       },
       "delete": {
         "summary": "One custom hostname",
@@ -3144,7 +4221,15 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       }
     },
     "/v1/tenant-domains/{host}/activate": {
@@ -3179,7 +4264,15 @@
           "409": {
             "description": "The binding is not verified."
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       }
     },
     "/v1/tenant-domains/{host}/recheck": {
@@ -3217,7 +4310,15 @@
           "409": {
             "description": "The binding is not in a checkable state."
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       }
     },
     "/v1/tenant-domains/{host}/renew": {
@@ -3252,7 +4353,15 @@
           "409": {
             "description": "The binding is not revoked."
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       }
     },
     "/v1/tenant-domains/{host}/revoke": {
@@ -3287,7 +4396,15 @@
           "409": {
             "description": "The binding is already revoked."
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       }
     },
     "/v1/tenant-domains/{host}/verify": {
@@ -3325,7 +4442,15 @@
           "409": {
             "description": "The binding is not pending."
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       }
     },
     "/version": {
@@ -3346,7 +4471,8 @@
               }
             }
           }
-        }
+        },
+        "security": []
       }
     },
     "/t/{tenant}/.well-known/openid-configuration": {
@@ -3356,7 +4482,8 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": []
       }
     },
     "/t/{tenant}/oauth2/register": {
@@ -3366,7 +4493,8 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": []
       }
     },
     "/t/{tenant}/oauth2/device_authorization": {
@@ -3376,7 +4504,8 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": []
       }
     },
     "/t/{tenant}/device/verify": {
@@ -3386,7 +4515,8 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": []
       }
     },
     "/t/{tenant}/oauth2/device/verify": {
@@ -3396,7 +4526,8 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": []
       }
     },
     "/.well-known/oauth-authorization-server/t/{tenant}": {
@@ -3406,7 +4537,8 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": []
       }
     },
     "/t/{tenant}/.well-known/jwks.json": {
@@ -3416,7 +4548,8 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": []
       }
     },
     "/t/{tenant}/oauth2/authorize": {
@@ -3426,7 +4559,8 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": []
       }
     },
     "/t/{tenant}/oauth2/token": {
@@ -3436,7 +4570,8 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": []
       }
     },
     "/t/{tenant}/oauth2/userinfo": {
@@ -3446,7 +4581,8 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": []
       },
       "post": {
         "summary": "UserInfo",
@@ -3454,7 +4590,8 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": []
       }
     },
     "/t/{tenant}/oauth2/introspect": {
@@ -3464,7 +4601,8 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": []
       }
     },
     "/t/{tenant}/oauth2/revoke": {
@@ -3474,7 +4612,8 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": []
       }
     },
     "/t/{tenant}/oauth2/par": {
@@ -3484,7 +4623,8 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": []
       }
     },
     "/t/{tenant}/oauth2/end-session": {
@@ -3494,7 +4634,8 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": []
       },
       "post": {
         "summary": "End a session",
@@ -3502,7 +4643,8 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": []
       }
     },
     "/t/{tenant}/interaction/{iid}": {
@@ -3512,7 +4654,8 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": []
       }
     },
     "/t/{tenant}/interaction/{iid}/sign-in": {
@@ -3522,7 +4665,8 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": []
       }
     },
     "/t/{tenant}/interaction/{iid}/sign-up": {
@@ -3532,7 +4676,8 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": []
       }
     },
     "/t/{tenant}/interaction/{iid}/sign-up/verify": {
@@ -3542,7 +4687,8 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": []
       }
     },
     "/t/{tenant}/interaction/{iid}/sign-in/code": {
@@ -3552,7 +4698,8 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": []
       }
     },
     "/t/{tenant}/interaction/{iid}/sign-in/code/verify": {
@@ -3562,7 +4709,8 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": []
       }
     },
     "/t/{tenant}/interaction/{iid}/sign-in/phone": {
@@ -3572,7 +4720,8 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": []
       }
     },
     "/t/{tenant}/interaction/{iid}/sign-in/phone/verify": {
@@ -3582,7 +4731,8 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": []
       }
     },
     "/t/{tenant}/account/phone/verify": {
@@ -3592,7 +4742,12 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": [
+          {
+            "ssoSession": []
+          }
+        ]
       }
     },
     "/t/{tenant}/interaction/{iid}/sign-in/link": {
@@ -3602,7 +4757,8 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": []
       }
     },
     "/t/{tenant}/interaction/{iid}/sign-in/link/verify": {
@@ -3612,7 +4768,8 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": []
       }
     },
     "/t/{tenant}/interaction/{iid}/sign-in/passkey/options": {
@@ -3622,7 +4779,8 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": []
       }
     },
     "/t/{tenant}/interaction/{iid}/sign-in/passkey": {
@@ -3632,7 +4790,8 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": []
       }
     },
     "/t/{tenant}/interaction/{iid}/mfa/passkey/options": {
@@ -3642,7 +4801,8 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": []
       }
     },
     "/t/{tenant}/interaction/{iid}/mfa/passkey": {
@@ -3652,7 +4812,8 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": []
       }
     },
     "/t/{tenant}/interaction/{iid}/password/forgot": {
@@ -3662,7 +4823,8 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": []
       }
     },
     "/t/{tenant}/interaction/{iid}/password/reset": {
@@ -3672,7 +4834,19 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": []
+      }
+    },
+    "/t/{tenant}/interaction/{iid}/change-password": {
+      "post": {
+        "summary": "Change a password a paused sign-in requires",
+        "responses": {
+          "200": {
+            "description": "See docs/contracts/m0.md for the body."
+          }
+        },
+        "security": []
       }
     },
     "/t/{tenant}/interaction/{iid}/mfa/verify": {
@@ -3682,7 +4856,8 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": []
       }
     },
     "/t/{tenant}/interaction/{iid}/mfa/enroll": {
@@ -3692,7 +4867,8 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": []
       }
     },
     "/t/{tenant}/interaction/{iid}/mfa/enroll/verify": {
@@ -3702,7 +4878,8 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": []
       }
     },
     "/t/{tenant}/interaction/{iid}/consent": {
@@ -3712,7 +4889,8 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": []
       }
     },
     "/t/{tenant}/interaction/{iid}/abort": {
@@ -3722,7 +4900,8 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": []
       }
     },
     "/t/{tenant}/connectors": {
@@ -3732,7 +4911,8 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": []
       }
     },
     "/t/{tenant}/sign-in-experience": {
@@ -3742,7 +4922,8 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": []
       }
     },
     "/t/{tenant}/sign-in-copy": {
@@ -3752,7 +4933,8 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": []
       }
     },
     "/t/{tenant}/connectors/{connector}/authorize": {
@@ -3762,7 +4944,8 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": []
       }
     },
     "/t/{tenant}/connectors/{connector}/callback": {
@@ -3772,7 +4955,8 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": []
       }
     },
     "/t/{tenant}/social/link/{token}": {
@@ -3782,7 +4966,8 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": []
       }
     },
     "/t/{tenant}/social/link/{token}/confirm": {
@@ -3792,7 +4977,8 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": []
       }
     },
     "/t/{tenant}/sso-connectors": {
@@ -3802,7 +4988,8 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": []
       }
     },
     "/t/{tenant}/sso/{connector}/authorize": {
@@ -3812,7 +4999,8 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": []
       }
     },
     "/t/{tenant}/sso/{connector}/callback": {
@@ -3822,7 +5010,8 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": []
       }
     },
     "/t/{tenant}/sso/{connector}/acs": {
@@ -3832,7 +5021,8 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": []
       }
     },
     "/t/{tenant}/sso/{connector}/metadata": {
@@ -3842,7 +5032,8 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": []
       }
     },
     "/t/{tenant}/sso/{connector}/slo": {
@@ -3852,7 +5043,8 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": []
       },
       "post": {
         "summary": "SAML single logout service",
@@ -3860,7 +5052,8 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": []
       }
     },
     "/t/{tenant}/sso/{connector}/logout": {
@@ -3870,7 +5063,8 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": []
       }
     },
     "/t/{tenant}/account": {
@@ -3880,7 +5074,8 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": []
       },
       "patch": {
         "summary": "Signed-in account",
@@ -3888,7 +5083,8 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": []
       }
     },
     "/t/{tenant}/account/export": {
@@ -3898,7 +5094,12 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": [
+          {
+            "ssoSession": []
+          }
+        ]
       }
     },
     "/t/{tenant}/account/agent-grants": {
@@ -3908,7 +5109,12 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": [
+          {
+            "ssoSession": []
+          }
+        ]
       },
       "post": {
         "summary": "Agent grants the signed-in account delegated",
@@ -3916,7 +5122,12 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": [
+          {
+            "ssoSession": []
+          }
+        ]
       }
     },
     "/t/{tenant}/account/agent-grants/{grant}": {
@@ -3926,7 +5137,12 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": [
+          {
+            "ssoSession": []
+          }
+        ]
       }
     },
     "/t/{tenant}/oauth2/bc-authorize": {
@@ -3936,7 +5152,8 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": []
       }
     },
     "/t/{tenant}/account/approvals": {
@@ -3946,7 +5163,12 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": [
+          {
+            "ssoSession": []
+          }
+        ]
       }
     },
     "/t/{tenant}/account/approvals/{id}": {
@@ -3956,7 +5178,12 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": [
+          {
+            "ssoSession": []
+          }
+        ]
       }
     },
     "/t/{tenant}/account/email": {
@@ -3966,7 +5193,12 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": [
+          {
+            "ssoSession": []
+          }
+        ]
       }
     },
     "/t/{tenant}/account/email/verify": {
@@ -3976,7 +5208,12 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": [
+          {
+            "ssoSession": []
+          }
+        ]
       }
     },
     "/t/{tenant}/account/deletion": {
@@ -3986,7 +5223,12 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": [
+          {
+            "ssoSession": []
+          }
+        ]
       }
     },
     "/t/{tenant}/account/deletion/confirm": {
@@ -3996,7 +5238,12 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": [
+          {
+            "ssoSession": []
+          }
+        ]
       }
     },
     "/t/{tenant}/account/password": {
@@ -4006,7 +5253,12 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": [
+          {
+            "ssoSession": []
+          }
+        ]
       }
     },
     "/t/{tenant}/account/sessions": {
@@ -4016,7 +5268,12 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": [
+          {
+            "ssoSession": []
+          }
+        ]
       },
       "delete": {
         "summary": "Account sessions",
@@ -4024,7 +5281,12 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": [
+          {
+            "ssoSession": []
+          }
+        ]
       }
     },
     "/t/{tenant}/account/sessions/{session}": {
@@ -4034,7 +5296,12 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": [
+          {
+            "ssoSession": []
+          }
+        ]
       }
     },
     "/t/{tenant}/account/authorized-apps": {
@@ -4044,7 +5311,12 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": [
+          {
+            "ssoSession": []
+          }
+        ]
       }
     },
     "/t/{tenant}/account/authorized-apps/{client}": {
@@ -4054,7 +5326,12 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": [
+          {
+            "ssoSession": []
+          }
+        ]
       }
     },
     "/t/{tenant}/account/mfa/totp": {
@@ -4064,7 +5341,12 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": [
+          {
+            "ssoSession": []
+          }
+        ]
       },
       "delete": {
         "summary": "TOTP second factor",
@@ -4072,7 +5354,12 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": [
+          {
+            "ssoSession": []
+          }
+        ]
       }
     },
     "/t/{tenant}/account/mfa/totp/verify": {
@@ -4082,7 +5369,12 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": [
+          {
+            "ssoSession": []
+          }
+        ]
       }
     },
     "/t/{tenant}/account/mfa/devices": {
@@ -4092,7 +5384,12 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": [
+          {
+            "ssoSession": []
+          }
+        ]
       }
     },
     "/t/{tenant}/account/mfa/devices/{device}": {
@@ -4102,7 +5399,12 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": [
+          {
+            "ssoSession": []
+          }
+        ]
       }
     },
     "/t/{tenant}/account/mfa/backup-codes": {
@@ -4112,7 +5414,12 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": [
+          {
+            "ssoSession": []
+          }
+        ]
       },
       "post": {
         "summary": "Backup codes",
@@ -4120,7 +5427,12 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": [
+          {
+            "ssoSession": []
+          }
+        ]
       },
       "delete": {
         "summary": "Backup codes",
@@ -4128,7 +5440,12 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": [
+          {
+            "ssoSession": []
+          }
+        ]
       }
     },
     "/t/{tenant}/account/passkeys/options": {
@@ -4138,7 +5455,12 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": [
+          {
+            "ssoSession": []
+          }
+        ]
       }
     },
     "/t/{tenant}/account/passkeys": {
@@ -4148,7 +5470,12 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": [
+          {
+            "ssoSession": []
+          }
+        ]
       },
       "post": {
         "summary": "Registered passkeys",
@@ -4156,7 +5483,12 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": [
+          {
+            "ssoSession": []
+          }
+        ]
       }
     },
     "/t/{tenant}/account/passkeys/{passkey}": {
@@ -4166,7 +5498,12 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": [
+          {
+            "ssoSession": []
+          }
+        ]
       },
       "delete": {
         "summary": "One registered passkey",
@@ -4174,7 +5511,12 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": [
+          {
+            "ssoSession": []
+          }
+        ]
       }
     },
     "/t/{tenant}/account/social/{connector}/authorize": {
@@ -4184,7 +5526,12 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": [
+          {
+            "ssoSession": []
+          }
+        ]
       }
     },
     "/t/{tenant}/account/social/{connector}": {
@@ -4194,7 +5541,12 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": [
+          {
+            "ssoSession": []
+          }
+        ]
       }
     },
     "/v1/api-keys/{key}/purge": {
@@ -4204,7 +5556,15 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       }
     },
     "/v1/usage": {
@@ -4214,7 +5574,15 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       },
       "patch": {
         "summary": "Tenant usage and quota",
@@ -4222,7 +5590,15 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       }
     },
     "/v1/accounts/{id}/security": {
@@ -4232,7 +5608,219 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
+      }
+    },
+    "/v1/accounts/{id}/password-reset": {
+      "post": {
+        "summary": "Set a temporary password and force a change",
+        "responses": {
+          "200": {
+            "description": "See docs/contracts/m0.md for the body."
+          }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
+      }
+    },
+    "/t/{tenant}/mcp/{server}": {
+      "get": {
+        "summary": "MCP data plane (governed reverse proxy)",
+        "responses": {
+          "200": {
+            "description": "See docs/contracts/m0.md for the body."
+          }
+        },
+        "security": [
+          {
+            "accessToken": []
+          }
+        ]
+      },
+      "post": {
+        "summary": "MCP data plane (governed reverse proxy)",
+        "responses": {
+          "200": {
+            "description": "See docs/contracts/m0.md for the body."
+          }
+        },
+        "security": [
+          {
+            "accessToken": []
+          }
+        ]
+      },
+      "put": {
+        "summary": "MCP data plane (governed reverse proxy)",
+        "responses": {
+          "200": {
+            "description": "See docs/contracts/m0.md for the body."
+          }
+        },
+        "security": [
+          {
+            "accessToken": []
+          }
+        ]
+      },
+      "patch": {
+        "summary": "MCP data plane (governed reverse proxy)",
+        "responses": {
+          "200": {
+            "description": "See docs/contracts/m0.md for the body."
+          }
+        },
+        "security": [
+          {
+            "accessToken": []
+          }
+        ]
+      },
+      "delete": {
+        "summary": "MCP data plane (governed reverse proxy)",
+        "responses": {
+          "200": {
+            "description": "See docs/contracts/m0.md for the body."
+          }
+        },
+        "security": [
+          {
+            "accessToken": []
+          }
+        ]
+      }
+    },
+    "/t/{tenant}/mcp/{server}/{path}": {
+      "get": {
+        "summary": "MCP data plane, sub-path",
+        "responses": {
+          "200": {
+            "description": "See docs/contracts/m0.md for the body."
+          }
+        },
+        "security": [
+          {
+            "accessToken": []
+          }
+        ]
+      },
+      "post": {
+        "summary": "MCP data plane, sub-path",
+        "responses": {
+          "200": {
+            "description": "See docs/contracts/m0.md for the body."
+          }
+        },
+        "security": [
+          {
+            "accessToken": []
+          }
+        ]
+      },
+      "put": {
+        "summary": "MCP data plane, sub-path",
+        "responses": {
+          "200": {
+            "description": "See docs/contracts/m0.md for the body."
+          }
+        },
+        "security": [
+          {
+            "accessToken": []
+          }
+        ]
+      },
+      "patch": {
+        "summary": "MCP data plane, sub-path",
+        "responses": {
+          "200": {
+            "description": "See docs/contracts/m0.md for the body."
+          }
+        },
+        "security": [
+          {
+            "accessToken": []
+          }
+        ]
+      },
+      "delete": {
+        "summary": "MCP data plane, sub-path",
+        "responses": {
+          "200": {
+            "description": "See docs/contracts/m0.md for the body."
+          }
+        },
+        "security": [
+          {
+            "accessToken": []
+          }
+        ]
+      }
+    },
+    "/t/{tenant}/account/mcp/{server}/authorize": {
+      "get": {
+        "summary": "Connect an upstream MCP credential (Token Vault)",
+        "responses": {
+          "200": {
+            "description": "See docs/contracts/m0.md for the body."
+          }
+        },
+        "security": [
+          {
+            "accessToken": []
+          }
+        ]
+      }
+    },
+    "/t/{tenant}/account/mcp/{server}/callback": {
+      "get": {
+        "summary": "Finish the upstream MCP credential connect",
+        "responses": {
+          "200": {
+            "description": "See docs/contracts/m0.md for the body.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/McpTokenView"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "accessToken": []
+          }
+        ]
+      }
+    },
+    "/t/{tenant}/account/mcp/{server}/disconnect": {
+      "post": {
+        "summary": "Forget the upstream MCP credential",
+        "responses": {
+          "200": {
+            "description": "See docs/contracts/m0.md for the body."
+          }
+        },
+        "security": [
+          {
+            "accessToken": []
+          }
+        ]
       }
     },
     "/v1/accounts/{id}/mfa": {
@@ -4242,7 +5830,15 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       }
     },
     "/v1/accounts/{id}/passkeys/{passkey}": {
@@ -4252,7 +5848,15 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       }
     },
     "/v1/accounts/{id}/roles/{role}": {
@@ -4262,7 +5866,15 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       },
       "delete": {
         "summary": "Assign or remove a role",
@@ -4270,7 +5882,15 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       }
     },
     "/v1/orgs/{org}/members": {
@@ -4280,7 +5900,15 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       },
       "post": {
         "summary": "Organization members",
@@ -4288,7 +5916,15 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       }
     },
     "/v1/orgs/{org}/members/{account}": {
@@ -4298,7 +5934,15 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       },
       "delete": {
         "summary": "One member",
@@ -4306,7 +5950,15 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       }
     },
     "/v1/orgs/{org}/email-domains": {
@@ -4316,7 +5968,15 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       },
       "post": {
         "summary": "Email domains",
@@ -4324,7 +5984,15 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       }
     },
     "/v1/orgs/{org}/email-domains/{domain}": {
@@ -4334,7 +6002,15 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       }
     },
     "/v1/orgs/{org}/invitations": {
@@ -4344,7 +6020,15 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       },
       "post": {
         "summary": "Invitations",
@@ -4352,7 +6036,15 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       }
     },
     "/v1/orgs/{org}/invitations/{invitation}": {
@@ -4362,7 +6054,15 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       }
     },
     "/t/{tenant}/invitations/{token}/accept": {
@@ -4372,7 +6072,8 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": []
       }
     },
     "/v1/orgs/{org}/roles": {
@@ -4382,7 +6083,15 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       },
       "post": {
         "summary": "Organization roles",
@@ -4390,7 +6099,15 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       }
     },
     "/v1/orgs/{org}/roles/{role}": {
@@ -4400,7 +6117,15 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       },
       "delete": {
         "summary": "One organization role",
@@ -4408,7 +6133,15 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       }
     },
     "/v1/orgs/{org}/members/{account}/roles": {
@@ -4418,7 +6151,15 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       },
       "post": {
         "summary": "Member role assignments",
@@ -4426,7 +6167,15 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       }
     },
     "/v1/orgs/{org}/members/{account}/roles/{role}": {
@@ -4436,7 +6185,15 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       }
     },
     "/v1/orgs/{org}/agents": {
@@ -4446,7 +6203,15 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       },
       "post": {
         "summary": "Agents",
@@ -4454,7 +6219,15 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       }
     },
     "/v1/orgs/{org}/agents/{agent}": {
@@ -4464,7 +6237,15 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       },
       "patch": {
         "summary": "One agent with its keys, and the switch that pauses it",
@@ -4472,7 +6253,15 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       }
     },
     "/v1/orgs/{org}/agents/{agent}/keys": {
@@ -4482,7 +6271,15 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       }
     },
     "/v1/orgs/{org}/agents/{agent}/keys/{key}": {
@@ -4492,7 +6289,15 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       }
     },
     "/v1/orgs/{org}/grants": {
@@ -4502,7 +6307,15 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       },
       "post": {
         "summary": "Grants",
@@ -4510,7 +6323,15 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       }
     },
     "/v1/orgs/{org}/grants/{grant}": {
@@ -4520,7 +6341,15 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       }
     },
     "/v1/delivery/queue": {
@@ -4530,7 +6359,15 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       }
     },
     "/v1/audit": {
@@ -4540,7 +6377,15 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       }
     },
     "/v1/audit/verify": {
@@ -4550,7 +6395,15 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       }
     },
     "/v1/audit/export": {
@@ -4560,7 +6413,15 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       }
     },
     "/v1/orgs/{org}/audit": {
@@ -4570,7 +6431,15 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       }
     },
     "/v1/orgs/{org}/audit/verify": {
@@ -4580,7 +6449,15 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       }
     },
     "/v1/orgs/{org}/audit/export": {
@@ -4590,7 +6467,15 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       }
     },
     "/v1/sso-connectors": {
@@ -4600,7 +6485,15 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       },
       "post": {
         "summary": "SSO connectors",
@@ -4608,7 +6501,15 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       }
     },
     "/v1/sso-connectors/{connector}": {
@@ -4618,7 +6519,15 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       }
     },
     "/v1/saml-connectors": {
@@ -4628,7 +6537,15 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       },
       "post": {
         "summary": "SAML connectors",
@@ -4636,7 +6553,15 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       }
     },
     "/v1/saml-connectors/{connector}": {
@@ -4646,7 +6571,63 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
+      }
+    },
+    "/v1/clients/{client}/access-rules": {
+      "get": {
+        "summary": "An application's access rules",
+        "responses": {
+          "200": {
+            "description": "See docs/contracts/m0.md for the body.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClientAccessRuleList"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
+      },
+      "put": {
+        "summary": "An application's access rules",
+        "responses": {
+          "200": {
+            "description": "See docs/contracts/m0.md for the body.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClientAccessRuleList"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       }
     },
     "/v1/sign-in-experience": {
@@ -4656,15 +6637,38 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       },
       "patch": {
         "summary": "Sign-in policy",
         "responses": {
           "200": {
-            "description": "See docs/contracts/m0.md for the body."
+            "description": "See docs/contracts/m0.md for the body.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignInExperienceView"
+                }
+              }
+            }
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       }
     },
     "/v1/sign-in-copy": {
@@ -4674,7 +6678,15 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       },
       "patch": {
         "summary": "Sign-in copy",
@@ -4682,7 +6694,15 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       }
     },
     "/v1/email-templates": {
@@ -4692,7 +6712,15 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       }
     },
     "/v1/email-templates/{purpose}": {
@@ -4702,7 +6730,15 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       },
       "delete": {
         "summary": "One email template",
@@ -4710,7 +6746,15 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       }
     },
     "/v1/email-connector": {
@@ -4720,7 +6764,15 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       },
       "patch": {
         "summary": "Delivery connector",
@@ -4728,7 +6780,15 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       },
       "delete": {
         "summary": "Delivery connector",
@@ -4736,7 +6796,15 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       }
     },
     "/v1/sms-connector": {
@@ -4746,7 +6814,15 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       },
       "patch": {
         "summary": "SMS connector",
@@ -4754,7 +6830,15 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       },
       "delete": {
         "summary": "SMS connector",
@@ -4762,7 +6846,15 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       }
     },
     "/v1/message-templates": {
@@ -4772,7 +6864,15 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       }
     },
     "/v1/message-templates/{purpose}/{locale}": {
@@ -4782,7 +6882,15 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       },
       "delete": {
         "summary": "One message template",
@@ -4790,7 +6898,15 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       }
     },
     "/v1/message-templates/{purpose}/{locale}/restore": {
@@ -4800,7 +6916,15 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       }
     },
     "/t/{tenant}/verification/sms": {
@@ -4810,7 +6934,8 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": []
       }
     },
     "/t/{tenant}/verification/sms/verify": {
@@ -4820,7 +6945,8 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": []
       }
     },
     "/v1/webhooks": {
@@ -4830,7 +6956,15 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       },
       "post": {
         "summary": "Webhooks",
@@ -4838,7 +6972,15 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       }
     },
     "/v1/accounts/{account}/merge": {
@@ -4848,7 +6990,15 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       }
     },
     "/v1/instance-policies": {
@@ -4858,7 +7008,15 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       }
     },
     "/v1/instance-policies/{resource_type}/{action}": {
@@ -4868,7 +7026,15 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       }
     },
     "/v1/authorize/instance": {
@@ -4878,7 +7044,15 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       }
     },
     "/v1/orgs/{org}/agents/delegation-graph": {
@@ -4888,7 +7062,15 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       }
     },
     "/v1/orgs/{org}/audit/checkpoints": {
@@ -4898,7 +7080,15 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       }
     },
     "/v1/saml/sp-key": {
@@ -4908,7 +7098,15 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       },
       "put": {
         "summary": "Read or register the SP signing key",
@@ -4916,7 +7114,15 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       }
     },
     "/v1/workload-trust": {
@@ -4926,7 +7132,15 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       },
       "post": {
         "summary": "Workload identity trust relationships (R4-06)",
@@ -4934,7 +7148,15 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       }
     },
     "/v1/workload-trust/{id}": {
@@ -4944,7 +7166,15 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       }
     },
     "/v1/webhooks/{webhook}": {
@@ -4954,7 +7184,15 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       },
       "delete": {
         "summary": "One webhook",
@@ -4962,7 +7200,15 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       }
     },
     "/v1/webhooks/{webhook}/secret": {
@@ -4972,7 +7218,15 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       }
     },
     "/v1/webhooks/{webhook}/deliveries": {
@@ -4982,7 +7236,15 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       }
     },
     "/v1/webhooks/{webhook}/dead-letters": {
@@ -4992,7 +7254,15 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       }
     },
     "/v1/webhooks/{webhook}/deliveries/{delivery}/replay": {
@@ -5002,7 +7272,15 @@
           "200": {
             "description": "See docs/contracts/m0.md for the body."
           }
-        }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ]
       }
     }
   },
@@ -6265,6 +8543,148 @@
           }
         }
       },
+      "McpServerList": {
+        "type": "object",
+        "description": "The list envelope every collection uses.",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/McpServerView"
+            },
+            "description": "The registered servers."
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Always `null`: the registry is not paginated."
+          }
+        }
+      },
+      "McpServerView": {
+        "type": "object",
+        "description": "One MCP server as the API renders it: configuration plus presence flags, never a secret.",
+        "required": [
+          "name",
+          "display_name",
+          "url",
+          "transport",
+          "enabled",
+          "upstream_auth",
+          "identity_mode",
+          "oauth_scopes",
+          "tool_scopes",
+          "secret_set",
+          "client_secret_set",
+          "connect_path",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "client_secret_set": {
+            "type": "boolean",
+            "description": "Whether an OAuth client secret is configured. The value itself is never returned."
+          },
+          "connect_path": {
+            "type": "string",
+            "description": "The tenant-relative path a browser visits to connect its own upstream account."
+          },
+          "created_at": {
+            "type": "string",
+            "description": "Creation time."
+          },
+          "display_name": {
+            "type": "string",
+            "description": "Human-readable label."
+          },
+          "enabled": {
+            "type": "boolean",
+            "description": "Whether the proxy may use it."
+          },
+          "identity_mode": {
+            "type": "string",
+            "description": "`none` | `jwt` — whether `X-Monaca-Identity` is minted."
+          },
+          "name": {
+            "type": "string",
+            "description": "The slug in `/t/{tenant}/mcp/{name}`."
+          },
+          "oauth_authorization_endpoint": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The provider's authorization endpoint."
+          },
+          "oauth_client_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The client id registered with the provider."
+          },
+          "oauth_scopes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Scopes requested at connect time."
+          },
+          "oauth_token_endpoint": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The provider's token endpoint."
+          },
+          "secret_set": {
+            "type": "boolean",
+            "description": "Whether a static header set is configured. The value itself is never returned."
+          },
+          "tool_scopes": {
+            "description": "Tool → the scopes a token must carry to call it."
+          },
+          "transport": {
+            "type": "string",
+            "description": "`streamable_http`."
+          },
+          "updated_at": {
+            "type": "string",
+            "description": "Last write time."
+          },
+          "upstream_auth": {
+            "type": "string",
+            "description": "`none` | `static_header` | `oauth`."
+          },
+          "url": {
+            "type": "string",
+            "description": "The upstream base URL."
+          }
+        }
+      },
+      "MeOrgView": {
+        "type": "object",
+        "description": "One organization membership as `/v1/me` reports it.",
+        "required": [
+          "slug",
+          "role"
+        ],
+        "properties": {
+          "role": {
+            "type": "string",
+            "description": "`owner`, `admin` or `member`."
+          },
+          "slug": {
+            "type": "string",
+            "description": "The organization's slug, which is what every route addresses."
+          }
+        }
+      },
       "MeRoleView": {
         "type": "object",
         "description": "A role as `/v1/me` reports it to its holder.",
@@ -6301,7 +8721,8 @@
           "state",
           "is_tenant_admin",
           "management",
-          "roles"
+          "roles",
+          "orgs"
         ],
         "properties": {
           "account_id": {
@@ -6323,6 +8744,13 @@
           "management": {
             "type": "string",
             "description": "`none`, `read`, `write` or `full`."
+          },
+          "orgs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MeOrgView"
+            },
+            "description": "Every organization this account is a member of, with its role there."
           },
           "roles": {
             "type": "array",
@@ -7539,7 +9967,308 @@
             "description": "The version it was built from."
           }
         }
+      },
+      "SignInExperienceView": {
+        "type": "object",
+        "description": "The tenant's sign-in policy as the public page reads it. `password_history_depth` is included because it is a policy an operator publishes, not an oracle: it says how many past passwords are refused, never which.",
+        "properties": {
+          "password_min_length": {
+            "type": "integer",
+            "minimum": 8,
+            "maximum": 128
+          },
+          "password_min_character_types": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 4
+          },
+          "password_reject_breached": {
+            "type": "boolean"
+          },
+          "password_reject_user_info": {
+            "type": "boolean"
+          },
+          "password_expiry_days": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "0 never expires."
+          },
+          "password_history_depth": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 24
+          },
+          "sign_up_enabled": {
+            "type": "boolean"
+          },
+          "social_sign_in_enabled": {
+            "type": "boolean"
+          },
+          "passkey_enabled": {
+            "type": "boolean"
+          },
+          "totp_enabled": {
+            "type": "boolean"
+          },
+          "identifiers": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "SignInExperiencePatch": {
+        "type": "object",
+        "description": "A partial update. Omitted fields keep their stored value; the fields that are not listed here are not writable.",
+        "properties": {
+          "password_min_length": {
+            "type": "integer",
+            "minimum": 8,
+            "maximum": 128
+          },
+          "password_min_character_types": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 4
+          },
+          "password_reject_breached": {
+            "type": "boolean"
+          },
+          "password_reject_user_info": {
+            "type": "boolean"
+          },
+          "password_expiry_days": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 3650
+          },
+          "password_history_depth": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 24
+          }
+        }
+      },
+      "ClientAccessRuleList": {
+        "type": "object",
+        "description": "The client's allowlist. An empty list means every active account of the tenant may use the application; a non-empty list means only a matching account, tenant role, org, org role or group may.",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "kind"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "description": "`car_` typed id."
+                },
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "account",
+                    "role",
+                    "org",
+                    "org_role",
+                    "group"
+                  ]
+                },
+                "account_id": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "`acc_` typed id."
+                },
+                "role_id": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "`rol_` typed id."
+                },
+                "org_id": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "`org_` typed id."
+                },
+                "group_id": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "`grp_` typed id."
+                }
+              }
+            }
+          }
+        }
+      },
+      "McpTokenView": {
+        "type": "object",
+        "description": "The Token Vault's reply when the caller asked for JSON instead of a redirect. Never carries the token itself.",
+        "required": [
+          "server",
+          "connected"
+        ],
+        "properties": {
+          "server": {
+            "type": "string"
+          },
+          "connected": {
+            "type": "boolean"
+          },
+          "scopes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "expires_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        }
+      },
+      "ScimUser": {
+        "type": "object",
+        "description": "RFC 7643 §4.1 resource. `externalId` is unique per tenant and is written through `PATCH` or `PUT`.",
+        "required": [
+          "schemas",
+          "id",
+          "userName",
+          "active"
+        ],
+        "properties": {
+          "schemas": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "id": {
+            "type": "string"
+          },
+          "externalId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "userName": {
+            "type": "string"
+          },
+          "name": {
+            "type": "object",
+            "properties": {
+              "formatted": {
+                "type": "string"
+              }
+            }
+          },
+          "displayName": {
+            "type": "string"
+          },
+          "active": {
+            "type": "boolean"
+          },
+          "emails": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "meta": {
+            "type": "object"
+          }
+        }
+      },
+      "ScimGroup": {
+        "type": "object",
+        "description": "RFC 7643 §4.2 resource. `members` is the org's group membership, and a member must be an active member of the org.",
+        "required": [
+          "schemas",
+          "id",
+          "displayName"
+        ],
+        "properties": {
+          "schemas": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "id": {
+            "type": "string"
+          },
+          "externalId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "displayName": {
+            "type": "string"
+          },
+          "members": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "meta": {
+            "type": "object"
+          }
+        }
+      }
+    },
+    "securitySchemes": {
+      "adminBearer": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "A management API key (`monaca_sk_…`), sent as `Authorization: Bearer`."
+      },
+      "adminSession": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "monaca_admin_session",
+        "description": "The console's `__Host`-prefixed admin session cookie."
+      },
+      "ssoSession": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "monaca_session",
+        "description": "The end user's SSO session cookie, issued by the sign-in interaction."
+      },
+      "accessToken": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "JWT",
+        "description": "A tenant access token (`at+jwt`). DPoP-bound tokens present `DPoP` instead."
+      },
+      "clientCredentials": {
+        "type": "http",
+        "scheme": "basic",
+        "description": "The client's `client_id` and secret, or its `private_key_jwt` assertion — both are carried in the request body per RFC 6749 §2.3.1, so this entry documents rather than decorates."
       }
     }
-  }
+  },
+  "servers": [
+    {
+      "url": "http://localhost:8080",
+      "description": "Replace with `MONACA_PUBLIC_BASE_URL`. Every URL in a token or a discovery document is built from that setting, never from the request host."
+    }
+  ]
 }
