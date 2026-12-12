@@ -6210,7 +6210,9 @@ mod acr_request_tests {
     fn a_multi_factor_class_anywhere_in_the_list_is_honoured() {
         assert!(requests_multi_factor_acr(Some("2")));
         assert!(requests_multi_factor_acr(Some("1 2")));
-        assert!(requests_multi_factor_acr(Some("urn:mace:incommon:iap:silver 2")));
+        assert!(requests_multi_factor_acr(Some(
+            "urn:mace:incommon:iap:silver 2"
+        )));
     }
 
     #[test]
