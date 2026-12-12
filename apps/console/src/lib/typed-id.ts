@@ -33,6 +33,10 @@ export const ID_PREFIXES = [
   "mfd",
   "whk",
   "dlv",
+  // Organisation groups (ADR-0006): a named set of members that holds org roles.
+  "grp",
+  // Application access rules (R3): one allowlist entry on a client.
+  "car",
   // Directory connectors: the server's rows are plain UUIDs, but the console renders one in a table
   // and the mocked tour needs a stable, obviously-fake id for it.
   "ldc",

@@ -18,8 +18,8 @@ built while keeping the security argument complete.
 
 The wire contract is not ours to invent. \`e2e-suite/mocks/ldap.ts\` is the reference server:
 LDAP v3 over TCP, \`BindRequest\` with simple authentication, \`BindResponse\` result codes
-0 / 49 / 2 / 7, a 1 MiB frame cap, indefinite lengths rejected, StartTLS answered with 53 (the mock
-is plain TCP), and a service-bind-then-search-then-user-bind flow. Three scopes are possible:
+0 / 49 / 2 / 7, a 1 MiB frame cap, indefinite lengths rejected, TLS and StartTLS refused by the
+plaintext mock, and a service-bind-then-search-then-user-bind flow. Three scopes are possible:
 
 | | passthrough only | + JIT + display sync | + directory/group sync |
 |---|---|---|---|
@@ -121,30 +121,29 @@ the login attribute is enough for AD (\`userPrincipalName\`, \`sAMAccountName\`,
 A deployment that needs \`objectClass\` narrowing gets it by choosing a more specific attribute, not
 by sending us a grammar.
 
-### 6. TLS: refuse what we cannot protect; plaintext only to loopback
+### 6. TLS: LDAPS and StartTLS, verified, never skipped
 
-**This build has no TLS client it can reach.** The workspace deliberately pins one rustls stack
-(through \`sqlx\`/\`reqwest\`/\`lettre\`), but \`monaca-server\` has no direct \`rustls\`/
-\`tokio-rustls\` dependency, and this feature may add none. Implementing TLS by hand is not an
-option; neither is a "skip certificate verification" flag — this repository has no such escape
-hatch anywhere, and this ADR does not create the first one.
+The connector links the same rustls stack the rest of the workspace already builds
+(\`tokio-rustls\` with the \`ring\` provider), so a real directory can be reached over an encrypted
+connection. There is still no "skip certificate verification" flag: this repository has no such
+escape hatch anywhere, and this ADR does not create the first one. A failed handshake is
+\`LdapError::Tls\` and fails the sign-in closed — never a plaintext retry.
 
-So the connector does the only honest thing:
+- \`ldaps://\` wraps the socket before the bind. The port defaults to 636.
+- \`use_start_tls\` on an \`ldap://\` URL sends the StartTLS extended operation
+  (\`1.3.6.1.4.1.1466.20037\`) as the first message and, on success, wraps the **same** socket in
+  TLS. A refusal (\`resultCode != 0\`) ends the attempt; the plaintext socket is never reused.
+- Trust roots: the connector's \`tls_ca_pem\` when set (a private CA, pasted by the administrator),
+  otherwise the bundled Mozilla root set (\`webpki-roots\`, compiled in rather than read from the
+  host, so a container image and a bare host trust the same anchors). \`tls_ca_pem\` **replaces**
+  the bundled set instead of adding to it: pinning a CA means trusting exactly that.
+- \`ldap://\` without StartTLS is accepted **only to a loopback host** (\`127.0.0.0/8\`, \`::1\`,
+  \`localhost\`), which keeps the local TLS terminator shape working for deployments that prefer it.
+  A plaintext remote endpoint is still refused, so a password never crosses a network in the clear.
 
-- \`ldaps://\` is **refused at configuration time** (\`400\`), never downgraded to plaintext.
-- StartTLS is **refused**, both when a connector is created with \`use_start_tls = true\` and at
-  connect time if such a row exists (the column defaults to \`true\` precisely so a row written
-  outside the API fails closed instead of silently going plaintext).
-- \`ldap://\` is accepted **only to a loopback host** (\`127.0.0.0/8\`, \`::1\`, \`localhost\`).
-  Any other plaintext endpoint is refused at configuration and again before connecting, so a
-  password never crosses a network in the clear.
-
-The supported production shape is a **local TLS terminator** (stunnel, or an equivalent sidecar)
-listening on loopback, verifying the directory's certificate against the system trust store, and
-forwarding plain LDAP to us. Certificate verification happens in the component that actually speaks
-TLS; we never claim to verify a certificate we never see. When a TLS stack is linked later, the
-follow-up is small: drop the loopback refusal and verify with the same roots every other connector
-uses — that is a separate decision because it adds a dependency.
+The CA bundle is public material — a certificate, not a key — so it is stored as text and returned
+by the management API, unlike \`bind_password\`, which stays sealed and only ever reported as
+\`has_bind_password\`.
 
 ### 7. Search is required, and it is deliberately minimal
 
@@ -171,8 +170,8 @@ only.
   provable without a directory: injection by pure-function tests, wrong domain by a lookup plus the
   entry's \`mail\` check. A directory outage cannot silently re-enable local passwords.
 - **Negative / Trade-offs:**
-  - **No TLS in-process.** Production requires a loopback TLS terminator; an operator who expects
-    \`ldaps://\` in the connector will be refused, loudly, with the expected shape in the error.
+  - **Trust is per connector.** A private CA must be pasted into \`tls_ca_pem\`; there is no shared
+    per-tenant CA store yet, so several connectors against one directory repeat the bundle.
   - **No group/role sync.** A customer that expects AD groups to grant Monaca roles will not get
     that here; it needs an ADR that extends ADR-0006, not a connector setting.
   - **One filter assertion.** Directories whose lookup needs a conjunction will need a follow-up
@@ -185,16 +184,16 @@ only.
   - **Local lockout counters** apply to accounts that have a local hash. A JIT account has none, so
     brute-force throttling for it is the directory's own lockout policy plus the per-IP gate, not
     \`login_failures\`. This is recorded, not hidden.
-- **Open question for the decider:** whether a future TLS follow-up should also allow
-  \`ldaps://\` to non-loopback hosts with the repository's standard trust roots. Recommendation:
-  yes, behind the same ADR review, and never with an "accept invalid certificates" switch.
+- **Open question for the decider:** whether a per-tenant CA store should replace the per-connector
+  \`tls_ca_pem\`, so many directory connectors can share one private root without repeating it.
 
 ## Code & Contract Anchors
 
 - \`docs/requirements.md\` R3-02, §6 验收总则
 - \`docs/adr/0003-deliberate-exclusions-and-adr-gate.md\` §7
 - \`docs/adr/0006-group-membership-and-role-binding.md\` (why group sync is a separate decision)
-- \`crates/monaca-store/migrations/tenant_72.sql\` (\`tenant.ldap_connectors\`)
+- \`crates/monaca-store/migrations/tenant_72.sql\` (\`tenant.ldap_connectors\`),
+  \`tenant_93.sql\` (\`tls_ca_pem\`)
 - \`crates/monaca-store/src/ldap_connectors.rs\` (row, CRUD, \`ldap_connector_for_domain\`)
 - \`crates/monaca-server/src/ldap.rs\` (BER client, RFC 4515 escaping, handlers, \`verify_password\`)
 - \`crates/monaca-server/src/protocol.rs\` \`sign_in\` (the routing hook; wiring is a manifest edit)

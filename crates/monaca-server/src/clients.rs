@@ -14,8 +14,10 @@ use axum::response::{IntoResponse, Response};
 use monaca_audit::{AuditActorType, AuditDecision, AuditEvent, AuditSubject};
 use monaca_crypto::{encode_base64url, generate_challenge, hash_password};
 use monaca_oidc::{is_absolute_http_url, valid_scope};
-use monaca_store::{ClientRow, TenantRow};
-use monaca_types::{ClientId, EventId, TypedId};
+use monaca_store::{ClientAccessRuleRow, ClientRow, NewClientAccessRule, TenantRow};
+use monaca_types::{
+    AccountId, ClientAccessRuleId, ClientId, EventId, GroupId, OrgId, RoleId, TypedId,
+};
 use serde::Deserialize;
 use serde_json::json;
 
@@ -613,6 +615,259 @@ pub async fn delete_client(
     }
 
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// One allowlist entry in a `PUT …/access-rules` body (R3).
+#[derive(Debug, Deserialize)]
+pub struct AccessRuleBody {
+    /// `account` | `role` | `org` | `org_role` | `group`.
+    pub kind: String,
+    /// `acc_…`, required for `account`.
+    pub account_id: Option<String>,
+    /// `rol_…`, required for `role` and `org_role`.
+    pub role_id: Option<String>,
+    /// `org_…`, required for `org`, `org_role` and `group`.
+    pub org_id: Option<String>,
+    /// `grp_…`, required for `group`.
+    pub group_id: Option<String>,
+}
+
+/// The body of `PUT /v1/clients/{client}/access-rules`.
+#[derive(Debug, Deserialize)]
+pub struct ReplaceAccessRulesBody {
+    /// The complete rule set; an empty list removes the restriction.
+    #[serde(default)]
+    pub rules: Vec<AccessRuleBody>,
+}
+
+/// `GET /v1/clients/{client}/access-rules` — the allowlist that narrows an application (R3).
+pub async fn get_client_access_rules(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(client): Path<String>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let (tenant, _) = authorize_admin_family(
+        &state,
+        &headers,
+        ManagementAccess::Read,
+        ManagementFamily::Clients,
+    )
+    .await?;
+    let row = load_client(&state, &tenant, &client).await?;
+    let rules = state.store.client_access_rules(&tenant, row.id).await?;
+    Ok(Json(json!({
+        "items": rules.iter().map(access_rule_json).collect::<Vec<_>>(),
+    })))
+}
+
+/// `PUT /v1/clients/{client}/access-rules` — replace the allowlist atomically (R3).
+///
+/// An empty list is the way to remove the restriction: no rules means the application stays
+/// available to every account in the tenant, exactly as it was before this endpoint existed.
+pub async fn replace_client_access_rules(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(client): Path<String>,
+    Json(body): Json<ReplaceAccessRulesBody>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let (tenant, admin) = authorize_admin_family(
+        &state,
+        &headers,
+        ManagementAccess::Write,
+        ManagementFamily::Clients,
+    )
+    .await?;
+    let row = load_client(&state, &tenant, &client).await?;
+
+    let mut rules = Vec::with_capacity(body.rules.len());
+    for rule in &body.rules {
+        rules.push(access_rule_input(&state, &tenant, rule).await?);
+    }
+    if !state
+        .store
+        .replace_client_access_rules(&tenant, row.id, &rules)
+        .await?
+    {
+        return Err(ApiError::not_found("client"));
+    }
+
+    let stored = state.store.client_access_rules(&tenant, row.id).await?;
+    let event = AuditEvent {
+        id: EventId::new(),
+        at: state.now(),
+        action: "client.access_rules_updated".into(),
+        actor_chain: vec![admin.actor()],
+        subject: AuditSubject {
+            subject_type: AuditActorType::Tenant,
+            id: None,
+        },
+        decision: AuditDecision::Allow,
+        grant_id: None,
+        jti: None,
+        // The ids are not secrets and an administrator auditing a refusal needs them: they are what
+        // explains why a given account could or could not reach the application.
+        payload: json!({
+            "client_id": row.client_id,
+            "rules": stored.iter().map(access_rule_json).collect::<Vec<_>>(),
+        }),
+    };
+    if let Err(err) = state.audit_tenant(&tenant, &event).await {
+        tracing::warn!(%err, "could not append client.access_rules_updated audit event");
+    }
+
+    Ok(Json(json!({
+        "items": stored.iter().map(access_rule_json).collect::<Vec<_>>(),
+    })))
+}
+
+/// Render a stored rule with typed ids, the same vocabulary every other endpoint uses.
+fn access_rule_json(rule: &ClientAccessRuleRow) -> serde_json::Value {
+    let mut object = serde_json::Map::new();
+    object.insert(
+        "id".into(),
+        json!(ClientAccessRuleId::from_uuid(rule.id).to_typed_string()),
+    );
+    object.insert("kind".into(), json!(rule.kind));
+    if let Some(id) = rule.account_id {
+        object.insert(
+            "account_id".into(),
+            json!(AccountId::from_uuid(id).to_typed_string()),
+        );
+    }
+    if let Some(id) = rule.role_id {
+        object.insert(
+            "role_id".into(),
+            json!(RoleId::from_uuid(id).to_typed_string()),
+        );
+    }
+    if let Some(id) = rule.org_id {
+        object.insert("org_id".into(), json!(OrgId::from_uuid(id).to_typed_string()));
+    }
+    if let Some(id) = rule.group_id {
+        object.insert(
+            "group_id".into(),
+            json!(GroupId::from_uuid(id).to_typed_string()),
+        );
+    }
+    serde_json::Value::Object(object)
+}
+
+/// Validate one submitted rule and resolve its typed ids.
+///
+/// Shape and existence are both checked: a rule naming a role that does not exist would silently
+/// admit nobody, which reads as "the rule is broken" long after the write answered `200`.
+async fn access_rule_input(
+    state: &AppState,
+    tenant: &TenantRow,
+    rule: &AccessRuleBody,
+) -> Result<NewClientAccessRule, ApiError> {
+    let invalid = |detail: &str| ApiError::problem(kinds::INVALID_REQUEST, detail.to_owned());
+    let parse = |raw: &Option<String>, what: &str| -> Result<Option<uuid::Uuid>, ApiError> {
+        let Some(raw) = raw.as_deref().map(str::trim).filter(|raw| !raw.is_empty()) else {
+            return Ok(None);
+        };
+        let id = match what {
+            "account" => AccountId::parse(raw).map(|id| id.uuid()),
+            "role" => RoleId::parse(raw).map(|id| id.uuid()),
+            "org" => OrgId::parse(raw).map(|id| id.uuid()),
+            _ => GroupId::parse(raw).map(|id| id.uuid()),
+        }
+        .map_err(|_| invalid(&format!("{what}_id is not a {what} id")))?;
+        Ok(Some(id))
+    };
+
+    let account_id = parse(&rule.account_id, "account")?;
+    let role_id = parse(&rule.role_id, "role")?;
+    let org_id = parse(&rule.org_id, "org")?;
+    let group_id = parse(&rule.group_id, "group")?;
+
+    let (want_account, want_role, want_org, want_group) = match rule.kind.as_str() {
+        "account" => (true, false, false, false),
+        "role" => (false, true, false, false),
+        "org" => (false, false, true, false),
+        "org_role" => (false, true, true, false),
+        "group" => (false, false, true, true),
+        _ => {
+            return Err(invalid(
+                "kind must be account, role, org, org_role or group",
+            ));
+        }
+    };
+    let mismatched = (account_id.is_some() != want_account)
+        || (role_id.is_some() != want_role)
+        || (org_id.is_some() != want_org)
+        || (group_id.is_some() != want_group);
+    if mismatched {
+        return Err(invalid(
+            "the rule names the wrong ids for its kind: account needs account_id; role needs role_id;              org needs org_id; org_role needs org_id and role_id; group needs org_id and group_id",
+        ));
+    }
+
+    if let Some(id) = account_id
+        && state
+            .store
+            .account_by_id(tenant, AccountId::from_uuid(id))
+            .await?
+            .is_none()
+    {
+        return Err(ApiError::not_found("account"));
+    }
+    if let Some(id) = org_id {
+        state
+            .store
+            .org_by_id(tenant, OrgId::from_uuid(id))
+            .await
+            .map_err(|_| ApiError::not_found("org"))?;
+    }
+    if let Some(id) = group_id
+        && let Some(org) = org_id
+    {
+        let org_row = state
+            .store
+            .org_by_id(tenant, OrgId::from_uuid(org))
+            .await
+            .map_err(|_| ApiError::not_found("org"))?;
+        if state
+            .store
+            .group_by_id(tenant, &org_row, id)
+            .await?
+            .is_none()
+        {
+            return Err(ApiError::not_found("group"));
+        }
+    }
+    if let Some(id) = role_id {
+        match rule.kind.as_str() {
+            // The `org_role` variant names a role inside the org's schema, not a tenant role. The
+            // shape check above already guaranteed `org_id` is present for this kind.
+            "org_role" => {
+                let org_row = state
+                    .store
+                    .org_by_id(tenant, OrgId::from_uuid(org_id.unwrap_or_default()))
+                    .await
+                    .map_err(|_| ApiError::not_found("org"))?;
+                let mut tx = state.store.begin_org(&org_row.ctx(tenant)).await?;
+                let roles = state.store.org_roles(&mut *tx).await?;
+                tx.rollback().await?;
+                if !roles.iter().any(|role| role.id == id) {
+                    return Err(ApiError::not_found("org role"));
+                }
+            }
+            _ => {
+                if state.store.role_by_id(tenant, id).await?.is_none() {
+                    return Err(ApiError::not_found("role"));
+                }
+            }
+        }
+    }
+
+    Ok(NewClientAccessRule {
+        kind: rule.kind.clone(),
+        account_id,
+        role_id,
+        org_id,
+        group_id,
+    })
 }
 
 /// Resolve a `cli_…` path segment to its row, 404 when it is missing.

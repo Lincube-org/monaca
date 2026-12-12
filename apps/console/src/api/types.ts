@@ -229,6 +229,108 @@ export interface Client {
 export type ClientKind = "public" | "confidential";
 
 /**
+ * A group inside one organisation (ADR-0006).
+ *
+ * Groups are a union with the roles assigned to the account directly: a group's bound roles grant
+ * their scopes to every member, never replace what the member already holds. Membership lives in
+ * the org schema, so every call names the org slug.
+ */
+export interface Group {
+  id: string;
+  name: string;
+  /** Label shown in the console; empty when unset. */
+  display_name: string;
+  created_at: string;
+}
+
+/**
+ * An external MCP server the tenant lets its agents reach (R3).
+ *
+ * Secrets are write-only: `secret_set` and `client_secret_set` say whether one is configured, and
+ * no field ever carries the value. `tool_scopes` maps a tool name to the scopes an access token
+ * must carry to call it; a tool that is not listed cannot be called at all.
+ */
+export interface McpServer {
+  name: string;
+  display_name: string;
+  url: string;
+  transport: "streamable_http";
+  enabled: boolean;
+  upstream_auth: "none" | "static_header" | "oauth";
+  identity_mode: "none" | "jwt";
+  oauth_scopes: string[];
+  tool_scopes: Record<string, string[]>;
+  secret_set: boolean;
+  client_secret_set: boolean;
+  oauth_authorization_endpoint: string | null;
+  oauth_token_endpoint: string | null;
+  oauth_client_id: string | null;
+  /** Tenant-relative path a browser visits to connect its own upstream account. */
+  connect_path: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface McpServerOAuth {
+  authorization_endpoint?: string;
+  token_endpoint?: string;
+  client_id?: string;
+  /** Write-only: an empty string clears it, an omitted field keeps the stored one. */
+  client_secret?: string;
+}
+
+export interface McpServerRequest {
+  display_name?: string;
+  url?: string;
+  transport?: "streamable_http";
+  enabled?: boolean;
+  upstream_auth?: "none" | "static_header" | "oauth";
+  identity_mode?: "none" | "jwt";
+  /** Write-only; `null` clears the set. */
+  static_headers?: Record<string, string> | null;
+  oauth?: McpServerOAuth;
+  oauth_scopes?: string[];
+  tool_scopes?: Record<string, string[]>;
+}
+
+export interface CreateMcpServerRequest extends McpServerRequest {
+  name: string;
+  url: string;
+  upstream_auth: "none" | "static_header" | "oauth";
+}
+
+export interface CreateGroupRequest {
+  /** Unique within the organisation; 1–80 characters. */
+  name: string;
+  display_name?: string;
+}
+
+/**
+ * One entry of an application's allowlist (R3).
+ *
+ * `kind` decides which id is set: `account` names one account, `role` a tenant role, `org` an
+ * organization, `org_role` an organization role inside `org_id`, and `group` a group of `org_id`.
+ * No rules at all means no restriction — the application is available to every account.
+ */
+export type ClientAccessRuleKind = "account" | "role" | "org" | "org_role" | "group";
+
+export interface ClientAccessRule {
+  id: string;
+  kind: ClientAccessRuleKind;
+  account_id?: string;
+  role_id?: string;
+  org_id?: string;
+  group_id?: string;
+}
+
+/** A rule as the page submits it: the server assigns the `car_…` id. */
+export type ClientAccessRuleInput = Omit<ClientAccessRule, "id">;
+
+export interface ClientAccessRuleList {
+  items: ClientAccessRule[];
+}
+
+/**
  * An API resource — an absolute `http(s)` indicator plus the scope names it publishes (§6.2).
  *
  * `authorize` refuses any non-standard scope a registered resource does not define, so this row is

@@ -359,6 +359,11 @@ typed_id!(
     "grp"
 );
 typed_id!(
+    /// Application access rule (`car_…`): one entry of an application's allowlist (R3).
+    ClientAccessRuleId,
+    "car"
+);
+typed_id!(
     /// API resource (`res_…`): a registered resource indicator and the scopes it defines.
     ResourceId,
     "res"
@@ -587,6 +592,7 @@ mod tests {
         check::<GroupId>("grp_");
         check::<PasskeyId>("pky_");
         check::<ResourceId>("res_");
+        check::<ClientAccessRuleId>("car_");
         check::<WebhookId>("whk_");
         check::<WebhookDeliveryId>("dlv_");
     }

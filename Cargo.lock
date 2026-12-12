@@ -2109,7 +2109,7 @@ dependencies = [
 
 [[package]]
 name = "monaca-agent"
-version = "0.0.0"
+version = "1.0.0"
 dependencies = [
  "monaca-types",
  "thiserror",
@@ -2118,7 +2118,7 @@ dependencies = [
 
 [[package]]
 name = "monaca-audit"
-version = "0.0.0"
+version = "1.0.0"
 dependencies = [
  "hex",
  "monaca-types",
@@ -2133,7 +2133,7 @@ dependencies = [
 
 [[package]]
 name = "monaca-core"
-version = "0.0.0"
+version = "1.0.0"
 dependencies = [
  "data-encoding",
  "jsonwebtoken",
@@ -2150,7 +2150,7 @@ dependencies = [
 
 [[package]]
 name = "monaca-crypto"
-version = "0.0.0"
+version = "1.0.0"
 dependencies = [
  "aes-gcm 0.10.3",
  "argon2",
@@ -2175,7 +2175,7 @@ dependencies = [
 
 [[package]]
 name = "monaca-napi"
-version = "0.0.0"
+version = "1.0.0"
 dependencies = [
  "monaca-core",
  "napi",
@@ -2185,7 +2185,7 @@ dependencies = [
 
 [[package]]
 name = "monaca-oidc"
-version = "0.0.0"
+version = "1.0.0"
 dependencies = [
  "data-encoding",
  "monaca-crypto",
@@ -2200,14 +2200,14 @@ dependencies = [
 
 [[package]]
 name = "monaca-policy"
-version = "0.0.0"
+version = "1.0.0"
 dependencies = [
  "thiserror",
 ]
 
 [[package]]
 name = "monaca-server"
-version = "0.0.0"
+version = "1.0.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -2234,17 +2234,19 @@ dependencies = [
  "sqlx",
  "time",
  "tokio",
+ "tokio-rustls",
  "tower",
  "tower-http 0.7.1",
  "tracing",
  "tracing-subscriber",
  "utoipa",
  "uuid",
+ "webpki-roots",
 ]
 
 [[package]]
 name = "monaca-store"
-version = "0.0.0"
+version = "1.0.0"
 dependencies = [
  "hex",
  "monaca-audit",
@@ -2263,7 +2265,7 @@ dependencies = [
 
 [[package]]
 name = "monaca-types"
-version = "0.0.0"
+version = "1.0.0"
 dependencies = [
  "serde",
  "serde_json",

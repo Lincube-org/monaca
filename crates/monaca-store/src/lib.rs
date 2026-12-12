@@ -22,6 +22,7 @@ mod backchannel;
 mod custom_fields;
 mod domains;
 mod ldap_connectors;
+mod mcp;
 mod migrate;
 mod provision;
 mod repo;
@@ -49,13 +50,19 @@ pub use custom_fields::{AccountCustomFieldRow, CustomFieldDefinitionRow, CustomF
 pub use domains::{DomainRouteRow, TenantDomainRow};
 pub use ldap_connectors::{LdapConnectorRow, LdapConnectorUpdate, NewLdapConnector};
 pub use migrate::{MigrationReport, apply_control, apply_tenant};
+pub use mcp::{
+    McpOauthStateRow, McpServerRow, McpUpstreamTokenRow, McpUpstreamTokenWrite, NewMcpServer,
+};
 pub use provision::{OrgRow, TenantRow};
 pub use repo::{
-    AccountLivenessRow, AccountRow, AgentKeyRow, AgentRow, ApiKeyRow, ApiKeySecretRow,
+    AccountLivenessRow, AccountPasswordStateRow, AccountRow, AgentKeyRow, AgentRow, ApiKeyRow,
+    ApiKeySecretRow, ClientAccessRuleRow,
     ApiResourceRow, AuditFilter, AuditRow, AuthCodeRow, AuthorizedAppRow, BrandingRow, CibaPoll,
     CibaRequestRow, ClientRow, ConsentRow, DcrPolicyRow, DeliveryConnectorRow,
     DeviceAuthorizationRow, DevicePoll, GrantRow, GroupRow, HookRow, LoginFailureRow, MergeRefusal,
-    MessageTemplateRow, OrgInvitationRow, OrgRoleRow, OutboxMailRow, ParRow, PasskeyRow,
+    MessageTemplateRow, NewClientAccessRule, OrgInvitationRow, OrgRoleRow, OutboxMailRow, ParRow,
+    PasskeyRow,
+    PasswordHistoryRow,
     RateLimitRow, RefreshRow, RevocationRow, RoleRow, SamlBindingRow, SamlConnectorRow,
     SamlStateRow, SessionRow, SignInExperienceRow, SignInGuardrailsPatch, SignInPhraseRow,
     SigningKeyDetailRow, SigningKeyMetaRow, SigningKeyRow, SocialConnectorRow, SocialIdentityRow,

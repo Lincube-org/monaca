@@ -46,10 +46,12 @@ pub const WEBHOOK_EVENTS: &[&str] = &[
     "account.suspended",
     "account.reactivated",
     "account.security_changed",
+    "account.password_reset",
     "client.created",
     "client.updated",
     "client.secret_rotated",
     "client.deleted",
+    "client.access_rules_updated",
     "connector.created",
     "connector.updated",
     "connector.deleted",
@@ -83,6 +85,12 @@ pub const WEBHOOK_EVENTS: &[&str] = &[
     "webhook.updated",
     "webhook.deleted",
     "webhook.secret_rotated",
+    "mcp_server.created",
+    "mcp_server.updated",
+    "mcp_server.deleted",
+    "tool.invoked",
+    "tool.completed",
+    "tool.denied",
 ];
 
 /// Attempts per delivery. A transient outage should not lose the event; a dead endpoint should not

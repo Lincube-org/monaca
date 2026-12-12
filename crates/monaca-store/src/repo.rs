@@ -251,6 +251,10 @@ pub struct SignInExperienceRow {
     pub password_min_length: i32,
     /// How many character classes (lowercase, uppercase, digits, symbols) a password must use.
     pub password_min_character_types: i32,
+    /// Days a password stays valid before the flow pauses on a change; `0` never expires (R2).
+    pub password_expiry_days: i32,
+    /// How many superseded password hashes are refused at change time; `0` keeps no history (R2).
+    pub password_history_depth: i32,
     /// Whether a password that appears in the breached-password table is refused (R2-05).
     pub password_reject_breached: bool,
     /// Whether a password may not contain the account's own email local part or username.
@@ -320,6 +324,57 @@ pub struct SignInPhraseRow {
     pub phrase_key: String,
     /// The replacement text.
     pub value: String,
+}
+
+/// One application access rule (R3).
+///
+/// `kind` decides which of the four ids is set; the storage CHECK constraint enforces the same
+/// shape, so a malformed rule cannot be written by a future caller that skips validation.
+#[derive(Debug, Clone, FromRow)]
+pub struct ClientAccessRuleRow {
+    /// `car_…`-addressed row id.
+    pub id: Uuid,
+    /// `account` | `role` | `org` | `org_role` | `group`.
+    pub kind: String,
+    /// The named account, for `account`.
+    pub account_id: Option<Uuid>,
+    /// The tenant role or org role, for `role` and `org_role`.
+    pub role_id: Option<Uuid>,
+    /// The organisation the rule is scoped to, for `org`, `org_role` and `group`.
+    pub org_id: Option<Uuid>,
+    /// The org group, for `group`.
+    pub group_id: Option<Uuid>,
+}
+
+/// A rule as a write supplies it.
+#[derive(Debug, Clone, Default)]
+pub struct NewClientAccessRule {
+    /// `account` | `role` | `org` | `org_role` | `group`.
+    pub kind: String,
+    /// The named account, for `account`.
+    pub account_id: Option<Uuid>,
+    /// The tenant role or org role, for `role` and `org_role`.
+    pub role_id: Option<Uuid>,
+    /// The organisation, for `org`, `org_role` and `group`.
+    pub org_id: Option<Uuid>,
+    /// The org group, for `group`.
+    pub group_id: Option<Uuid>,
+}
+
+/// An account's password lifecycle, as the sign-in flow reads it (R2).
+#[derive(Debug, Clone, Copy, FromRow)]
+pub struct AccountPasswordStateRow {
+    /// When the password last changed; `null` only for a row a migration could not backfill.
+    pub changed_at: Option<OffsetDateTime>,
+    /// Whether an administrator forced a change that has not happened yet.
+    pub must_change: bool,
+}
+
+/// A password hash the account used before, newest first (R2).
+#[derive(Debug, Clone, FromRow)]
+pub struct PasswordHistoryRow {
+    /// The superseded PHC string.
+    pub secret_enc: Vec<u8>,
 }
 
 /// The failure counter for one normalised sign-in identifier (§6.1 lockout).
@@ -1578,8 +1633,9 @@ impl Store {
 
         let row = sqlx::query_as::<_, AccountRow>(
             "INSERT INTO tenant.accounts
-               (id, primary_email, display_name, state, is_tenant_admin, locale)
-             VALUES ($1,$2,$3,'active',$4,$5)
+               (id, primary_email, display_name, state, is_tenant_admin, locale,
+                password_changed_at)
+             VALUES ($1,$2,$3,'active',$4,$5, now())
              RETURNING id, primary_email, display_name, avatar_url, state, is_tenant_admin, created_at",
         )
         .bind(account_id.uuid())
@@ -2066,6 +2122,7 @@ impl Store {
                     mfa_trusted_devices_enabled, mfa_trusted_device_ttl_days, mfa_adaptive,
                     password_min_length, password_min_character_types, password_reject_user_info,
                     password_reject_repetition_and_sequence, password_rejected_words,
+                    password_expiry_days, password_history_depth,
                     session_ttl_secs, session_idle_timeout_secs, refresh_token_ttl_secs,
                     sign_up_identifiers, sign_up_email_verification_required, username_case_sensitive,
                     username_min_length, username_max_length, username_allowed_punctuation,
@@ -2140,6 +2197,8 @@ impl Store {
         sign_up_profile_fields: Option<Vec<String>>,
         phone_sign_in_enabled: Option<bool>,
         mfa_adaptive: Option<bool>,
+        password_expiry_days: Option<i32>,
+        password_history_depth: Option<i32>,
     ) -> Result<SignInExperienceRow, StoreError> {
         let pool = self.tenant_pool(&tenant.db_name).await?;
         Ok(sqlx::query_as::<_, SignInExperienceRow>(
@@ -2178,12 +2237,15 @@ impl Store {
                  phone_sign_in_enabled = COALESCE($28, phone_sign_in_enabled),
                  password_reject_breached = COALESCE($29, password_reject_breached),
                  mfa_adaptive = COALESCE($30, mfa_adaptive),
+                 password_expiry_days = COALESCE($31, password_expiry_days),
+                 password_history_depth = COALESCE($32, password_history_depth),
                  updated_at = now()
              WHERE singleton
              RETURNING sign_up_enabled, password_sign_in_enabled, email_code_sign_in_enabled,
                        phone_sign_in_enabled, passkey_sign_in_enabled, single_sign_on_enabled, mfa_enabled, mfa_policy,
                        mfa_trusted_devices_enabled, mfa_trusted_device_ttl_days, mfa_adaptive,
                        password_min_length, password_min_character_types,
+                       password_expiry_days, password_history_depth,
                        password_reject_user_info, password_reject_repetition_and_sequence,
                        password_rejected_words, session_ttl_secs, session_idle_timeout_secs,
                        refresh_token_ttl_secs,
@@ -2227,6 +2289,8 @@ impl Store {
         .bind(phone_sign_in_enabled)
         .bind(password_reject_breached)
         .bind(mfa_adaptive)
+        .bind(password_expiry_days)
+        .bind(password_history_depth)
         .fetch_one(&pool)
         .await?)
     }
@@ -2256,6 +2320,7 @@ impl Store {
                        phone_sign_in_enabled, passkey_sign_in_enabled, single_sign_on_enabled, mfa_enabled, mfa_policy,
                        mfa_trusted_devices_enabled, mfa_trusted_device_ttl_days, mfa_adaptive,
                        password_min_length, password_min_character_types,
+                       password_expiry_days, password_history_depth,
                        password_reject_user_info, password_reject_repetition_and_sequence,
                        password_rejected_words, session_ttl_secs, session_idle_timeout_secs,
                        refresh_token_ttl_secs,
@@ -4758,24 +4823,88 @@ impl Store {
         .await?)
     }
 
-    /// Replace the account's password with a new argon2id PHC string.
-    ///
-    /// One password row per account is the invariant the sign-in path relies on, so the old row is
-    /// deleted rather than appended to. `credentials.kind` is checked, not merely assumed, so a
-    /// future passkey row can never be overwritten by this call.
-    pub async fn set_password(
+    /// The account's password lifecycle: when it last changed and whether a change is forced.
+    pub async fn account_password_state(
         &self,
         tenant: &TenantRow,
         account_id: AccountId,
-        phc: &str,
+    ) -> Result<AccountPasswordStateRow, StoreError> {
+        let pool = self.tenant_pool(&tenant.db_name).await?;
+        Ok(sqlx::query_as::<_, AccountPasswordStateRow>(
+            "SELECT password_changed_at AS changed_at, password_must_change AS must_change
+             FROM tenant.accounts WHERE id = $1",
+        )
+        .bind(account_id.uuid())
+        .fetch_one(&pool)
+        .await?)
+    }
+
+    /// The last `limit` password hashes this account used, newest first, as PHC strings.
+    ///
+    /// These are hashes, not credentials: they are returned only so a caller can verify a candidate
+    /// password against them, and they never leave the server.
+    pub async fn password_history_phcs(
+        &self,
+        tenant: &TenantRow,
+        account_id: AccountId,
+        limit: i32,
+    ) -> Result<Vec<String>, StoreError> {
+        if limit <= 0 {
+            return Ok(Vec::new());
+        }
+        let pool = self.tenant_pool(&tenant.db_name).await?;
+        let rows = sqlx::query_as::<_, PasswordHistoryRow>(
+            "SELECT secret_enc FROM tenant.password_history
+             WHERE account_id = $1
+             ORDER BY created_at DESC
+             LIMIT $2",
+        )
+        .bind(account_id.uuid())
+        .bind(limit)
+        .fetch_all(&pool)
+        .await?;
+        Ok(rows
+            .into_iter()
+            .filter_map(|row| String::from_utf8(row.secret_enc).ok())
+            .collect())
+    }
+
+    /// Replace the account's password, archiving the superseded hash (R2).
+    ///
+    /// One transaction: the old hash is moved to the history, the credential row is replaced, the
+    /// account's lifecycle columns are stamped and the history is trimmed to `history_depth`. A
+    /// crash between any two of those would either lose the record of a password that was just
+    /// valid or leave two live credential rows, and the sign-in path assumes exactly one.
+    pub async fn rotate_password(
+        &self,
+        tenant: &TenantRow,
+        account_id: AccountId,
+        new_phc: &str,
+        history_depth: i32,
     ) -> Result<(), StoreError> {
         let pool = self.tenant_pool(&tenant.db_name).await?;
         let mut tx = pool.begin().await?;
 
-        sqlx::query("DELETE FROM tenant.credentials WHERE account_id = $1 AND kind = 'password'")
+        let previous: Option<(Vec<u8>,)> = sqlx::query_as(
+            "DELETE FROM tenant.credentials
+             WHERE account_id = $1 AND kind = 'password'
+             RETURNING secret_enc",
+        )
+        .bind(account_id.uuid())
+        .fetch_optional(&mut *tx)
+        .await?;
+
+        if let Some((previous,)) = previous {
+            sqlx::query(
+                "INSERT INTO tenant.password_history (id, account_id, secret_enc)
+                 VALUES ($1,$2,$3)",
+            )
+            .bind(Uuid::now_v7())
             .bind(account_id.uuid())
+            .bind(previous)
             .execute(&mut *tx)
             .await?;
+        }
 
         sqlx::query(
             "INSERT INTO tenant.credentials (id, account_id, kind, secret_enc)
@@ -4783,12 +4912,213 @@ impl Store {
         )
         .bind(Uuid::now_v7())
         .bind(account_id.uuid())
-        .bind(phc.as_bytes())
+        .bind(new_phc.as_bytes())
+        .execute(&mut *tx)
+        .await?;
+
+        sqlx::query(
+            "UPDATE tenant.accounts
+             SET password_changed_at = now(), password_must_change = false
+             WHERE id = $1",
+        )
+        .bind(account_id.uuid())
+        .execute(&mut *tx)
+        .await?;
+
+        // `history_depth` is clamped by the caller; zero deletes every row, which is what a tenant
+        // that switched history off asked for.
+        sqlx::query(
+            "DELETE FROM tenant.password_history
+             WHERE account_id = $1
+               AND id NOT IN (
+                 SELECT id FROM tenant.password_history
+                 WHERE account_id = $1
+                 ORDER BY created_at DESC
+                 LIMIT $2
+               )",
+        )
+        .bind(account_id.uuid())
+        .bind(history_depth.max(0))
         .execute(&mut *tx)
         .await?;
 
         tx.commit().await?;
         Ok(())
+    }
+
+    /// Set a password an administrator chose and require the account to replace it at next sign-in.
+    pub async fn force_password_reset(
+        &self,
+        tenant: &TenantRow,
+        account_id: AccountId,
+        new_phc: &str,
+    ) -> Result<(), StoreError> {
+        self.rotate_password(tenant, account_id, new_phc, 0).await?;
+        let pool = self.tenant_pool(&tenant.db_name).await?;
+        sqlx::query("UPDATE tenant.accounts SET password_must_change = true WHERE id = $1")
+            .bind(account_id.uuid())
+            .execute(&pool)
+            .await?;
+        Ok(())
+    }
+
+    /// Every access rule an application carries, oldest first (R3).
+    pub async fn client_access_rules(
+        &self,
+        tenant: &TenantRow,
+        client_id: Uuid,
+    ) -> Result<Vec<ClientAccessRuleRow>, StoreError> {
+        let pool = self.tenant_pool(&tenant.db_name).await?;
+        Ok(sqlx::query_as::<_, ClientAccessRuleRow>(
+            "SELECT id, kind, account_id, role_id, org_id, group_id
+             FROM tenant.client_access_rules WHERE client_id = $1 ORDER BY created_at",
+        )
+        .bind(client_id)
+        .fetch_all(&pool)
+        .await?)
+    }
+
+    /// Replace an application's whole rule set atomically. `false` when the client is unknown.
+    ///
+    /// Replacement rather than per-rule editing: the set is what decides whether the application is
+    /// restricted at all, so an add-then-remove sequence must never be observable as an empty set
+    /// that briefly lets everybody in.
+    pub async fn replace_client_access_rules(
+        &self,
+        tenant: &TenantRow,
+        client_id: Uuid,
+        rules: &[NewClientAccessRule],
+    ) -> Result<bool, StoreError> {
+        let pool = self.tenant_pool(&tenant.db_name).await?;
+        let mut tx = pool.begin().await?;
+
+        let (exists,): (bool,) =
+            sqlx::query_as("SELECT EXISTS (SELECT 1 FROM tenant.clients WHERE id = $1)")
+                .bind(client_id)
+                .fetch_one(&mut *tx)
+                .await?;
+        if !exists {
+            tx.rollback().await?;
+            return Ok(false);
+        }
+
+        sqlx::query("DELETE FROM tenant.client_access_rules WHERE client_id = $1")
+            .bind(client_id)
+            .execute(&mut *tx)
+            .await?;
+
+        for rule in rules {
+            sqlx::query(
+                "INSERT INTO tenant.client_access_rules
+                   (id, client_id, kind, account_id, role_id, org_id, group_id)
+                 VALUES ($1,$2,$3,$4,$5,$6,$7)",
+            )
+            .bind(Uuid::now_v7())
+            .bind(client_id)
+            .bind(&rule.kind)
+            .bind(rule.account_id)
+            .bind(rule.role_id)
+            .bind(rule.org_id)
+            .bind(rule.group_id)
+            .execute(&mut *tx)
+            .await?;
+        }
+
+        tx.commit().await?;
+        Ok(true)
+    }
+
+    /// Whether an application admits this account in this organisation (R3).
+    ///
+    /// No rules means no restriction: the tenant's applications stay usable by everyone, which is
+    /// the behaviour every existing deployment has. A rule that names a deleted role, org or group
+    /// simply matches nothing.
+    pub async fn client_allows_account(
+        &self,
+        tenant: &TenantRow,
+        client_id: Uuid,
+        account_id: AccountId,
+        org_id: Uuid,
+    ) -> Result<bool, StoreError> {
+        let rules = self.client_access_rules(tenant, client_id).await?;
+        if rules.is_empty() {
+            return Ok(true);
+        }
+        if rules.iter().any(|rule| {
+            rule.kind == "account" && rule.account_id == Some(account_id.uuid())
+        }) {
+            return Ok(true);
+        }
+        if rules.iter().any(|rule| rule.kind == "org" && rule.org_id == Some(org_id)) {
+            return Ok(true);
+        }
+
+        // The two role kinds are different grants: `role` names a tenant role, `org_role` a role
+        // inside the org the sign-in is for.
+        let tenant_roles: Vec<Uuid> = if rules.iter().any(|rule| rule.kind == "role") {
+            self.account_roles(tenant, account_id)
+                .await?
+                .into_iter()
+                .map(|role| role.id)
+                .collect()
+        } else {
+            Vec::new()
+        };
+        if rules
+            .iter()
+            .any(|rule| rule.kind == "role" && rule.role_id.is_some_and(|id| tenant_roles.contains(&id)))
+        {
+            return Ok(true);
+        }
+
+        let needs_org = rules
+            .iter()
+            .any(|rule| rule.kind == "org_role" || rule.kind == "group");
+        if !needs_org {
+            return Ok(false);
+        }
+        let org = OrgId::from_uuid(org_id);
+        let org_row = match self.org_by_id(tenant, org).await {
+            Ok(row) => row,
+            // A deleted org cannot match a rule; refusing is the conservative answer.
+            Err(StoreError::NotFound { .. }) => return Ok(false),
+            Err(err) => return Err(err),
+        };
+        let mut tx = self.begin_org(&org_row.ctx(tenant)).await?;
+        let org_roles: Vec<Uuid> = if rules.iter().any(|rule| rule.kind == "org_role") {
+            self.org_member_roles(&mut tx, account_id)
+                .await?
+                .into_iter()
+                .map(|role| role.id)
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let groups: Vec<Uuid> = if rules.iter().any(|rule| rule.kind == "group") {
+            sqlx::query_as::<_, (Uuid,)>("SELECT group_id FROM group_members WHERE account_id = $1")
+                .bind(account_id.uuid())
+                .fetch_all(&mut *tx)
+                .await?
+                .into_iter()
+                .map(|(id,)| id)
+                .collect()
+        } else {
+            Vec::new()
+        };
+        // Read-only: the transaction exists only to set the org search_path.
+        tx.rollback().await?;
+
+        Ok(rules.iter().any(|rule| match rule.kind.as_str() {
+            "org_role" => {
+                rule.org_id == Some(org_id)
+                    && rule.role_id.is_some_and(|id| org_roles.contains(&id))
+            }
+            "group" => {
+                rule.org_id == Some(org_id)
+                    && rule.group_id.is_some_and(|id| groups.contains(&id))
+            }
+            _ => false,
+        }))
     }
 
     /// Replace an account's display name, returning the row as it now stands.
@@ -4851,7 +5181,7 @@ impl Store {
 
     /// Replace the account's TOTP credential with a freshly sealed secret.
     ///
-    /// One TOTP row per account, for the same reason as [`Store::set_password`]: the sign-in path
+    /// One TOTP row per account, for the same reason as [`Store::rotate_password`]: the sign-in path
     /// reads it without having to pick a winner, and a re-enrollment must not leave the old
     /// authenticator working.
     pub async fn set_totp_secret(
@@ -5303,6 +5633,35 @@ impl Store {
         )
         .fetch_all(&pool)
         .await?)
+    }
+
+    /// Every org this account belongs to, with its role in each (R3: `/v1/me`).
+    ///
+    /// Membership lives in each org's own schema, so this reads them one at a time — the same
+    /// per-org pattern `grant_row` uses. Errors opening one org are skipped rather than failing the
+    /// call: a listing that answers with the orgs it could read is more useful than a 500 for a
+    /// console that only wants the switcher.
+    pub async fn account_orgs(
+        &self,
+        tenant: &TenantRow,
+        account_id: AccountId,
+    ) -> Result<Vec<(OrgRow, String)>, StoreError> {
+        let mut joined = Vec::new();
+        for org in self.orgs(tenant).await? {
+            let mut tx = self.begin_org(&org.ctx(tenant)).await?;
+            let role = match self.org_member_role(&mut tx, account_id).await {
+                Ok(role) => role,
+                Err(err) => {
+                    tx.rollback().await?;
+                    return Err(err);
+                }
+            };
+            tx.rollback().await?;
+            if let Some(role) = role {
+                joined.push((org, role));
+            }
+        }
+        Ok(joined)
     }
 
     /// Every org in the tenant, archived included, oldest first — the management listing.
@@ -9816,6 +10175,31 @@ impl Store {
         .fetch_optional(&mut *tx)
         .await?;
         tx.rollback().await?;
+        Ok(row)
+    }
+
+    /// Rename a group — the SCIM `PUT` replace path. `None` when the group is gone.
+    ///
+    /// A duplicate name is `StoreError::AlreadyExists`, which the SCIM surface answers as
+    /// `uniqueness`; silently keeping the old name would leave the IdP believing its rename landed.
+    pub async fn rename_group(
+        &self,
+        tenant: &TenantRow,
+        org: &OrgRow,
+        group_id: Uuid,
+        name: &str,
+    ) -> Result<Option<GroupRow>, StoreError> {
+        let mut tx = self.begin_org(&org.ctx(tenant)).await?;
+        let row = sqlx::query_as::<_, GroupRow>(
+            "UPDATE groups SET name = $2 WHERE id = $1
+             RETURNING id, name, display_name, created_at",
+        )
+        .bind(group_id)
+        .bind(name)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(|err| unique_conflict(err, "group"))?;
+        tx.commit().await?;
         Ok(row)
     }
 

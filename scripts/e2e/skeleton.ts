@@ -1400,6 +1400,154 @@ async function auditChain(base: string, adminToken: string, walk: Walk): Promise
 }
 
 /** The browser flow the console uses: authorize → interaction → sign-in → code → token → refresh. */
+/**
+ * R3's contract-level surface: the sign-in policy knobs, SCIM's paging and its refusal of a filter it
+ * does not implement, the MCP registry lifecycle, and the application allowlist.
+ *
+ * These are deliberately the checks the walk-through can make without a directory, a provider or an
+ * upstream MCP server: everything here is answered by this server alone, so a failure names a rule
+ * rather than a dependency.
+ */
+async function r3IamFlow(base: string, adminToken: string): Promise<StepResult> {
+  const t = performance.now();
+  const headers = managementHeaders(adminToken);
+  const checks: [string, boolean][] = [];
+  let detail = "";
+
+  // 1. The password policy's two new knobs are writable and read back.
+  const patched = await call(`${base}/v1/sign-in-experience`, {
+    method: "PATCH",
+    headers,
+    body: JSON.stringify({ password_expiry_days: 0, password_history_depth: 3 }),
+  });
+  const patchedBody = patched.body as { password_expiry_days?: number; password_history_depth?: number };
+  checks.push([
+    "the password policy stores expiry and history depth",
+    patched.status === 200 &&
+      patchedBody.password_history_depth === 3 &&
+      patchedBody.password_expiry_days === 0,
+  ]);
+  if (patched.status !== 200) detail = `PATCH sign-in-experience → ${patched.status} ${text(patched.body)}`;
+  // Restored so a later reading of the policy is not surprised by this flow.
+  await call(`${base}/v1/sign-in-experience`, {
+    method: "PATCH",
+    headers,
+    body: JSON.stringify({ password_history_depth: 0 }),
+  });
+
+  // 2. SCIM pages by `startIndex`/`count` on its own terms, not by the management API's limit.
+  const page = await call(`${base}/t/${TENANT}/scim/v2/Users?startIndex=1&count=1`, { headers });
+  const pageBody = page.body as {
+    itemsPerPage?: number;
+    startIndex?: number;
+    totalResults?: number;
+    Resources?: unknown[];
+  };
+  checks.push([
+    "SCIM Users honours startIndex and count",
+    page.status === 200 &&
+      pageBody.itemsPerPage === 1 &&
+      pageBody.startIndex === 1 &&
+      typeof pageBody.totalResults === "number" &&
+      pageBody.totalResults >= 1 &&
+      pageBody.Resources?.length === 1,
+  ]);
+  if (page.status !== 200) detail = `SCIM Users → ${page.status} ${text(page.body)}`;
+
+  // 3. A filter this server does not implement is refused as SCIM says it should be, with the media
+  //    type and `scimType` a client switches on — not as a 200 with an empty list.
+  const filtered = await call(
+    `${base}/t/${TENANT}/scim/v2/Users?filter=${encodeURIComponent('displayName eq "x"')}`,
+    { headers },
+  );
+  const filteredBody = filtered.body as { scimType?: string };
+  const filteredType = filtered.headers.get("content-type") ?? "";
+  checks.push([
+    "an unsupported SCIM filter is a scim+json invalidFilter",
+    filtered.status === 400 &&
+      filteredType.startsWith("application/scim+json") &&
+      filteredBody.scimType === "invalidFilter",
+  ]);
+  if (filtered.status !== 400) detail = `SCIM filter → ${filtered.status} ${text(filtered.body)}`;
+
+  // 4. The MCP registry's lifecycle, including the secret flags that stand in for a secret.
+  const listed = await call(`${base}/v1/mcp-servers`, { headers });
+  const listedBody = listed.body as { items?: unknown[] };
+  checks.push([
+    "the MCP registry lists",
+    listed.status === 200 && Array.isArray(listedBody.items),
+  ]);
+
+  const name = `e2e-${Date.now().toString(36)}`;
+  const created = await call(`${base}/v1/mcp-servers`, {
+    method: "POST",
+    headers,
+    body: JSON.stringify({
+      name,
+      url: "https://mcp.example.test/mcp",
+      upstream_auth: "static_header",
+      static_headers: { "x-e2e-secret": "sealed" },
+      identity_mode: "jwt",
+      tool_scopes: { ping: [] },
+    }),
+  });
+  const createdBody = created.body as { secret_set?: boolean; name?: string };
+  checks.push([
+    "a registered MCP server reports its secret as a presence flag",
+    created.status === 201 && createdBody.name === name && createdBody.secret_set === true,
+  ]);
+  if (created.status !== 201) detail = `POST mcp-servers → ${created.status} ${text(created.body)}`;
+
+  const duplicate = await call(`${base}/v1/mcp-servers`, {
+    method: "POST",
+    headers,
+    body: JSON.stringify({
+      name,
+      url: "https://mcp.example.test/mcp",
+      upstream_auth: "none",
+    }),
+  });
+  checks.push(["a duplicate MCP name is refused", duplicate.status === 400]);
+
+  const deleted = await call(`${base}/v1/mcp-servers/${name}`, { method: "DELETE", headers });
+  const gone = await call(`${base}/v1/mcp-servers/${name}`, { headers });
+  checks.push([
+    "a deleted MCP server is gone",
+    (deleted.status === 204 || deleted.status === 200) && gone.status === 404,
+  ]);
+
+  // 5. The console client's allowlist reads and clears. An empty list means "every member may use
+  //    this application", which is the state the rest of the walk-through expects to leave behind.
+  const rules = await call(`${base}/v1/clients/monaca-console/access-rules`, { headers });
+  const rulesBody = rules.body as { items?: unknown[] };
+  checks.push([
+    "the application allowlist reads",
+    rules.status === 200 && Array.isArray(rulesBody.items),
+  ]);
+  const cleared = await call(`${base}/v1/clients/monaca-console/access-rules`, {
+    method: "PUT",
+    headers,
+    body: JSON.stringify({ rules: [] }),
+  });
+  const clearedBody = cleared.body as { items?: unknown[] };
+  checks.push([
+    "an empty allowlist is written as an empty list",
+    cleared.status === 200 && Array.isArray(clearedBody.items) && clearedBody.items.length === 0,
+  ]);
+
+  const failed = checks.filter(([, ok]) => !ok).map(([name]) => name);
+  return {
+    step: "81",
+    title: "R3 IAM surface",
+    status: failed.length === 0 ? "pass" : "fail",
+    ms: Math.round(performance.now() - t),
+    detail:
+      failed.length === 0
+        ? `${checks.length} checks`
+        : `${failed.join("; ")}${detail === "" ? "" : ` — ${detail}`}`,
+  };
+}
+
 async function browserFlow(base: string, consoleSecret: string): Promise<StepResult> {
   const t = performance.now();
   const runId = Date.now().toString(36);
@@ -18347,6 +18495,7 @@ async function main(): Promise<number> {
   push(await captchaFlow(base, adminToken));
   push(await corsFlow(base, adminToken));
   push(await signInCopyFlow(base, adminToken));
+  push(await r3IamFlow(base, adminToken));
   push(await consentSemanticsFlow(base, adminToken, parsed.internalSecret));
   push(await emailConnectorFlow(base, adminToken, parsed.internalSecret));
   push(await usernamePolicyFlow(base, adminToken));

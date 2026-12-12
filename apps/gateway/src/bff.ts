@@ -101,50 +101,12 @@ async function tokenRequest(
   }
 }
 
-/**
- * The orgs the console shows. §6.2 has no "my orgs" endpoint, so the BFF looks the signed-in
- * account up in the tenant's default org's member list; a failed lookup degrades to an empty
- * list (the console renders "No organizations") rather than failing the sign-in.
- */
-async function lookupOwnOrgs(deps: BffDeps, accessToken: string, accountId: string): Promise<BffOrg[]> {
-  const { config } = deps;
-  try {
-    const response = await fetch(
-      new URL(`/v1/orgs/${encodeURIComponent(config.bffDefaultOrg)}/members`, config.serverUrl),
-      {
-        headers: { authorization: `Bearer ${accessToken}`, accept: "application/json" },
-        signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
-      },
-    );
-    if (!response.ok) {
-      deps.logger.warn("bff: membership lookup failed", { status: response.status });
-      // 403 is the *expected* answer for an ordinary member: the member list is a management read,
-      // and a console user is not necessarily an org administrator. Returning [] here hid every
-      // page behind "No organizations", which looked like a broken backend.
-      //
-      // The pinned org is a fact, not a guess: /bff/login sends `organization=<bffDefaultOrg>` on
-      // the authorize request, and sign-in itself refuses an account that is not a member of it
-      // (or admitted into it by an invitation). The role stays "member" — the least privilege this
-      // path can claim — and the server still rejects anything the account may not do.
-      if (response.status === 401 || response.status === 403) {
-        return [{ slug: config.bffDefaultOrg, role: "member" }];
-      }
-      return [];
-    }
-    const page = (await response.json()) as { items?: { account_id?: string; role?: string }[] };
-    const mine = (page.items ?? []).find((item) => item.account_id === accountId);
-    if (mine === undefined) return [];
-    return [{ slug: config.bffDefaultOrg, role: mine.role ?? "member" }];
-  } catch (error) {
-    deps.logger.warn("bff: membership lookup error", { error: error instanceof Error ? error.message : String(error) });
-    return [];
-  }
-}
-
 interface MeResponse {
   management?: unknown;
   roles?: unknown;
   is_tenant_admin?: unknown;
+  /** Every organization the account belongs to, with its role there (R3). */
+  orgs?: { slug?: unknown; role?: unknown }[];
 }
 
 /**
@@ -157,7 +119,7 @@ interface MeResponse {
 async function lookupMe(
   deps: BffDeps,
   accessToken: string,
-): Promise<{ management: ManagementTier; roles: BffRole[]; isTenantAdmin: boolean }> {
+): Promise<{ management: ManagementTier; roles: BffRole[]; isTenantAdmin: boolean; orgs: BffOrg[] }> {
   const { config } = deps;
   try {
     const response = await fetch(new URL("/v1/me", config.serverUrl), {
@@ -166,7 +128,7 @@ async function lookupMe(
     });
     if (!response.ok) {
       deps.logger.warn("bff: /v1/me lookup failed", { status: response.status });
-      return { management: "none", roles: [], isTenantAdmin: false };
+      return { management: "none", roles: [], isTenantAdmin: false, orgs: [] };
     }
     const body = (await response.json()) as MeResponse;
     const management: ManagementTier =
@@ -183,12 +145,25 @@ async function lookupMe(
             Array.isArray(role.permissions),
         )
       : [];
-    return { management, roles, isTenantAdmin: body.is_tenant_admin === true };
+    // The org list is the same lookup: `/v1/me` reports every membership, so the BFF no longer
+    // guesses from the default org's member list — that guess hid every org but one, and 403'd for
+    // an ordinary member whose org list is a private fact about them.
+    const orgs: BffOrg[] = Array.isArray(body.orgs)
+      ? body.orgs.flatMap((entry) =>
+          typeof entry === "object" &&
+          entry !== null &&
+          typeof entry.slug === "string" &&
+          entry.slug.length > 0
+            ? [{ slug: entry.slug, role: typeof entry.role === "string" ? entry.role : "member" }]
+            : [],
+        )
+      : [];
+    return { management, roles, isTenantAdmin: body.is_tenant_admin === true, orgs };
   } catch (error) {
     deps.logger.warn("bff: /v1/me lookup error", {
       error: error instanceof Error ? error.message : String(error),
     });
-    return { management: "none", roles: [], isTenantAdmin: false };
+    return { management: "none", roles: [], isTenantAdmin: false, orgs: [] };
   }
 }
 
@@ -292,8 +267,8 @@ export function registerBffRoutes(app: Hono, deps: BffDeps): void {
       return problem(502, "MONACA_TOKEN_EXCHANGE_FAILED", "Token exchange failed", "The server response carried no id_token.");
     }
 
-    const orgs = await lookupOwnOrgs(deps, exchanged.body.access_token, identity.accountId);
     const me = await lookupMe(deps, exchanged.body.access_token);
+    const orgs = me.orgs;
     const session = sessions.createSession({
       tenant: config.tenant,
       accountId: identity.accountId,

@@ -101,6 +101,8 @@ pub async fn sign_in_experience(
         "mfa_trusted_device_ttl_days": experience.mfa_trusted_device_ttl_days,
         "password_min_length": experience.password_min_length,
         "password_min_character_types": experience.password_min_character_types,
+        "password_expiry_days": experience.password_expiry_days,
+        "password_history_depth": experience.password_history_depth,
         "password_reject_user_info": experience.password_reject_user_info,
         "password_reject_repetition_and_sequence":
             experience.password_reject_repetition_and_sequence,
@@ -406,6 +408,20 @@ pub async fn authorize(
             .await?
             .filter(|account| account.state == "active")
         {
+            // R3: an application may be narrowed to a set of accounts, roles, orgs or groups. The
+            // reused session is the first place a *known* account reaches an application without
+            // passing the sign-in page, so the allowlist is enforced before anything is minted.
+            if !state
+                .store
+                .client_allows_account(&tenant, client.id, account.account_id(), org.id)
+                .await?
+            {
+                return Ok(redirect_error(
+                    &request.redirect_uri,
+                    "access_denied",
+                    &request.state,
+                ));
+            }
             // A session proves *an* authentication, but not how strong it was: the row does not
             // record `acr`/`amr`. `acr_values=2` therefore cannot be satisfied by reuse — the
             // browser has to pass the interactive path, where `finish_sign_in` enforces MFA.
@@ -687,6 +703,12 @@ pub async fn interaction_details(
         body["consent_scopes"] = json!(scopes);
     }
     body["mfa_required"] = json!(pending.is_some());
+    // R2: a reload must resume a forced password change, not fall back to the sign-in form.
+    let password_change = state
+        .password_change_pending(&tenant, &iid)
+        .await
+        .map_err(ApiError::Interaction)?;
+    body["password_change_required"] = json!(password_change.is_some());
     // A mandatory policy parks the flow on an enrollment step instead; the page needs to know
     // which of the two it is rendering.
     let enrollment = state
@@ -898,6 +920,21 @@ pub async fn sign_in(
         state.store.clear_login_failures(&tenant, &lock_key).await?;
     }
 
+    // R2: an expired or administratively forced change pauses here, before any session exists, so
+    // the browser is not signed in with a password the tenant no longer accepts. The interaction
+    // stays redeemable and a reload resumes the same step.
+    if password_change_required(&state, &tenant, &account).await? {
+        state
+            .mark_password_change(&tenant, &iid, account.id)
+            .await
+            .map_err(ApiError::Interaction)?;
+        return Ok(Json(json!({
+            "password_change_required": true,
+            "interaction": iid,
+        }))
+        .into_response());
+    }
+
     finish_sign_in(state, tenant, interaction, &iid, &headers, account).await
 }
 
@@ -1070,6 +1107,31 @@ fn first_ungranted_scope<'a>(
             && !org_scopes.iter().any(|granted| granted == *scope)
             && !group_scopes.iter().any(|granted| granted == *scope)
     })
+}
+
+/// Whether this account must replace its password before the sign-in may finish (R2).
+///
+/// Two independent reasons: an administrator forced a change, or the tenant's expiry window has
+/// passed since the hash last changed. A `null` change time is never treated as expired — the
+/// migration backfills it, and a missing stamp must not lock an account out.
+async fn password_change_required(
+    state: &AppState,
+    tenant: &TenantRow,
+    account: &AccountRow,
+) -> Result<bool, ApiError> {
+    let experience = state.store.sign_in_experience(tenant).await?;
+    let password = state
+        .store
+        .account_password_state(tenant, account.account_id())
+        .await?;
+    if password.must_change {
+        return Ok(true);
+    }
+    let days = experience.password_expiry_days;
+    Ok(days > 0
+        && password
+            .changed_at
+            .is_some_and(|changed| changed + Duration::days(i64::from(days)) <= state.now()))
 }
 
 /// The tail every sign-in path shares: scope grants, second factor, membership check, SSO session,
@@ -1332,6 +1394,24 @@ async fn complete_sign_in(
     let org_slug = interaction.organization.clone();
     let org = state.store.org_by_slug(&tenant, &org_slug).await?;
     admit_org_membership(&state, &tenant, &org, &account, &org_slug).await?;
+    // R3: the interactive flow mints the code here, without passing `approve_interaction` when the
+    // client needs no consent. The allowlist is therefore checked on this path too, so a first-party
+    // application cannot be reached by an account the administrator excluded.
+    if !state
+        .store
+        .client_allows_account(
+            &tenant,
+            interaction.client_row_id,
+            account.account_id(),
+            org.id,
+        )
+        .await?
+    {
+        return Err(ApiError::problem(
+            kinds::INSUFFICIENT_SCOPE,
+            "this application is not available to this account",
+        ));
+    }
 
     // Establish (or reuse) the cross-application session before the code is minted, so the browser
     // leaves sign-in with the SSO cookie and the next application skips the password page. The
@@ -1684,6 +1764,43 @@ pub(crate) fn check_password(
                     "password must not contain a rejected word",
                 ));
             }
+        }
+    }
+    Ok(())
+}
+
+/// Refuse a password this account used before (R2).
+///
+/// The tenant's `password_history_depth` decides how many superseded hashes are kept; `0` means
+/// the tenant keeps none and this is a no-op. Each candidate is verified through the same Argon2
+/// path as sign-in, so the comparison is over the hash and never over a stored plaintext.
+pub(crate) async fn check_password_history(
+    state: &AppState,
+    tenant: &TenantRow,
+    account_id: AccountId,
+    new_password: &str,
+) -> Result<(), ApiError> {
+    let depth = state
+        .store
+        .sign_in_experience(tenant)
+        .await?
+        .password_history_depth;
+    if depth <= 0 {
+        return Ok(());
+    }
+    for phc in state
+        .store
+        .password_history_phcs(tenant, account_id, depth)
+        .await?
+    {
+        if verify_password(new_password.to_owned(), phc, state.argon)
+            .await
+            .is_ok()
+        {
+            return Err(ApiError::problem(
+                kinds::WEAK_PASSWORD,
+                "this password was used recently",
+            ));
         }
     }
     Ok(())
@@ -2726,7 +2843,6 @@ pub async fn password_reset(
     let email = normalise_email(&body.email)?;
     let local_part = email.split('@').next().unwrap_or(&email);
     check_password(&body.password, &experience, &[local_part])?;
-    take_verification_code(&state, &tenant, PURPOSE_PASSWORD_RESET, &email, &body.code).await?;
 
     let Some((account, _)) = state.store.account_by_email(&tenant, &email).await? else {
         return Err(ApiError::problem(
@@ -2740,13 +2856,23 @@ pub async fn password_reset(
             "the code is incorrect or expired",
         ));
     }
+    // Checked before the code is burned, so a reused password does not cost the user a new
+    // emailed code. The lookup discloses nothing: an unknown address and a wrong code answer the
+    // same.
+    check_password_history(&state, &tenant, account.account_id(), &body.password).await?;
+    take_verification_code(&state, &tenant, PURPOSE_PASSWORD_RESET, &email, &body.code).await?;
 
     let phc = hash_password(body.password.clone(), state.argon)
         .await
         .map_err(ApiError::internal)?;
     state
         .store
-        .set_password(&tenant, account.account_id(), &phc)
+        .rotate_password(
+            &tenant,
+            account.account_id(),
+            &phc,
+            experience.password_history_depth,
+        )
         .await?;
     // Every existing session belonged to whoever knew the old password. The browser's cookie is
     // revoked too, and `finish_sign_in` issues a fresh session for this reset flow.
@@ -2754,6 +2880,87 @@ pub async fn password_reset(
         .store
         .revoke_account_sessions(&tenant, account.account_id())
         .await?;
+
+    finish_sign_in(state, tenant, interaction, &iid, &headers, account).await
+}
+
+/// The body of `POST …/interaction/{iid}/change-password`.
+#[derive(Debug, Deserialize)]
+pub struct InteractionPasswordChangeBody {
+    /// The replacement password, checked against the tenant's policy and this account's history.
+    pub new_password: String,
+}
+
+/// `POST /t/{tenant}/interaction/{iid}/change-password` — finish a paused sign-in (R2).
+///
+/// The interaction remembers which account owed the change, so this handler needs no credential of
+/// its own — exactly like the second-factor step. A finished change falls through to the same tail
+/// every other primary proof uses, so the flow resumes at whatever comes next: consent, a second
+/// factor, or the client redirect.
+pub async fn interaction_change_password(
+    State(state): State<Arc<AppState>>,
+    Path((tenant_slug, iid)): Path<(String, String)>,
+    headers: HeaderMap,
+    Json(body): Json<InteractionPasswordChangeBody>,
+) -> Result<Response, ApiError> {
+    let (interaction, tenant) = interaction_and_tenant(&state, &tenant_slug, &iid).await?;
+    let conflict = || {
+        ApiError::problem(
+            kinds::INTERACTION_CONFLICT,
+            "this interaction is not waiting for a password change",
+        )
+    };
+    let Some(account_id) = state
+        .password_change_pending(&tenant, &iid)
+        .await
+        .map_err(ApiError::Interaction)?
+    else {
+        return Err(conflict());
+    };
+    let Some(account) = state
+        .store
+        .account_by_id(&tenant, AccountId::from_uuid(account_id))
+        .await?
+    else {
+        return Err(conflict());
+    };
+    if account.state != "active" {
+        return Err(conflict());
+    }
+
+    let experience = state.store.sign_in_experience(&tenant).await?;
+    let local_part = account
+        .primary_email
+        .split('@')
+        .next()
+        .unwrap_or(&account.primary_email);
+    let username = state
+        .store
+        .account_username(&tenant, account.account_id())
+        .await?;
+    let mut identifiers = vec![local_part];
+    if let Some(username) = username.as_deref() {
+        identifiers.push(username);
+    }
+    check_password(&body.new_password, &experience, &identifiers)?;
+    check_password_history(&state, &tenant, account.account_id(), &body.new_password).await?;
+
+    let phc = hash_password(body.new_password.clone(), state.argon)
+        .await
+        .map_err(ApiError::internal)?;
+    state
+        .store
+        .rotate_password(
+            &tenant,
+            account.account_id(),
+            &phc,
+            experience.password_history_depth,
+        )
+        .await?;
+    state
+        .clear_password_change_pending(&tenant, &iid)
+        .await
+        .map_err(ApiError::Interaction)?;
 
     finish_sign_in(state, tenant, interaction, &iid, &headers, account).await
 }
@@ -3673,6 +3880,23 @@ async fn approve_interaction(
     let scopes = approved_scopes.unwrap_or(&interaction.scopes);
     let org_slug = interaction.organization.clone();
     let org = state.store.org_by_slug(&tenant, &org_slug).await?;
+    // R3: consent is the third way to reach `issue_code`, so the application's allowlist is checked
+    // here as well. A refusal is an authorization answer, not a malformed request.
+    if !state
+        .store
+        .client_allows_account(
+            &tenant,
+            interaction.client_row_id,
+            account.account_id(),
+            org.id,
+        )
+        .await?
+    {
+        return Err(ApiError::problem(
+            kinds::INSUFFICIENT_SCOPE,
+            "this application is not available to this account",
+        ));
+    }
     // The consent screen must not mint authority the account's roles do not hold. The silent
     // path and the interactive first sign-in already check this; the consent pause is a third
     // way to reach `issue_code`, and it used to narrow to the approved scopes without asking
@@ -4752,6 +4976,21 @@ async fn refresh_grant(
         return Err(ApiError::token(
             TokenErrorCode::InvalidGrant,
             "session was revoked",
+        ));
+    }
+
+    // R3: a refresh is a token issuance path, so an application that stopped being available to
+    // this account must stop renewing. The presented token is revoked and the rotation refused: a
+    // deleted rule must take effect at the next renewal, not at the access token's expiry.
+    if !state
+        .store
+        .client_allows_account(&tenant, client.id, account.account_id(), row.org_id)
+        .await?
+    {
+        let _ = state.store.revoke_refresh_token(&tenant, row.id).await;
+        return Err(ApiError::token(
+            TokenErrorCode::InvalidGrant,
+            "the application is no longer available to this account",
         ));
     }
 

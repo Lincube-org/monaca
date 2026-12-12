@@ -511,6 +511,31 @@ const TENANT: &[(i64, &str, &str)] = &[
         "SCIM externalId persistence (R3-01)",
         include_str!("../migrations/tenant_90.sql"),
     ),
+    (
+        91,
+        "Password history, expiry and forced change (R2)",
+        include_str!("../migrations/tenant_91.sql"),
+    ),
+    (
+        92,
+        "Application access rules (R3)",
+        include_str!("../migrations/tenant_92.sql"),
+    ),
+    (
+        93,
+        "LDAP connector CA bundle for LDAPS and StartTLS (R3-02)",
+        include_str!("../migrations/tenant_93.sql"),
+    ),
+    (
+        94,
+        "External MCP server registry (R3)",
+        include_str!("../migrations/tenant_94.sql"),
+    ),
+    (
+        95,
+        "MCP Token Vault and OAuth connect state (R3)",
+        include_str!("../migrations/tenant_95.sql"),
+    ),
 ];
 
 /// The org template (§5.7). Applied to a fresh `org_<oshort>` schema and replayed on every
@@ -758,7 +783,14 @@ mod tests {
         for (idx, (version, _, _)) in TENANT.iter().enumerate() {
             assert_eq!(*version, (idx + 1) as i64);
         }
-        assert_eq!(TENANT.last().map(|t| t.0), Some(90));
+        assert_eq!(TENANT.last().map(|t| t.0), Some(95));
+        assert!(TENANT[90].2.contains("password_history"));
+        assert!(TENANT[90].2.contains("password_must_change"));
+        assert!(TENANT[91].2.contains("client_access_rules"));
+        assert!(TENANT[92].2.contains("tls_ca_pem"));
+        assert!(TENANT[93].2.contains("mcp_servers"));
+        assert!(TENANT[94].2.contains("mcp_upstream_tokens"));
+        assert!(TENANT[94].2.contains("mcp_oauth_states"));
         // R4-04: acceptance of encrypted assertions is a per-connector column that defaults to off.
         assert!(TENANT[87].2.contains("accept_encrypted_assertions"));
         // P0: the SSO round-trip must have a verifier to send and a nonce to compare.

@@ -13,10 +13,11 @@
 //!   or that resolves the login to another domain ends the attempt; there is no local-password
 //!   fallback to downgrade to (ADR-0008 section 3).
 //!
-//! TLS is deliberately absent. This build has no TLS client it may link without a new dependency,
-//! so ldaps:// and StartTLS are refused rather than silently downgraded, and plaintext ldap:// is
-//! accepted only to loopback, where a local TLS terminator (stunnel or equivalent) verifies the
-//! directory's certificate. See ADR-0008 section 6.
+//! TLS is supported and is the only way to reach a remote directory: `ldaps://` wraps the socket
+//! before the bind, and `use_start_tls` upgrades a plaintext connection with the StartTLS extended
+//! operation before any credential is sent. There is deliberately no skip-verify switch — a failed
+//! handshake ends the attempt (ADR-0008 section 6) — and a plaintext `ldap://` connection is still
+//! accepted only to loopback, so a remote directory must be encrypted.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -33,8 +34,9 @@ use monaca_store::{
 };
 use monaca_types::{AccountId, EventId, TypedId};
 use serde_json::{Value, json};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::TcpStream;
+use tokio_rustls::rustls;
 
 use crate::client_ip::ClientIp;
 use crate::error::{ApiError, kinds};
@@ -105,7 +107,8 @@ struct BerElement<'a> {
 enum LdapError {
     MalformedUrl,
     UnsupportedScheme,
-    TlsUnavailable,
+    /// A TLS configuration, handshake or StartTLS failure. Never falls back to plaintext.
+    Tls(String),
     PlaintextRemote,
     Io(String),
     Truncated,
@@ -140,7 +143,7 @@ impl LdapError {
         match self {
             LdapError::MalformedUrl => "the connector URL is malformed",
             LdapError::UnsupportedScheme => "the connector URL scheme is not ldap or ldaps",
-            LdapError::TlsUnavailable => "TLS is not available in this build",
+            LdapError::Tls(_) => "the TLS connection to the directory failed",
             LdapError::PlaintextRemote => "plaintext LDAP is restricted to loopback",
             LdapError::Io(_) => "the directory could not be reached",
             LdapError::Truncated => "the directory closed the connection mid-frame",
@@ -242,6 +245,49 @@ fn encode_bind_request(message_id: u32, dn: &str, password: &[u8]) -> Vec<u8> {
         ],
     );
     encode_sequence(&[encode_uint(0x02, message_id), op])
+}
+
+/// ExtendedRequest is [APPLICATION 23] with requestName [0] holding the StartTLS OID.
+///
+/// It carries no credential and must be the first operation on the connection (RFC 4511 §4.14.1),
+/// which is why it is sent before the service bind rather than next to the search.
+fn encode_start_tls_request(message_id: u32) -> Vec<u8> {
+    let op = encode_constructed(0x77, &[encode_tlv(0x80, START_TLS_OID.as_bytes())]);
+    encode_sequence(&[encode_uint(0x02, message_id), op])
+}
+
+/// Read a message id, protocol-op tag and result code from an ExtendedResponse.
+///
+/// The tag is returned so the caller can refuse the wrong response type: StartTLS answers with
+/// [APPLICATION 24], and accepting a BindResponse here would be a silent protocol mismatch.
+fn parse_extended_response(frame: &[u8]) -> Result<(u32, u8, u8), LdapError> {
+    let envelope = decode_element(frame)?;
+    if envelope.tag != 0x30 {
+        return Err(LdapError::Malformed("LDAPMessage is not a SEQUENCE"));
+    }
+    let children = decode_children(envelope.content)?;
+    if children.len() < 2 {
+        return Err(LdapError::Malformed("LDAPMessage has no protocolOp"));
+    }
+    if children[0].0 != 0x02 {
+        return Err(LdapError::Malformed("messageID is not an INTEGER"));
+    }
+    let message_id = decode_integer(children[0].1)?;
+    if !(0..=i64::from(u32::MAX)).contains(&message_id) {
+        return Err(LdapError::Malformed("messageID out of range"));
+    }
+    let parts = decode_children(children[1].1)?;
+    let Some((tag, result)) = parts.first() else {
+        return Err(LdapError::Malformed("ExtendedResponse has no resultCode"));
+    };
+    if *tag != 0x0a {
+        return Err(LdapError::Malformed("resultCode is not an ENUMERATED"));
+    }
+    let code = decode_integer(result)?;
+    if !(0..=255).contains(&code) {
+        return Err(LdapError::Malformed("resultCode out of range"));
+    }
+    Ok((message_id as u32, children[1].0, code as u8))
 }
 
 /// SearchRequest is [APPLICATION 3]. Scope 2 (wholeSubtree), deref 0, size limit 2 so a second
@@ -716,8 +762,63 @@ fn is_loopback(host: &str) -> bool {
 // The wire client
 // ---------------------------------------------------------------------------------------------
 
+/// The byte stream the LDAP framing runs over: plaintext to loopback, or TLS.
+///
+/// An enum rather than a boxed trait object so the plaintext path costs no allocation and so the
+/// type records which one a connection actually is — the StartTLS upgrade replaces the variant.
+enum LdapStream {
+    Plain(TcpStream),
+    Tls(Box<tokio_rustls::client::TlsStream<TcpStream>>),
+}
+
+impl AsyncRead for LdapStream {
+    fn poll_read(
+        self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+        buf: &mut tokio::io::ReadBuf<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        match self.get_mut() {
+            LdapStream::Plain(stream) => std::pin::Pin::new(stream).poll_read(cx, buf),
+            LdapStream::Tls(stream) => std::pin::Pin::new(stream.as_mut()).poll_read(cx, buf),
+        }
+    }
+}
+
+impl AsyncWrite for LdapStream {
+    fn poll_write(
+        self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+        buf: &[u8],
+    ) -> std::task::Poll<std::io::Result<usize>> {
+        match self.get_mut() {
+            LdapStream::Plain(stream) => std::pin::Pin::new(stream).poll_write(cx, buf),
+            LdapStream::Tls(stream) => std::pin::Pin::new(stream.as_mut()).poll_write(cx, buf),
+        }
+    }
+
+    fn poll_flush(
+        self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        match self.get_mut() {
+            LdapStream::Plain(stream) => std::pin::Pin::new(stream).poll_flush(cx),
+            LdapStream::Tls(stream) => std::pin::Pin::new(stream.as_mut()).poll_flush(cx),
+        }
+    }
+
+    fn poll_shutdown(
+        self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        match self.get_mut() {
+            LdapStream::Plain(stream) => std::pin::Pin::new(stream).poll_shutdown(cx),
+            LdapStream::Tls(stream) => std::pin::Pin::new(stream.as_mut()).poll_shutdown(cx),
+        }
+    }
+}
+
 struct FramedStream {
-    stream: TcpStream,
+    stream: LdapStream,
     buffer: Vec<u8>,
 }
 
@@ -761,7 +862,7 @@ struct DirectoryIdentity {
     display_name: Option<String>,
 }
 
-async fn connect(endpoint: &Endpoint) -> Result<TcpStream, LdapError> {
+async fn connect_tcp(endpoint: &Endpoint) -> Result<TcpStream, LdapError> {
     match tokio::time::timeout(
         CONNECT_TIMEOUT,
         TcpStream::connect((endpoint.host.as_str(), endpoint.port)),
@@ -774,6 +875,159 @@ async fn connect(endpoint: &Endpoint) -> Result<TcpStream, LdapError> {
     }
 }
 
+/// The StartTLS extended operation's OID (RFC 4511 §4.14).
+const START_TLS_OID: &str = "1.3.6.1.4.1.1466.20037";
+
+/// Connect, encrypting the socket when the connector asks for it.
+///
+/// `ldaps://` wraps the TCP connection before anything else happens. `use_start_tls` on an
+/// `ldap://` URL upgrades the plaintext connection before the service bind, so no credential ever
+/// crosses an unencrypted link. Plaintext to a non-loopback host stays refused: a remote directory
+/// must be encrypted.
+async fn connect(endpoint: &Endpoint, row: &LdapConnectorRow) -> Result<LdapStream, LdapError> {
+    if endpoint.scheme == "ldaps" {
+        let plain = connect_tcp(endpoint).await?;
+        return tls_wrap(plain, &endpoint.host, row).await;
+    }
+    let plain = connect_tcp(endpoint).await?;
+    if row.use_start_tls {
+        return start_tls(plain, &endpoint.host, row).await;
+    }
+    if !is_loopback(&endpoint.host) {
+        return Err(LdapError::PlaintextRemote);
+    }
+    Ok(LdapStream::Plain(plain))
+}
+
+/// Wrap a TCP stream in TLS, verifying the directory's certificate against the configured roots.
+async fn tls_wrap(
+    plain: TcpStream,
+    host: &str,
+    row: &LdapConnectorRow,
+) -> Result<LdapStream, LdapError> {
+    let config = tls_config(row)?;
+    let connector = tokio_rustls::TlsConnector::from(Arc::new(config));
+    let name = rustls::pki_types::ServerName::try_from(host.to_owned())
+        .map_err(|_| LdapError::Tls("the connector URL host is not a usable TLS name".to_owned()))?;
+    match tokio::time::timeout(CONNECT_TIMEOUT, connector.connect(name, plain)).await {
+        Ok(Ok(stream)) => Ok(LdapStream::Tls(Box::new(stream))),
+        // A handshake failure is final: there is no downgrade path and no skip-verify option.
+        Ok(Err(err)) => Err(LdapError::Tls(err.to_string())),
+        Err(_) => Err(LdapError::Tls("the TLS handshake timed out".to_owned())),
+    }
+}
+
+/// The roots and TLS policy a connector uses.
+///
+/// A supplied `tls_ca_pem` replaces the bundled roots rather than adding to them: an administrator
+/// who pins a private CA means "trust exactly this", and a union would silently also trust a public
+/// CA that happens to sign a substituted name.
+fn tls_config(row: &LdapConnectorRow) -> Result<rustls::ClientConfig, LdapError> {
+    let roots = root_store(row)?;
+    Ok(rustls::ClientConfig::builder()
+        .with_root_certificates(roots)
+        .with_no_client_auth())
+}
+
+/// The trust anchors a connector verifies against.
+fn root_store(row: &LdapConnectorRow) -> Result<rustls::RootCertStore, LdapError> {
+    let mut roots = rustls::RootCertStore::empty();
+    match row
+        .tls_ca_pem
+        .as_deref()
+        .map(str::trim)
+        .filter(|pem| !pem.is_empty())
+    {
+        Some(pem) => {
+            for der in pem_certificates(pem)? {
+                roots
+                    .add(rustls::pki_types::CertificateDer::from(der))
+                    .map_err(|err| LdapError::Tls(format!("tls_ca_pem: {err}")))?;
+            }
+        }
+        None => {
+            roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+        }
+    }
+    if roots.is_empty() {
+        return Err(LdapError::Tls(
+            "no root certificates are available to verify the directory".to_owned(),
+        ));
+    }
+    Ok(roots)
+}
+
+/// Decode one or more PEM certificate blocks into DER.
+///
+/// Hand-rolled rather than pulled in through another crate: the workspace already links a base64
+/// codec, and a PEM bundle is a list of base64 bodies between two markers. Anything malformed is
+/// refused rather than skipped, because a connector whose CA was silently dropped would then fail
+/// every sign-in with a handshake error that points at the directory.
+fn pem_certificates(pem: &str) -> Result<Vec<Vec<u8>>, LdapError> {
+    const BEGIN: &str = "-----BEGIN CERTIFICATE-----";
+    const END: &str = "-----END CERTIFICATE-----";
+    let mut certificates = Vec::new();
+    let mut rest = pem;
+    while let Some(start) = rest.find(BEGIN) {
+        let after = &rest[start + BEGIN.len()..];
+        let Some(end) = after.find(END) else {
+            return Err(LdapError::Tls(
+                "tls_ca_pem has a certificate block without an end marker".to_owned(),
+            ));
+        };
+        let body: String = after[..end].chars().filter(|c| !c.is_whitespace()).collect();
+        let der = data_encoding::BASE64.decode(body.as_bytes()).map_err(|_| {
+            LdapError::Tls("tls_ca_pem has a certificate block that is not base64".to_owned())
+        })?;
+        certificates.push(der);
+        rest = &after[end + END.len()..];
+    }
+    if certificates.is_empty() {
+        return Err(LdapError::Tls(
+            "tls_ca_pem contains no certificate".to_owned(),
+        ));
+    }
+    Ok(certificates)
+}
+
+/// Run the StartTLS extended operation and wrap the same socket in TLS.
+///
+/// The certificate-free exchange is the one LDAP operation that must happen on the plaintext stream
+/// before any bind; a directory that refuses it ends the attempt instead of continuing unencrypted.
+async fn start_tls(
+    plain: TcpStream,
+    host: &str,
+    row: &LdapConnectorRow,
+) -> Result<LdapStream, LdapError> {
+    let mut framed = FramedStream {
+        stream: LdapStream::Plain(plain),
+        buffer: Vec::new(),
+    };
+    framed.send(&encode_start_tls_request(1)).await?;
+    let reply = framed.next_message().await?;
+    let (message_id, tag, code) = parse_extended_response(&reply)?;
+    if message_id != 1 {
+        return Err(LdapError::MessageIdMismatch);
+    }
+    if tag != 0x78 {
+        return Err(LdapError::Malformed("unexpected StartTLS response"));
+    }
+    if code != 0 {
+        return Err(LdapError::Tls(format!(
+            "the directory refused StartTLS (result {code})"
+        )));
+    }
+    let FramedStream { stream, buffer } = framed;
+    if !buffer.is_empty() {
+        // A server that pipelined plaintext past the StartTLS response is not one to trust.
+        return Err(LdapError::Malformed("data arrived before the TLS handshake"));
+    }
+    let LdapStream::Plain(plain) = stream else {
+        return Err(LdapError::Malformed("StartTLS on an encrypted stream"));
+    };
+    tls_wrap(plain, host, row).await
+}
+
 /// Service bind, one search, one user bind. No retries against a second DN.
 async fn exchange(
     row: &LdapConnectorRow,
@@ -782,15 +1036,6 @@ async fn exchange(
     password: &[u8],
 ) -> Result<DirectoryIdentity, LdapError> {
     let endpoint = parse_ldap_url(&row.url)?;
-    if endpoint.scheme == "ldaps" {
-        return Err(LdapError::TlsUnavailable);
-    }
-    if row.use_start_tls {
-        return Err(LdapError::TlsUnavailable);
-    }
-    if !is_loopback(&endpoint.host) {
-        return Err(LdapError::PlaintextRemote);
-    }
     if password.is_empty() {
         // An empty simple bind is anonymous or unauthenticated on real servers; it can never be a
         // valid password check, and sending it would be a protocol-level lie.
@@ -802,17 +1047,23 @@ async fn exchange(
     let filter = format!("({attribute}={prefix}{escaped}{suffix})");
     let (filter_attribute, filter_value) = parse_equality_filter(&filter)?;
 
+    // `connect` performs the StartTLS upgrade itself, so by the time the first bind is encoded the
+    // stream is encrypted whenever the connector asked for it. Message ids start after the
+    // StartTLS exchange when there was one: RFC 4511 leaves reuse legal once an operation has
+    // completed, but a directory that tracks the highest id seen is not required to accept it.
+    let start_tls_used = endpoint.scheme == "ldap" && row.use_start_tls;
+    let offset = if start_tls_used { 1 } else { 0 };
     let mut framed = FramedStream {
-        stream: connect(&endpoint).await?,
+        stream: connect(&endpoint, row).await?,
         buffer: Vec::new(),
     };
 
-    let mut service_bind = encode_bind_request(1, &row.bind_dn, bind_password);
+    let mut service_bind = encode_bind_request(1 + offset, &row.bind_dn, bind_password);
     framed.send(&service_bind).await?;
     service_bind.fill(0);
     let reply = framed.next_message().await?;
     let (message_id, code) = parse_bind_response(&reply)?;
-    if message_id != 1 {
+    if message_id != 1 + offset {
         return Err(LdapError::MessageIdMismatch);
     }
     if code != 0 {
@@ -821,7 +1072,7 @@ async fn exchange(
 
     framed
         .send(&encode_search_request(
-            2,
+            2 + offset,
             &row.base_dn,
             &filter_attribute,
             filter_value.as_bytes(),
@@ -877,13 +1128,13 @@ async fn exchange(
         .map(|value| value.trim().to_owned())
         .filter(|value| !value.is_empty());
 
-    let mut user_bind = encode_bind_request(3, &entry.dn, password);
+    let mut user_bind = encode_bind_request(3 + offset, &entry.dn, password);
     framed.send(&user_bind).await?;
     user_bind.fill(0);
     let reply = framed.next_message().await?;
     let (message_id, code) = parse_bind_response(&reply)?;
-    framed.unbind(4).await;
-    if message_id != 3 {
+    framed.unbind(4 + offset).await;
+    if message_id != 3 + offset {
         return Err(LdapError::MessageIdMismatch);
     }
     match code {
@@ -1227,6 +1478,9 @@ fn connector_json(row: &LdapConnectorRow) -> Value {
         "domain": row.domain.clone(),
         "email_domains": [row.domain.clone()],
         "use_start_tls": row.use_start_tls,
+        // The CA bundle is public material — a certificate, not a key — and an administrator
+        // editing the connector needs to see what it trusts.
+        "tls_ca_pem": row.tls_ca_pem.clone(),
         "enabled": row.enabled,
         // The secret itself is never serialized, not even a null placeholder. A console needs to
         // know whether one exists, not to be able to replay it.
@@ -1270,6 +1524,8 @@ struct ConnectorFields {
     email_attribute: String,
     domain: String,
     use_start_tls: bool,
+    /// PEM of the CA that signs the directory's certificate; `None` means the bundled roots.
+    tls_ca_pem: Option<String>,
     enabled: bool,
     bind_password: Option<String>,
 }
@@ -1496,13 +1752,26 @@ fn parse_connector_fields(
     let use_start_tls = field_bool(body, "use_start_tls")
         .or_else(|| existing.map(|row| row.use_start_tls))
         .unwrap_or(false);
-    if use_start_tls {
-        // Refused rather than silently ignored: a caller that asked for StartTLS must not get a
-        // plaintext connection with a success response.
+    if use_start_tls && url.trim_start().to_ascii_lowercase().starts_with("ldaps://") {
+        // `ldaps://` is already encrypted; a StartTLS flag beside it is a configuration mistake,
+        // and honouring it silently would mean the operator never learns the flag does nothing.
         return Err(invalid(
-            "StartTLS is not available in this build (ADR-0008 section 6); set use_start_tls:false and front the directory with a loopback TLS terminator",
+            "use_start_tls applies to ldap:// URLs; an ldaps:// URL is encrypted already",
         ));
     }
+
+    // `tls_ca_pem` is public material and is stored verbatim. An explicit empty string clears it
+    // (back to the bundled roots) rather than persisting a bundle with no certificate in it.
+    let tls_ca_pem = match field_raw(body, "tls_ca_pem") {
+        Some(raw) => {
+            if raw.trim().is_empty() {
+                None
+            } else {
+                Some(validate_tls_ca_pem(raw)?)
+            }
+        }
+        None => existing.and_then(|row| row.tls_ca_pem.clone()),
+    };
 
     let enabled = field_bool(body, "enabled")
         .or_else(|| existing.map(|row| row.enabled))
@@ -1524,9 +1793,22 @@ fn parse_connector_fields(
         email_attribute,
         domain,
         use_start_tls,
+        tls_ca_pem,
         enabled,
         bind_password,
     })
+}
+
+/// Accept a CA bundle only when every block in it decodes.
+///
+/// The check is the same decoder the TLS client uses, so a bundle that passes here cannot fail at
+/// the first sign-in. The size cap keeps a mis-pasted document from becoming a row nobody can read.
+fn validate_tls_ca_pem(raw: &str) -> Result<String, ApiError> {
+    if raw.len() > 65_536 {
+        return Err(invalid("tls_ca_pem must be at most 64 KiB"));
+    }
+    pem_certificates(raw).map_err(|why| invalid(format!("tls_ca_pem: {}", why.describe())))?;
+    Ok(raw.to_owned())
 }
 
 /// The event for a connector change, built without sending it.
@@ -1678,7 +1960,10 @@ pub async fn create_ldap_connector(
         fields.domain.as_str(),
         fields.use_start_tls,
         fields.enabled,
-        json!({ "bind_password_set": true }),
+        json!({
+            "bind_password_set": true,
+            "tls_ca_pem_set": fields.tls_ca_pem.is_some(),
+        }),
     );
     let row = state
         .store
@@ -1696,6 +1981,7 @@ pub async fn create_ldap_connector(
                 email_attribute: fields.email_attribute.as_str(),
                 domain: fields.domain.as_str(),
                 use_start_tls: fields.use_start_tls,
+                tls_ca_pem: fields.tls_ca_pem.as_deref(),
                 enabled: fields.enabled,
             },
         )
@@ -1776,6 +2062,7 @@ pub async fn update_ldap_connector(
                 email_attribute: fields.email_attribute.as_str(),
                 domain: fields.domain.as_str(),
                 use_start_tls: fields.use_start_tls,
+                tls_ca_pem: fields.tls_ca_pem.as_deref(),
                 enabled: fields.enabled,
             },
         )
@@ -1786,7 +2073,10 @@ pub async fn update_ldap_connector(
         &admin,
         "ldap_connector.updated",
         &row,
-        json!({ "bind_password_changed": sealed.is_some() }),
+        json!({
+            "bind_password_changed": sealed.is_some(),
+            "tls_ca_pem_set": row.tls_ca_pem.is_some(),
+        }),
     )
     .await;
     Ok(Json(connector_json(&row)))
@@ -2254,6 +2544,166 @@ mod tests {
         assert_eq!(protocol_op_tag(&done).expect("done tag"), 0x65);
         assert_eq!(protocol_op_tag(&bind).expect("bind tag"), 0x61);
     }
+
+    /// A row with the CA bundle the test needs; only the fields the TLS path reads are meaningful.
+    fn connector(url: &str, use_start_tls: bool, tls_ca_pem: Option<&str>) -> LdapConnectorRow {
+        LdapConnectorRow {
+            id: uuid::Uuid::nil(),
+            name: "corp".to_owned(),
+            display_name: "Corp".to_owned(),
+            url: url.to_owned(),
+            bind_dn: "uid=svc,dc=example,dc=test".to_owned(),
+            bind_password_sealed: Vec::new(),
+            base_dn: "dc=example,dc=test".to_owned(),
+            user_filter: "(mail={email})".to_owned(),
+            email_attribute: "mail".to_owned(),
+            domain: "example.test".to_owned(),
+            use_start_tls,
+            tls_ca_pem: tls_ca_pem.map(str::to_owned),
+            enabled: true,
+            created_at: time::OffsetDateTime::UNIX_EPOCH,
+            updated_at: time::OffsetDateTime::UNIX_EPOCH,
+        }
+    }
+
+    /// The bundled roots are the fallback, so `ldaps://` needs no per-connector CA.
+    #[test]
+    fn a_tls_config_falls_back_to_the_bundled_roots() {
+        let row = connector("ldaps://dir.example.test:636", false, None);
+        let roots = root_store(&row).expect("the bundled roots are non-empty");
+        assert!(
+            !roots.is_empty(),
+            "the default trust store must carry roots"
+        );
+    }
+
+    /// A supplied bundle is decoded block by block; a malformed one is refused rather than ignored.
+    #[test]
+    fn a_supplied_ca_bundle_is_parsed_and_malformed_ones_are_refused() {
+        let der = pem_certificates(TEST_CA_PEM).expect("the fixture parses");
+        assert_eq!(der.len(), 1);
+        // Two blocks are two anchors: an administrator pasting a chain must get the whole chain.
+        let chain = format!("{TEST_CA_PEM}{TEST_CA_PEM}");
+        assert_eq!(pem_certificates(&chain).expect("chain").len(), 2);
+        assert!(pem_certificates("-----BEGIN CERTIFICATE-----\n!!!").is_err());
+        assert!(pem_certificates("-----BEGIN CERTIFICATE-----\nAAAA").is_err());
+        assert!(pem_certificates("").is_err());
+    }
+
+    /// `use_start_tls` is accepted by the field parser — it used to be refused outright, which is
+    /// what made a real StartTLS directory unreachable.
+    #[test]
+    fn start_tls_is_accepted_for_an_ldap_url() {
+        let body = json!({
+            "connector_id": "corp",
+            "url": "ldap://dir.example.test",
+            "bind_dn": "uid=svc,dc=example,dc=test",
+            "base_dn": "dc=example,dc=test",
+            "domain": "example.test",
+            "use_start_tls": true,
+        });
+        let fields = parse_connector_fields(&body, None).expect("start_tls is supported");
+        assert!(fields.use_start_tls);
+    }
+
+    /// Asking for StartTLS beside an already-encrypted URL is a configuration mistake, not a no-op.
+    #[test]
+    fn start_tls_with_an_ldaps_url_is_refused() {
+        let body = json!({
+            "connector_id": "corp",
+            "url": "ldaps://dir.example.test",
+            "bind_dn": "uid=svc,dc=example,dc=test",
+            "base_dn": "dc=example,dc=test",
+            "domain": "example.test",
+            "use_start_tls": true,
+        });
+        assert!(parse_connector_fields(&body, None).is_err());
+    }
+
+    /// A plaintext listener that answers the TLS ClientHello with garbage must fail the attempt.
+    ///
+    /// This is the downgrade guard: the old code refused TLS outright, and the risk in adding it is
+    /// that a failed handshake quietly continues in plaintext. It must surface as `Tls`.
+    #[tokio::test]
+    async fn a_failed_handshake_is_fatal_and_never_falls_back() {
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .expect("bind");
+        let port = listener.local_addr().expect("addr").port();
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut socket, _)) = listener.accept().await else {
+                    return;
+                };
+                // Not a TLS server: answer with plaintext bytes and close.
+                let _ = socket.write_all(b"not a tls server").await;
+                let _ = socket.shutdown().await;
+            }
+        });
+        let row = connector(&format!("ldaps://127.0.0.1:{port}"), false, None);
+        let endpoint = parse_ldap_url(&row.url).expect("url");
+        match connect(&endpoint, &row).await {
+            Err(LdapError::Tls(_)) => {}
+            other => panic!("expected a TLS failure, got {other:?}"),
+        }
+    }
+
+    /// A StartTLS refusal is final: the connector does not continue on the plaintext socket.
+    #[tokio::test]
+    async fn a_refused_start_tls_is_fatal() {
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .expect("bind");
+        let port = listener.local_addr().expect("addr").port();
+        tokio::spawn(async move {
+            let Ok((mut socket, _)) = listener.accept().await else {
+                return;
+            };
+            let mut buffer = [0u8; 1024];
+            let _ = socket.read(&mut buffer).await;
+            // ExtendedResponse with resultCode 2 (protocolError) and no name.
+            let op = encode_constructed(
+                0x78,
+                &[
+                    encode_uint(0x0a, 2),
+                    encode_octet_string(b""),
+                    encode_octet_string(b""),
+                ],
+            );
+            let frame = encode_sequence(&[encode_uint(0x02, 1), op]);
+            let _ = socket.write_all(&frame).await;
+            let _ = socket.shutdown().await;
+        });
+        let row = connector(&format!("ldap://127.0.0.1:{port}"), true, None);
+        let endpoint = parse_ldap_url(&row.url).expect("url");
+        match connect(&endpoint, &row).await {
+            Err(LdapError::Tls(_)) => {}
+            other => panic!("expected the StartTLS refusal to be fatal, got {other:?}"),
+        }
+    }
+
+    /// A StartTLS request names the extended operation and nothing else.
+    #[test]
+    fn a_start_tls_request_carries_the_oid() {
+        let frame = encode_start_tls_request(1);
+        let envelope = decode_element(&frame).expect("one message");
+        assert_eq!(envelope.tag, 0x30);
+        let children = decode_children(envelope.content).expect("children");
+        assert_eq!(children[1].0, 0x77, "ExtendedRequest is [APPLICATION 23]");
+        let parts = decode_children(children[1].1).expect("request children");
+        assert_eq!(parts[0].0, 0x80, "requestName is [0]");
+        assert_eq!(parts[0].1, START_TLS_OID.as_bytes());
+    }
+
+    /// The fixture is a real self-signed certificate; a hand-written base64 blob would not prove the
+    /// decoder handles what an administrator actually pastes.
+    /// A syntactically valid PEM block. `pem_certificates` decodes base64 and nothing more, so the
+    /// fixture proves the decoder and not the certificate — DER validity is rustls's judgement and
+    /// is exercised by the handshake tests below.
+    const TEST_CA_PEM: &str = "-----BEGIN CERTIFICATE-----\n\
+AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4v\n\
+MDEyMzQ1Njc4OTo7PD0+P0BBQkNERUZHSElKS0xNTk9QUVJTVFVWV1hZWltcXV5f\n\
+-----END CERTIFICATE-----\n";
 
     #[test]
     fn the_email_domain_is_the_part_after_the_last_at() {

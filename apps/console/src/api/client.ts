@@ -18,7 +18,14 @@ import type {
   AuditIntegrity,
   AuditPage,
   Client,
+  ClientAccessRuleInput,
+  ClientAccessRuleList,
   ClientSecret,
+  CreateGroupRequest,
+  CreateMcpServerRequest,
+  Group,
+  McpServer,
+  McpServerRequest,
   Connector,
   CreateAccountRequest,
   CreateAgentRequest,
@@ -237,6 +244,93 @@ export const httpApi: MonacaApi = {
 
   deleteClient(clientId: string): Promise<void> {
     return request<void>(`/clients/${encodeURIComponent(clientId)}`, { method: "DELETE" });
+  },
+
+  listClientAccessRules(clientId: string): Promise<ClientAccessRuleList> {
+    return request<ClientAccessRuleList>(
+      `/clients/${encodeURIComponent(clientId)}/access-rules`,
+    );
+  },
+
+  replaceClientAccessRules(
+    clientId: string,
+    rules: ClientAccessRuleInput[],
+  ): Promise<ClientAccessRuleList> {
+    return request<ClientAccessRuleList>(
+      `/clients/${encodeURIComponent(clientId)}/access-rules`,
+      { method: "PUT", body: JSON.stringify({ rules }) },
+    );
+  },
+
+  listGroups(org: string): Promise<Page<Group>> {
+    return request<Page<Group>>(`/orgs/${encodeURIComponent(org)}/groups`);
+  },
+
+  createGroup(org: string, body: CreateGroupRequest): Promise<Group> {
+    return request<Group>(`/orgs/${encodeURIComponent(org)}/groups`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+  },
+
+  deleteGroup(org: string, groupId: string): Promise<void> {
+    return request<void>(
+      `/orgs/${encodeURIComponent(org)}/groups/${encodeURIComponent(groupId)}`,
+      { method: "DELETE" },
+    );
+  },
+
+  listGroupMembers(org: string, groupId: string): Promise<Page<string>> {
+    return request<Page<string>>(
+      `/orgs/${encodeURIComponent(org)}/groups/${encodeURIComponent(groupId)}/members`,
+    );
+  },
+
+  addGroupMember(org: string, groupId: string, accountId: string): Promise<void> {
+    return request<void>(
+      `/orgs/${encodeURIComponent(org)}/groups/${encodeURIComponent(groupId)}/members/${encodeURIComponent(accountId)}`,
+      { method: "PUT" },
+    );
+  },
+
+  removeGroupMember(org: string, groupId: string, accountId: string): Promise<void> {
+    return request<void>(
+      `/orgs/${encodeURIComponent(org)}/groups/${encodeURIComponent(groupId)}/members/${encodeURIComponent(accountId)}`,
+      { method: "DELETE" },
+    );
+  },
+
+  bindGroupRole(org: string, groupId: string, roleId: string): Promise<void> {
+    return request<void>(
+      `/orgs/${encodeURIComponent(org)}/groups/${encodeURIComponent(groupId)}/roles/${encodeURIComponent(roleId)}`,
+      { method: "PUT" },
+    );
+  },
+
+  unbindGroupRole(org: string, groupId: string, roleId: string): Promise<void> {
+    return request<void>(
+      `/orgs/${encodeURIComponent(org)}/groups/${encodeURIComponent(groupId)}/roles/${encodeURIComponent(roleId)}`,
+      { method: "DELETE" },
+    );
+  },
+
+  listMcpServers(): Promise<Page<McpServer>> {
+    return request<Page<McpServer>>("/mcp-servers");
+  },
+
+  createMcpServer(body: CreateMcpServerRequest): Promise<McpServer> {
+    return request<McpServer>("/mcp-servers", { method: "POST", body: JSON.stringify(body) });
+  },
+
+  updateMcpServer(name: string, body: McpServerRequest): Promise<McpServer> {
+    return request<McpServer>(`/mcp-servers/${encodeURIComponent(name)}`, {
+      method: "PATCH",
+      body: JSON.stringify(body),
+    });
+  },
+
+  deleteMcpServer(name: string): Promise<void> {
+    return request<void>(`/mcp-servers/${encodeURIComponent(name)}`, { method: "DELETE" });
   },
 
   listResources(): Promise<Page<ApiResource>> {

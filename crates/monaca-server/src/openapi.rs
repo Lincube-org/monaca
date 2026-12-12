@@ -19,6 +19,7 @@
 use std::path::Path;
 
 use anyhow::Context as _;
+use serde_json::json;
 
 use crate::cli::{OpenapiArgs, OpenapiTarget};
 
@@ -143,6 +144,17 @@ pub const M0_ACTIONS: &[&str] = &[
     "ldap_connector.created",
     "ldap_connector.deleted",
     "ldap_connector.updated",
+    // R2 password lifecycle: an administrator reset a password and forced a change.
+    "account.password_reset",
+    // Application access control: the allowlist that decides who may use a client changed.
+    "client.access_rules_updated",
+    // MCP data plane. The registry lifecycle plus the completion mark the proxy appends. `tool.
+    // invoked`/`tool.denied` already exist for the governed agent-tool path; the proxy reuses them
+    // because the question it answers — did this principal reach this tool — is the same one.
+    "mcp_server.created",
+    "mcp_server.updated",
+    "mcp_server.deleted",
+    "tool.completed",
 ];
 
 /// The `subject.type` values §8.1 allows.
@@ -160,6 +172,121 @@ const SUBJECT_TYPES: &[&str] = &[
 
 /// The `decision` values §8.1 allows.
 const DECISIONS: &[&str] = &["allow", "deny", "info"];
+
+/// Schemas the overlay documents by name, written out rather than derived.
+///
+/// The derive covers every handler annotated with `#[utoipa::path]`; this covers the shapes that
+/// live in a `serde_json::Value`-returning handler (the access-rule list, the MCP Token Vault's
+/// reply, the SCIM resources) and the two sign-in-experience documents, whose writable and readable
+/// halves are deliberately different types. Names must match `routes::RESPONSE_SCHEMAS`.
+pub fn inline_schemas() -> serde_json::Map<String, serde_json::Value> {
+    let mut out = serde_json::Map::new();
+
+    out.insert("SignInExperienceView".to_owned(), json!({
+        "type": "object",
+        "description": "The tenant's sign-in policy as the public page reads it. `password_history_depth` is included because it is a policy an operator publishes, not an oracle: it says how many past passwords are refused, never which.",
+        "properties": {
+            "password_min_length": { "type": "integer", "minimum": 8, "maximum": 128 },
+            "password_min_character_types": { "type": "integer", "minimum": 1, "maximum": 4 },
+            "password_reject_breached": { "type": "boolean" },
+            "password_reject_user_info": { "type": "boolean" },
+            "password_expiry_days": { "type": "integer", "minimum": 0, "description": "0 never expires." },
+            "password_history_depth": { "type": "integer", "minimum": 0, "maximum": 24 },
+            "sign_up_enabled": { "type": "boolean" },
+            "social_sign_in_enabled": { "type": "boolean" },
+            "passkey_enabled": { "type": "boolean" },
+            "totp_enabled": { "type": "boolean" },
+            "identifiers": { "type": "array", "items": { "type": "string" } },
+        },
+    }));
+
+    out.insert("SignInExperiencePatch".to_owned(), json!({
+        "type": "object",
+        "description": "A partial update. Omitted fields keep their stored value; the fields that are not listed here are not writable.",
+        "properties": {
+            "password_min_length": { "type": "integer", "minimum": 8, "maximum": 128 },
+            "password_min_character_types": { "type": "integer", "minimum": 1, "maximum": 4 },
+            "password_reject_breached": { "type": "boolean" },
+            "password_reject_user_info": { "type": "boolean" },
+            "password_expiry_days": { "type": "integer", "minimum": 0, "maximum": 3650 },
+            "password_history_depth": { "type": "integer", "minimum": 0, "maximum": 24 },
+        },
+    }));
+
+    out.insert("ClientAccessRuleList".to_owned(), json!({
+        "type": "object",
+        "description": "The client's allowlist. An empty list means every active account of the tenant may use the application; a non-empty list means only a matching account, tenant role, org, org role or group may.",
+        "required": ["items"],
+        "properties": {
+            "items": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "required": ["id", "kind"],
+                    "properties": {
+                        "id": { "type": "string", "description": "`car_` typed id." },
+                        "kind": {
+                            "type": "string",
+                            "enum": ["account", "role", "org", "org_role", "group"],
+                        },
+                        "account_id": { "type": ["string", "null"], "description": "`acc_` typed id." },
+                        "role_id": { "type": ["string", "null"], "description": "`rol_` typed id." },
+                        "org_id": { "type": ["string", "null"], "description": "`org_` typed id." },
+                        "group_id": { "type": ["string", "null"], "description": "`grp_` typed id." },
+                    },
+                },
+            },
+        },
+    }));
+
+    out.insert("McpTokenView".to_owned(), json!({
+        "type": "object",
+        "description": "The Token Vault's reply when the caller asked for JSON instead of a redirect. Never carries the token itself.",
+        "required": ["server", "connected"],
+        "properties": {
+            "server": { "type": "string" },
+            "connected": { "type": "boolean" },
+            "scopes": { "type": "array", "items": { "type": "string" } },
+            "expires_at": { "type": ["string", "null"], "format": "date-time" },
+        },
+    }));
+
+    out.insert("ScimUser".to_owned(), json!({
+        "type": "object",
+        "description": "RFC 7643 §4.1 resource. `externalId` is unique per tenant and is written through `PATCH` or `PUT`.",
+        "required": ["schemas", "id", "userName", "active"],
+        "properties": {
+            "schemas": { "type": "array", "items": { "type": "string" } },
+            "id": { "type": "string" },
+            "externalId": { "type": ["string", "null"] },
+            "userName": { "type": "string" },
+            "name": {
+                "type": "object",
+                "properties": { "formatted": { "type": "string" } },
+            },
+            "displayName": { "type": "string" },
+            "active": { "type": "boolean" },
+            "emails": { "type": "array", "items": { "type": "object" } },
+            "meta": { "type": "object" },
+        },
+    }));
+
+    out.insert("ScimGroup".to_owned(), json!({
+        "type": "object",
+        "description": "RFC 7643 §4.2 resource. `members` is the org's group membership, and a member must be an active member of the org.",
+        "required": ["schemas", "id", "displayName"],
+        "properties": {
+            "schemas": { "type": "array", "items": { "type": "string" } },
+            "id": { "type": "string" },
+            "externalId": { "type": ["string", "null"] },
+            "displayName": { "type": "string" },
+            "members": { "type": "array", "items": { "type": "object" } },
+            "meta": { "type": "object" },
+        },
+    }));
+
+    out
+}
 
 /// Run the `openapi` subcommand.
 pub fn run(args: OpenapiArgs) -> anyhow::Result<()> {
@@ -275,7 +402,7 @@ mod tests {
     #[test]
     fn the_action_list_matches_the_contract() {
         // §8.1's fixed M0 set, spelled out — adding one is a contract change.
-        assert_eq!(M0_ACTIONS.len(), 109);
+        assert_eq!(M0_ACTIONS.len(), 115);
         for action in [
             "account.created",
             "account.updated",

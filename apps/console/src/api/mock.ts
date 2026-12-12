@@ -78,6 +78,14 @@ import type {
   Branding,
   BrandingPatch,
   Client,
+  ClientAccessRule,
+  CreateGroupRequest,
+  CreateMcpServerRequest,
+  Group,
+  McpServer,
+  McpServerRequest,
+  ClientAccessRuleInput,
+  ClientAccessRuleList,
   ClientSecret,
   Connector,
   CreateAccountRequest,
@@ -171,6 +179,21 @@ class MockStore {
    * a rotation replaces the secret, and the previous value stops being valid.
    */
   private clientSecrets = new Map<string, string>();
+  /**
+   * Allowlists by client row id (R3). Absent key and empty array both mean "no restriction", which
+   * is the server's rule too: only a non-empty set narrows who may use the application.
+   */
+  private clientAccessRules = new Map<string, ClientAccessRule[]>();
+  /**
+   * Groups per organisation slug. Membership lives in the org schema on the server, so the mock
+   * keys it the same way rather than inventing a tenant-wide namespace.
+   */
+  private groupsByOrg = new Map<string, Group[]>();
+  private groupMembers = new Map<string, string[]>();
+  private groupRoles = new Map<string, string[]>();
+  /** The MCP registry; secrets live beside it so a read can report presence only (R3). */
+  private mcpServers: McpServer[] = [];
+  private mcpSecrets = new Map<string, { headers?: string; clientSecret?: string }>();
   private resources: ApiResource[] = seedResources();
   private connectors: Connector[] = seedConnectors();
   private ssoConnectors: SsoConnector[] = seedSsoConnectors();
@@ -755,6 +778,72 @@ class MockStore {
     return { client_id: client.client_id, client_secret: secret };
   }
 
+  async listClientAccessRules(clientId: string): Promise<ClientAccessRuleList> {
+    const client = this.clients.find(
+      (candidate) => candidate.id === clientId || candidate.client_id === clientId,
+    );
+    if (!client) {
+      throw new ApiError(`client ${clientId} not found`, { status: 404, code: "MONACA_NOT_FOUND" });
+    }
+    return {
+      items: (this.clientAccessRules.get(client.id) ?? []).map((rule) => ({ ...rule })),
+    };
+  }
+
+  async replaceClientAccessRules(
+    clientId: string,
+    rules: ClientAccessRuleInput[],
+  ): Promise<ClientAccessRuleList> {
+    const client = this.clients.find(
+      (candidate) => candidate.id === clientId || candidate.client_id === clientId,
+    );
+    if (!client) {
+      throw new ApiError(`client ${clientId} not found`, { status: 404, code: "MONACA_NOT_FOUND" });
+    }
+    const kinds = new Set(["account", "role", "org", "org_role", "group"]);
+    for (const rule of rules) {
+      if (!kinds.has(rule.kind)) {
+        throw new ApiError("kind must be account, role, org, org_role or group", {
+          status: 400,
+          code: "MONACA_INVALID_REQUEST",
+        });
+      }
+      const wants: Record<string, (keyof ClientAccessRuleInput)[]> = {
+        account: ["account_id"],
+        role: ["role_id"],
+        org: ["org_id"],
+        org_role: ["org_id", "role_id"],
+        group: ["org_id", "group_id"],
+      };
+      const named = (["account_id", "role_id", "org_id", "group_id"] as const).filter(
+        (key) => rule[key] !== undefined && rule[key] !== "",
+      );
+      const expected = wants[rule.kind] ?? [];
+      if (
+        named.length !== expected.length ||
+        named.some((key) => !expected.includes(key))
+      ) {
+        throw new ApiError(
+          "the rule names the wrong ids for its kind",
+          { status: 400, code: "MONACA_INVALID_REQUEST" },
+        );
+      }
+    }
+    const stored = rules.map((rule) => ({ id: newId("car"), ...rule }));
+    this.clientAccessRules.set(client.id, stored);
+
+    await this.append({
+      action: "client.access_rules_updated",
+      actor: this.session().account_id,
+      subjectType: "tenant",
+      subjectId: TENANT,
+      decision: "info",
+      payload: { client_id: client.client_id, rules: stored.length },
+    });
+
+    return { items: stored.map((rule) => ({ ...rule })) };
+  }
+
   async deleteClient(clientId: string): Promise<void> {
     const index = this.clients.findIndex(
       (candidate) => candidate.id === clientId || candidate.client_id === clientId,
@@ -775,6 +864,285 @@ class MockStore {
       decision: "info",
       payload: { client_id: client.client_id },
     });
+  }
+
+  private requireGroup(org: string, groupId: string): Group {
+    const groups = this.groupsByOrg.get(org) ?? [];
+    const group = groups.find(
+      (candidate) => candidate.id === groupId || candidate.name === groupId,
+    );
+    if (!group) {
+      throw new ApiError(`group ${groupId} not found`, {
+        status: 404,
+        code: "MONACA_NOT_FOUND",
+      });
+    }
+    return group;
+  }
+
+  listGroups(org: string): Page<Group> {
+    return { items: (this.groupsByOrg.get(org) ?? []).map((group) => ({ ...group })), next: null };
+  }
+
+  async createGroup(org: string, body: CreateGroupRequest): Promise<Group> {
+    const name = body.name.trim();
+    if (name.length === 0 || [...name].length > 80) {
+      throw new ApiError("group name must be 1-80 characters", {
+        status: 400,
+        code: "MONACA_INVALID_REQUEST",
+      });
+    }
+    const groups = this.groupsByOrg.get(org) ?? [];
+    if (groups.some((group) => group.name === name)) {
+      throw new ApiError(`group ${name} already exists`, {
+        status: 409,
+        code: "MONACA_GROUP_EXISTS",
+      });
+    }
+    const group: Group = {
+      id: newId("grp"),
+      name,
+      display_name: (body.display_name ?? "").trim(),
+      created_at: new Date().toISOString(),
+    };
+    this.groupsByOrg.set(org, [...groups, group]);
+    await this.append({
+      action: "group.created",
+      actor: this.session().account_id,
+      subjectType: "tenant",
+      subjectId: TENANT,
+      decision: "info",
+      payload: { org, group_id: group.id, name: group.name },
+    });
+    return { ...group };
+  }
+
+  async deleteGroup(org: string, groupId: string): Promise<void> {
+    const group = this.requireGroup(org, groupId);
+    this.groupsByOrg.set(
+      org,
+      (this.groupsByOrg.get(org) ?? []).filter((candidate) => candidate.id !== group.id),
+    );
+    this.groupMembers.delete(group.id);
+    this.groupRoles.delete(group.id);
+    await this.append({
+      action: "group.deleted",
+      actor: this.session().account_id,
+      subjectType: "tenant",
+      subjectId: TENANT,
+      decision: "info",
+      payload: { org, group_id: group.id },
+    });
+  }
+
+  listGroupMembers(org: string, groupId: string): Page<string> {
+    const group = this.requireGroup(org, groupId);
+    return { items: [...(this.groupMembers.get(group.id) ?? [])], next: null };
+  }
+
+  async addGroupMember(org: string, groupId: string, accountId: string): Promise<void> {
+    const group = this.requireGroup(org, groupId);
+    if (!this.accounts.some((account) => account.id === accountId || account.email === accountId)) {
+      throw new ApiError(`account ${accountId} not found`, {
+        status: 404,
+        code: "MONACA_NOT_FOUND",
+      });
+    }
+    const members = this.groupMembers.get(group.id) ?? [];
+    if (!members.includes(accountId)) {
+      this.groupMembers.set(group.id, [...members, accountId]);
+    }
+    await this.append({
+      action: "group.member.added",
+      actor: this.session().account_id,
+      subjectType: "account",
+      subjectId: accountId,
+      decision: "info",
+      payload: { org, group_id: group.id },
+    });
+  }
+
+  async removeGroupMember(org: string, groupId: string, accountId: string): Promise<void> {
+    const group = this.requireGroup(org, groupId);
+    this.groupMembers.set(
+      group.id,
+      (this.groupMembers.get(group.id) ?? []).filter((member) => member !== accountId),
+    );
+    await this.append({
+      action: "group.member.removed",
+      actor: this.session().account_id,
+      subjectType: "account",
+      subjectId: accountId,
+      decision: "info",
+      payload: { org, group_id: group.id },
+    });
+  }
+
+  async bindGroupRole(org: string, groupId: string, roleId: string): Promise<void> {
+    const group = this.requireGroup(org, groupId);
+    const roles = this.groupRoles.get(group.id) ?? [];
+    if (!roles.includes(roleId)) this.groupRoles.set(group.id, [...roles, roleId]);
+    await this.append({
+      action: "group.role.bound",
+      actor: this.session().account_id,
+      subjectType: "tenant",
+      subjectId: TENANT,
+      decision: "info",
+      payload: { org, group_id: group.id, role_id: roleId },
+    });
+  }
+
+  async unbindGroupRole(org: string, groupId: string, roleId: string): Promise<void> {
+    const group = this.requireGroup(org, groupId);
+    this.groupRoles.set(
+      group.id,
+      (this.groupRoles.get(group.id) ?? []).filter((role) => role !== roleId),
+    );
+    await this.append({
+      action: "group.role.unbound",
+      actor: this.session().account_id,
+      subjectType: "tenant",
+      subjectId: TENANT,
+      decision: "info",
+      payload: { org, group_id: group.id, role_id: roleId },
+    });
+  }
+
+  listMcpServers(): Page<McpServer> {
+    return { items: this.mcpServers.map((row) => ({ ...row })), next: null };
+  }
+
+  async createMcpServer(body: CreateMcpServerRequest): Promise<McpServer> {
+    const name = body.name.trim();
+    if (!/^[a-z][a-z0-9-]{0,39}$/.test(name)) {
+      throw new ApiError(
+        "name must be 1-40 characters of lowercase letters, digits or hyphens, starting with a letter",
+        { status: 400, code: "MONACA_INVALID_REQUEST" },
+      );
+    }
+    if (this.mcpServers.some((row) => row.name === name)) {
+      throw new ApiError(`an MCP server named ${name} exists`, {
+        status: 400,
+        code: "MONACA_INVALID_REQUEST",
+      });
+    }
+    const row = this.writeMcpServer(name, body, null);
+    this.mcpServers = [...this.mcpServers, row];
+    await this.append({
+      action: "mcp_server.created",
+      actor: this.session().account_id,
+      subjectType: "tenant",
+      subjectId: TENANT,
+      decision: "info",
+      payload: { name: row.name, upstream_auth: row.upstream_auth },
+    });
+    return { ...row };
+  }
+
+  async updateMcpServer(name: string, body: McpServerRequest): Promise<McpServer> {
+    const existing = this.mcpServers.find((row) => row.name === name);
+    if (!existing) {
+      throw new ApiError(`mcp server ${name} not found`, {
+        status: 404,
+        code: "MONACA_NOT_FOUND",
+      });
+    }
+    const updated = this.writeMcpServer(name, body, existing);
+    this.mcpServers = this.mcpServers.map((row) => (row.name === name ? updated : row));
+    await this.append({
+      action: "mcp_server.updated",
+      actor: this.session().account_id,
+      subjectType: "tenant",
+      subjectId: TENANT,
+      decision: "info",
+      payload: { name },
+    });
+    return { ...updated };
+  }
+
+  async deleteMcpServer(name: string): Promise<void> {
+    if (!this.mcpServers.some((row) => row.name === name)) {
+      throw new ApiError(`mcp server ${name} not found`, {
+        status: 404,
+        code: "MONACA_NOT_FOUND",
+      });
+    }
+    this.mcpServers = this.mcpServers.filter((row) => row.name !== name);
+    this.mcpSecrets.delete(name);
+    await this.append({
+      action: "mcp_server.deleted",
+      actor: this.session().account_id,
+      subjectType: "tenant",
+      subjectId: TENANT,
+      decision: "info",
+      payload: { name },
+    });
+  }
+
+  /** Merge one write into the row shape, keeping secrets out of the response. */
+  private writeMcpServer(
+    name: string,
+    body: McpServerRequest,
+    existing: McpServer | null,
+  ): McpServer {
+    const now = new Date().toISOString();
+    const secrets = this.mcpSecrets.get(name) ?? {};
+    if (body.static_headers === null) delete secrets.headers;
+    else if (body.static_headers !== undefined) {
+      secrets.headers = JSON.stringify(body.static_headers);
+    }
+    if (body.oauth?.client_secret === "") delete secrets.clientSecret;
+    else if (body.oauth?.client_secret !== undefined) {
+      secrets.clientSecret = body.oauth.client_secret;
+    }
+    this.mcpSecrets.set(name, secrets);
+
+    const upstreamAuth = body.upstream_auth ?? existing?.upstream_auth ?? "none";
+    if (upstreamAuth === "static_header" && secrets.headers === undefined) {
+      throw new ApiError("upstream_auth static_header requires static_headers", {
+        status: 400,
+        code: "MONACA_INVALID_REQUEST",
+      });
+    }
+    const oauth = body.oauth ?? {};
+    const authorization = oauth.authorization_endpoint ?? existing?.oauth_authorization_endpoint ?? null;
+    const token = oauth.token_endpoint ?? existing?.oauth_token_endpoint ?? null;
+    const clientId = oauth.client_id ?? existing?.oauth_client_id ?? null;
+    if (upstreamAuth === "oauth") {
+      if (!authorization || !token || !clientId || secrets.clientSecret === undefined) {
+        throw new ApiError(
+          "upstream_auth oauth requires oauth.authorization_endpoint, oauth.token_endpoint, oauth.client_id and oauth.client_secret",
+          { status: 400, code: "MONACA_INVALID_REQUEST" },
+        );
+      }
+    }
+    const url = body.url ?? existing?.url;
+    if (!url || !/^https?:\/\/\S+$/.test(url)) {
+      throw new ApiError("url must be an absolute http(s) URL", {
+        status: 400,
+        code: "MONACA_INVALID_REQUEST",
+      });
+    }
+
+    return {
+      name,
+      display_name: body.display_name ?? existing?.display_name ?? name,
+      url,
+      transport: body.transport ?? existing?.transport ?? "streamable_http",
+      enabled: body.enabled ?? existing?.enabled ?? true,
+      upstream_auth: upstreamAuth,
+      identity_mode: body.identity_mode ?? existing?.identity_mode ?? "jwt",
+      oauth_scopes: body.oauth_scopes ?? existing?.oauth_scopes ?? [],
+      tool_scopes: body.tool_scopes ?? existing?.tool_scopes ?? {},
+      secret_set: secrets.headers !== undefined,
+      client_secret_set: secrets.clientSecret !== undefined,
+      oauth_authorization_endpoint: authorization,
+      oauth_token_endpoint: token,
+      oauth_client_id: clientId,
+      connect_path: `account/mcp/${name}/authorize`,
+      created_at: existing?.created_at ?? now,
+      updated_at: now,
+    };
   }
 
   listResources(): Page<ApiResource> {
@@ -4122,6 +4490,62 @@ export const mockApi: MonacaApi = {
   async deleteClient(clientId) {
     await delay();
     return store.deleteClient(clientId);
+  },
+  async listClientAccessRules(clientId) {
+    await delay();
+    return store.listClientAccessRules(clientId);
+  },
+  async replaceClientAccessRules(clientId, rules) {
+    await delay();
+    return store.replaceClientAccessRules(clientId, rules);
+  },
+  async listGroups(org) {
+    await delay();
+    return store.listGroups(org);
+  },
+  async createGroup(org, body) {
+    await delay();
+    return store.createGroup(org, body);
+  },
+  async deleteGroup(org, groupId) {
+    await delay();
+    return store.deleteGroup(org, groupId);
+  },
+  async listGroupMembers(org, groupId) {
+    await delay();
+    return store.listGroupMembers(org, groupId);
+  },
+  async addGroupMember(org, groupId, accountId) {
+    await delay();
+    return store.addGroupMember(org, groupId, accountId);
+  },
+  async removeGroupMember(org, groupId, accountId) {
+    await delay();
+    return store.removeGroupMember(org, groupId, accountId);
+  },
+  async bindGroupRole(org, groupId, roleId) {
+    await delay();
+    return store.bindGroupRole(org, groupId, roleId);
+  },
+  async unbindGroupRole(org, groupId, roleId) {
+    await delay();
+    return store.unbindGroupRole(org, groupId, roleId);
+  },
+  async listMcpServers() {
+    await delay();
+    return store.listMcpServers();
+  },
+  async createMcpServer(body) {
+    await delay();
+    return store.createMcpServer(body);
+  },
+  async updateMcpServer(name, body) {
+    await delay();
+    return store.updateMcpServer(name, body);
+  },
+  async deleteMcpServer(name) {
+    await delay();
+    return store.deleteMcpServer(name);
   },
   async listResources() {
     await delay();

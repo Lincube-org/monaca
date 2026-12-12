@@ -30,6 +30,12 @@ const routes: RouteRecordRaw[] = [
     meta: { title: "Applications" },
   },
   {
+    path: "/mcp-servers",
+    name: "mcp-servers",
+    component: () => import("@/pages/McpServersPage.vue"),
+    meta: { title: "MCP servers" },
+  },
+  {
     path: "/resources",
     name: "resources",
     component: () => import("@/pages/ResourcesPage.vue"),
@@ -52,6 +58,12 @@ const routes: RouteRecordRaw[] = [
     name: "members",
     component: () => import("@/pages/MembersPage.vue"),
     meta: { title: "Members" },
+  },
+  {
+    path: "/groups",
+    name: "groups",
+    component: () => import("@/pages/GroupsPage.vue"),
+    meta: { title: "Groups" },
   },
   {
     path: "/roles",

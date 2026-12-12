@@ -93,6 +93,19 @@ export const messages = {
     usePasskey: "Use a passkey instead",
     rememberDevice: "Trust this browser for 30 days",
   },
+  /** The forced password change a paused sign-in demands (R2). */
+  passwordChange: {
+    title: "Choose a new password",
+    note: "The password for {client} has expired or was reset. Pick a new one to continue.",
+    noteFallback: "Your password has expired or was reset. Pick a new one to continue.",
+    newPassword: "New password",
+    confirm: "Repeat the new password",
+    submit: "Save and continue",
+    submitting: "Saving",
+    mismatch: "The two passwords do not match",
+    reused: "This password was used recently. Choose a different one.",
+    required: "Enter a new password",
+  },
   /** The mandatory-policy setup step: the account must enroll an authenticator before signing in. */
   mfaEnroll: {
     title: "Set up two-step verification",

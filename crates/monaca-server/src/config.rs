@@ -46,6 +46,14 @@ pub struct Config {
     pub environment: String,
     /// The hosted sign-in page.
     pub auth_ui_url: String,
+    /// Where the console lives, for the redirects this server performs outside a hosted flow
+    /// (`MONACA_CONSOLE_URL`). The MCP Token Vault returns here after an upstream connect.
+    pub console_url: String,
+    /// Per-request budget for the MCP data plane (`MONACA_MCP_PROXY_TIMEOUT_SECS`, 30).
+    ///
+    /// A tool call is a synchronous round trip an agent is waiting on, so it is bounded: an
+    /// upstream that never answers must not hold the request open indefinitely.
+    pub mcp_proxy_timeout: Duration,
     /// `X-Monaca-Internal-Secret`.
     pub internal_secret: String,
     /// Pinned SHA-256 fingerprints of the internal client certificate (R11-05). Empty keeps the
@@ -287,6 +295,11 @@ impl Config {
             environment: environment.clone(),
             auth_ui_url: env("MONACA_AUTH_UI_URL")
                 .unwrap_or_else(|| "http://localhost:5174".to_owned()),
+            console_url: env("MONACA_CONSOLE_URL")
+                .unwrap_or_else(|| "http://localhost:5173".to_owned())
+                .trim_end_matches('/')
+                .to_owned(),
+            mcp_proxy_timeout: secs("MONACA_MCP_PROXY_TIMEOUT_SECS", 30),
             internal_client_cert_sha256: env("MONACA_INTERNAL_CLIENT_CERT_SHA256")
                 .unwrap_or_default()
                 .split(',')
@@ -664,6 +677,8 @@ mod tests {
             allow_private_outbound: false,
             environment: "dev".into(),
             auth_ui_url: String::new(),
+            console_url: "http://localhost:5173".into(),
+            mcp_proxy_timeout: Duration::from_secs(30),
             internal_secret: DEV_INTERNAL_SECRET.into(),
             internal_client_cert_sha256: Vec::new(),
             access_token_ttl: Duration::from_secs(900),

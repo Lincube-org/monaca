@@ -14,7 +14,8 @@ use uuid::Uuid;
 use crate::{Store, StoreError, TenantRow, q};
 
 const INTERACTION_COLUMNS: &str = "payload, consumed, signed_in_account, session_id, mfa_account, \
-                                   mfa_enrollment, mfa_satisfied, mfa_attempts, expires_at";
+                                   mfa_enrollment, mfa_satisfied, mfa_attempts, \
+                                   password_change_account, expires_at";
 
 /// One `tenant.interactions` row.
 #[derive(Debug, Clone, FromRow)]
@@ -35,6 +36,8 @@ pub struct InteractionRow {
     pub mfa_satisfied: bool,
     /// Wrong second-factor codes tried on this interaction.
     pub mfa_attempts: i32,
+    /// The account parked on a forced password change, if any (R2).
+    pub password_change_account: Option<Uuid>,
     /// When the row stops being usable.
     pub expires_at: OffsetDateTime,
 }
@@ -211,6 +214,44 @@ impl Store {
         Ok(sqlx::query_as::<_, InteractionRow>(q(format!(
             "UPDATE tenant.interactions
              SET mfa_account = NULL, mfa_attempts = 0
+             WHERE id = $1 AND consumed = false AND expires_at > now()
+             RETURNING {INTERACTION_COLUMNS}"
+        )))
+        .bind(id)
+        .fetch_optional(&pool)
+        .await?)
+    }
+
+    /// Park the interaction on a forced password change, keeping the same redemption window.
+    pub async fn interaction_password_change(
+        &self,
+        tenant: &TenantRow,
+        id: &str,
+        account: Uuid,
+    ) -> Result<Option<InteractionRow>, StoreError> {
+        let pool = self.tenant_pool(&tenant.db_name).await?;
+        Ok(sqlx::query_as::<_, InteractionRow>(q(format!(
+            "UPDATE tenant.interactions
+             SET password_change_account = $2
+             WHERE id = $1 AND consumed = false AND expires_at > now()
+             RETURNING {INTERACTION_COLUMNS}"
+        )))
+        .bind(id)
+        .bind(account)
+        .fetch_optional(&pool)
+        .await?)
+    }
+
+    /// Drop the forced-change marker once the password has been replaced.
+    pub async fn interaction_clear_password_change(
+        &self,
+        tenant: &TenantRow,
+        id: &str,
+    ) -> Result<Option<InteractionRow>, StoreError> {
+        let pool = self.tenant_pool(&tenant.db_name).await?;
+        Ok(sqlx::query_as::<_, InteractionRow>(q(format!(
+            "UPDATE tenant.interactions
+             SET password_change_account = NULL
              WHERE id = $1 AND consumed = false AND expires_at > now()
              RETURNING {INTERACTION_COLUMNS}"
         )))

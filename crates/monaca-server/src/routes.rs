@@ -97,11 +97,20 @@ use crate::state::AppState;
         crate::scim::get_schemas,
         crate::scim::create_user,
         crate::scim::list_users,
+        crate::scim::put_user,
         crate::scim::patch_user,
         crate::scim::delete_user,
         crate::scim::list_scim_groups,
         crate::scim::create_scim_group,
+        crate::scim::put_scim_group,
         crate::scim::delete_scim_group,
+        // External MCP registry (R3). The data plane and the Token Vault are `SURFACE`-only: their
+        // bodies are JSON-RPC passthrough and browser redirects, which have no schema to derive.
+        crate::mcp_servers::list_mcp_servers,
+        crate::mcp_servers::create_mcp_server,
+        crate::mcp_servers::get_mcp_server,
+        crate::mcp_servers::update_mcp_server,
+        crate::mcp_servers::delete_mcp_server,
         // Custom account fields (R3-04). Registering the handlers here is what puts them in the
         // generated document, and therefore in the R8-09 coverage measurement.
         crate::custom_fields::list_definitions,
@@ -140,7 +149,10 @@ use crate::state::AppState;
         crate::management::CreateRoleBody,
         crate::management::UpdateRoleBody,
         crate::management::MeRoleView,
+        crate::management::MeOrgView,
         crate::management::MeView,
+        crate::mcp_servers::McpServerView,
+        crate::mcp_servers::McpServerList,
         crate::management::TenantView,
         crate::management::UpdateTenantBody,
         crate::domains::TenantDomainView,
@@ -392,6 +404,11 @@ const SURFACE: &[(&str, &[&str], &str)] = &[
         "Reset a password",
     ),
     (
+        "/t/{tenant}/interaction/{iid}/change-password",
+        &["post"],
+        "Change a password a paused sign-in requires",
+    ),
+    (
         "/t/{tenant}/interaction/{iid}/mfa/verify",
         &["post"],
         "Verify a second factor",
@@ -545,8 +562,8 @@ const SURFACE: &[(&str, &[&str], &str)] = &[
     ),
     (
         "/t/{tenant}/scim/v2/Users/{id}",
-        &["get", "patch", "delete"],
-        "SCIM read, update or deactivate a user",
+        &["get", "put", "patch", "delete"],
+        "SCIM read, replace, update or deactivate a user",
     ),
     (
         "/t/{tenant}/scim/v2/Groups",
@@ -555,8 +572,8 @@ const SURFACE: &[(&str, &[&str], &str)] = &[
     ),
     (
         "/t/{tenant}/scim/v2/Groups/{id}",
-        &["get", "patch", "delete"],
-        "SCIM read, patch or delete a group",
+        &["get", "put", "patch", "delete"],
+        "SCIM read, replace, patch or delete a group",
     ),
     (
         "/t/{tenant}/oauth2/bc-authorize",
@@ -720,6 +737,46 @@ const SURFACE: &[(&str, &[&str], &str)] = &[
         "/v1/accounts/{id}/security",
         &["get"],
         "Account security summary",
+    ),
+    (
+        "/v1/accounts/{id}/password-reset",
+        &["post"],
+        "Set a temporary password and force a change",
+    ),
+    (
+        "/v1/mcp-servers",
+        &["get", "post"],
+        "External MCP servers",
+    ),
+    (
+        "/v1/mcp-servers/{name}",
+        &["get", "patch", "delete"],
+        "One external MCP server",
+    ),
+    (
+        "/t/{tenant}/mcp/{server}",
+        &["get", "post", "put", "patch", "delete"],
+        "MCP data plane (governed reverse proxy)",
+    ),
+    (
+        "/t/{tenant}/mcp/{server}/{path}",
+        &["get", "post", "put", "patch", "delete"],
+        "MCP data plane, sub-path",
+    ),
+    (
+        "/t/{tenant}/account/mcp/{server}/authorize",
+        &["get"],
+        "Connect an upstream MCP credential (Token Vault)",
+    ),
+    (
+        "/t/{tenant}/account/mcp/{server}/callback",
+        &["get"],
+        "Finish the upstream MCP credential connect",
+    ),
+    (
+        "/t/{tenant}/account/mcp/{server}/disconnect",
+        &["post"],
+        "Forget the upstream MCP credential",
     ),
     (
         "/v1/accounts/{id}/mfa",
@@ -908,6 +965,11 @@ const SURFACE: &[(&str, &[&str], &str)] = &[
         "/v1/clients/{client}",
         &["get", "patch", "delete"],
         "One OAuth client",
+    ),
+    (
+        "/v1/clients/{client}/access-rules",
+        &["get", "put"],
+        "An application's access rules",
     ),
     (
         "/v1/clients/{client}/secret",
@@ -1120,7 +1182,172 @@ pub fn openapi_value() -> serde_json::Value {
             });
         }
     }
+    apply_contract_surface(&mut value);
     value
+}
+
+/// The schemes the document declares. Every operation names one of these, or `[]` where the
+/// protocol authenticates the caller inside the request (the token, PAR, device and authorize
+/// endpoints), so a generated client never has to guess how to authenticate.
+const SECURITY_SCHEMES: &[(&str, serde_json::Value)] = &[
+    (
+        "adminBearer",
+        serde_json::json!({
+            "type": "http",
+            "scheme": "bearer",
+            "description": "A management API key (`monaca_sk_…`), sent as `Authorization: Bearer`.",
+        }),
+    ),
+    (
+        "adminSession",
+        serde_json::json!({
+            "type": "apiKey",
+            "in": "cookie",
+            "name": "monaca_admin_session",
+            "description": "The console's `__Host`-prefixed admin session cookie.",
+        }),
+    ),
+    (
+        "ssoSession",
+        serde_json::json!({
+            "type": "apiKey",
+            "in": "cookie",
+            "name": "monaca_session",
+            "description": "The end user's SSO session cookie, issued by the sign-in interaction.",
+        }),
+    ),
+    (
+        "accessToken",
+        serde_json::json!({
+            "type": "http",
+            "scheme": "bearer",
+            "bearerFormat": "JWT",
+            "description": "A tenant access token (`at+jwt`). DPoP-bound tokens present `DPoP` instead.",
+        }),
+    ),
+    (
+        "clientCredentials",
+        serde_json::json!({
+            "type": "http",
+            "scheme": "basic",
+            "description": "The client's `client_id` and secret, or its `private_key_jwt` assertion — both are carried in the request body per RFC 6749 §2.3.1, so this entry documents rather than decorates.",
+        }),
+    ),
+];
+
+/// Operations that answer with a schema from `components.schemas`.
+///
+/// The overlay's placeholder response carries no body. These entries are the operations whose body
+/// the contract actually shapes, so a generator can type the result instead of falling back to
+/// `unknown`. Every name here must resolve — `every_response_schema_reference_resolves` says so.
+const RESPONSE_SCHEMAS: &[(&str, &str, &str)] = &[
+    (
+        "/v1/sign-in-experience",
+        "patch",
+        "SignInExperienceView",
+    ),
+    (
+        "/v1/clients/{client}/access-rules",
+        "get",
+        "ClientAccessRuleList",
+    ),
+    (
+        "/v1/clients/{client}/access-rules",
+        "put",
+        "ClientAccessRuleList",
+    ),
+    ("/v1/mcp-servers", "get", "McpServerList"),
+    ("/v1/mcp-servers", "post", "McpServerView"),
+    ("/v1/mcp-servers/{name}", "get", "McpServerView"),
+    ("/v1/mcp-servers/{name}", "patch", "McpServerView"),
+    ("/t/{tenant}/account/mcp/{server}/callback", "get", "McpTokenView"),
+    ("/t/{tenant}/scim/v2/Users/{id}", "get", "ScimUser"),
+    ("/t/{tenant}/scim/v2/Users/{id}", "put", "ScimUser"),
+    ("/t/{tenant}/scim/v2/Groups/{id}", "get", "ScimGroup"),
+    ("/t/{tenant}/scim/v2/Groups/{id}", "put", "ScimGroup"),
+];
+
+/// Which scheme an operation uses. The path prefixes are the deployment's own shape: `/v1` is the
+/// management API, `/t/{tenant}/scim` is SCIM with a management credential, `/t/{tenant}/mcp` is the
+/// data plane, `/t/{tenant}/account` is the end user's own session.
+fn operation_security(path: &str) -> serde_json::Value {
+    if path.starts_with("/v1/") {
+        return serde_json::json!([{ "adminBearer": [] }, { "adminSession": [] }]);
+    }
+    if path.contains("/scim/v2/") {
+        return serde_json::json!([{ "adminBearer": [] }]);
+    }
+    if path.contains("/mcp/") {
+        return serde_json::json!([{ "accessToken": [] }]);
+    }
+    if path.contains("/account/") {
+        return serde_json::json!([{ "ssoSession": [] }]);
+    }
+    // Discovery, JWKS, authorize, token, PAR, device, introspect, revoke: each authenticates the
+    // caller inside the request, and several must stay unauthenticated.
+    serde_json::json!([])
+}
+
+/// Add what the derive cannot know: the server list, the schemes, per-operation security, the
+/// inline schemas, and the response bodies the overlay documents by name.
+fn apply_contract_surface(value: &mut serde_json::Value) {
+    value["servers"] = serde_json::json!([{
+        "url": "http://localhost:8080",
+        "description": "Replace with `MONACA_PUBLIC_BASE_URL`. Every URL in a token or a discovery document is built from that setting, never from the request host.",
+    }]);
+
+    let components = value["components"]
+        .as_object_mut()
+        .expect("the generated document has components");
+    let schemes = schemes_value();
+    components.insert("securitySchemes".to_owned(), schemes);
+    let inline = crate::openapi::inline_schemas();
+    let schemas = components["schemas"]
+        .as_object_mut()
+        .expect("the generated document has components.schemas");
+    for (name, schema) in inline {
+        schemas.insert(name, schema);
+    }
+
+    let Some(paths) = value["paths"].as_object_mut() else {
+        return;
+    };
+    for (path, operations) in paths.iter_mut() {
+        let Some(operations) = operations.as_object_mut() else {
+            continue;
+        };
+        for (method, operation) in operations.iter_mut() {
+            if !matches!(method.as_str(), "get" | "post" | "put" | "patch" | "delete") {
+                continue;
+            }
+            operation["security"] = operation_security(path);
+        }
+    }
+
+    for (path, method, schema) in RESPONSE_SCHEMAS {
+        let Some(operation) = paths.get_mut(*path).and_then(|item| item.get_mut(*method)) else {
+            continue;
+        };
+        let responses = operation["responses"]
+            .as_object_mut()
+            .expect("a documented operation has responses");
+        let entry = responses
+            .entry("200".to_owned())
+            .or_insert_with(|| serde_json::json!({ "description": "OK" }));
+        entry["content"] = serde_json::json!({
+            "application/json": {
+                "schema": { "$ref": format!("#/components/schemas/{schema}") }
+            }
+        });
+    }
+}
+
+fn schemes_value() -> serde_json::Value {
+    let mut map = serde_json::Map::new();
+    for (name, scheme) in SECURITY_SCHEMES {
+        map.insert((*name).to_owned(), scheme.clone());
+    }
+    serde_json::Value::Object(map)
 }
 
 /// `/healthz`, `/readyz`, `/version` and the Prometheus scrape endpoint — §6.4.
@@ -1256,6 +1483,10 @@ pub fn protocol_routes() -> Router<Arc<AppState>> {
         .route(
             "/t/{tenant}/interaction/{iid}/password/reset",
             post(crate::protocol::password_reset),
+        )
+        .route(
+            "/t/{tenant}/interaction/{iid}/change-password",
+            post(crate::protocol::interaction_change_password),
         )
         .route(
             "/t/{tenant}/interaction/{iid}/mfa/verify",
@@ -1399,6 +1630,7 @@ pub fn account_routes() -> Router<Arc<AppState>> {
         .route(
             "/t/{tenant}/scim/v2/Users/{id}",
             get(crate::scim::get_user)
+                .put(crate::scim::put_user)
                 .patch(crate::scim::patch_user)
                 .delete(crate::scim::delete_user),
         )
@@ -1409,6 +1641,7 @@ pub fn account_routes() -> Router<Arc<AppState>> {
         .route(
             "/t/{tenant}/scim/v2/Groups/{id}",
             get(crate::scim::get_scim_group)
+                .put(crate::scim::put_scim_group)
                 .patch(crate::scim::patch_scim_group)
                 .delete(crate::scim::delete_scim_group),
         )
@@ -1435,6 +1668,28 @@ pub fn account_routes() -> Router<Arc<AppState>> {
         .route(
             "/t/{tenant}/account/phone/verify",
             post(crate::phone::bind_verified_phone),
+        )
+        // R3: the MCP data plane and the Token Vault. Both live under `/t/{tenant}` so the existing
+        // gateway prefix carries them without a new module.
+        .route(
+            "/t/{tenant}/mcp/{server}",
+            axum::routing::any(crate::mcp_proxy::proxy_root),
+        )
+        .route(
+            "/t/{tenant}/mcp/{server}/{*path}",
+            axum::routing::any(crate::mcp_proxy::proxy_path),
+        )
+        .route(
+            "/t/{tenant}/account/mcp/{server}/authorize",
+            get(crate::mcp_connect::mcp_authorize),
+        )
+        .route(
+            "/t/{tenant}/account/mcp/{server}/callback",
+            get(crate::mcp_connect::mcp_callback),
+        )
+        .route(
+            "/t/{tenant}/account/mcp/{server}/disconnect",
+            post(crate::mcp_connect::mcp_disconnect),
         )
         .route(
             "/t/{tenant}/account/deletion",
@@ -1620,6 +1875,20 @@ pub fn management_routes() -> Router<Arc<AppState>> {
             get(crate::management::get_account_security),
         )
         .route(
+            "/v1/accounts/{id}/password-reset",
+            post(crate::management::reset_account_password),
+        )
+        .route(
+            "/v1/mcp-servers",
+            get(crate::mcp_servers::list_mcp_servers).post(crate::mcp_servers::create_mcp_server),
+        )
+        .route(
+            "/v1/mcp-servers/{name}",
+            get(crate::mcp_servers::get_mcp_server)
+                .patch(crate::mcp_servers::update_mcp_server)
+                .delete(crate::mcp_servers::delete_mcp_server),
+        )
+        .route(
             "/v1/accounts/{id}/mfa",
             delete(crate::management::reset_account_mfa),
         )
@@ -1801,6 +2070,12 @@ pub fn management_routes() -> Router<Arc<AppState>> {
         .route(
             "/v1/clients/{client}/secret",
             post(crate::clients::rotate_client_secret),
+        )
+        // R3: the allowlist that narrows an application to a set of accounts, roles, orgs or groups.
+        .route(
+            "/v1/clients/{client}/access-rules",
+            get(crate::clients::get_client_access_rules)
+                .put(crate::clients::replace_client_access_rules),
         )
         .route(
             "/v1/sign-in-experience",
@@ -2156,6 +2431,159 @@ mod tests {
             with_schema * 100 >= total * 22,
             "response schema coverage fell to {with_schema}/{total}; R8-09 requires it to climb"
         );
+    }
+
+    /// Every operation says how it authenticates, and the public ones say so explicitly.
+    ///
+    /// A generated client that has to guess between "no security" and "the overlay forgot" will
+    /// guess wrong. The prefixes are the deployment's own: `/v1` is management, `/scim/v2` is
+    /// management-credentialed SCIM, `/mcp` is the data plane, `/account` is the end user's session,
+    /// and everything else (discovery, JWKS, authorize, token, PAR, device, introspect, revoke)
+    /// authenticates inside the request and is published as `[]`.
+    #[test]
+    fn every_operation_declares_its_security() {
+        let document = openapi_value();
+        let paths = document["paths"]
+            .as_object()
+            .expect("the document has paths");
+        let mut missing: Vec<String> = Vec::new();
+        let mut overclaiming: Vec<String> = Vec::new();
+        for (path, operations) in paths {
+            let Some(operations) = operations.as_object() else {
+                continue;
+            };
+            for (method, operation) in operations {
+                if !matches!(method.as_str(), "get" | "post" | "put" | "patch" | "delete") {
+                    continue;
+                }
+                let security = operation
+                    .get("security")
+                    .and_then(serde_json::Value::as_array);
+                let Some(security) = security else {
+                    missing.push(format!("{method} {path}"));
+                    continue;
+                };
+                let protected = path.starts_with("/v1/")
+                    || path.contains("/scim/v2/")
+                    || path.contains("/mcp/")
+                    || path.contains("/account/");
+                if protected && security.is_empty() {
+                    missing.push(format!("{method} {path}"));
+                }
+                if !protected && !security.is_empty() {
+                    overclaiming.push(format!("{method} {path}"));
+                }
+            }
+        }
+        assert!(
+            missing.is_empty(),
+            "these operations do not declare how to authenticate: {missing:?}"
+        );
+        assert!(
+            overclaiming.is_empty(),
+            "these protocol operations claim a scheme they do not use: {overclaiming:?}"
+        );
+    }
+
+    /// A `$ref` into `components.schemas` that names nothing is a broken client, not a warning.
+    #[test]
+    fn every_response_schema_reference_resolves() {
+        let document = openapi_value();
+        let schemas = document["components"]["schemas"]
+            .as_object()
+            .expect("the document has components.schemas");
+        let mut resolved = 0usize;
+        let mut broken: Vec<String> = Vec::new();
+        if let Some(paths) = document["paths"].as_object() {
+            for (path, operations) in paths {
+                let Some(operations) = operations.as_object() else {
+                    continue;
+                };
+                for (method, operation) in operations {
+                    let Some(reference) = operation["responses"]["200"]["content"]
+                        ["application/json"]["schema"]["$ref"]
+                        .as_str()
+                    else {
+                        continue;
+                    };
+                    let name = reference.rsplit('/').next().unwrap_or(reference);
+                    if schemas.contains_key(name) {
+                        resolved += 1;
+                    } else {
+                        broken.push(format!("{method} {path} -> {name}"));
+                    }
+                }
+            }
+        }
+        assert!(broken.is_empty(), "unresolved response schemas: {broken:?}");
+        assert!(
+            resolved >= RESPONSE_SCHEMAS.len(),
+            "only {resolved} response schemas resolved, but {} are declared",
+            RESPONSE_SCHEMAS.len()
+        );
+        // Every name the overlay asks for must be there, even if its operation is missing.
+        for (_, _, name) in RESPONSE_SCHEMAS {
+            assert!(
+                schemas.contains_key(*name),
+                "{name} is referenced but not registered"
+            );
+        }
+    }
+
+    /// A scheme with no description, or a reference to one that is not declared, tells a reader
+    /// nothing about how to authenticate.
+    #[test]
+    fn every_documented_security_scheme_is_usable() {
+        let document = openapi_value();
+        let schemes = document["components"]["securitySchemes"]
+            .as_object()
+            .expect("the document declares schemes");
+        for (name, scheme) in schemes {
+            let described = scheme["description"]
+                .as_str()
+                .is_some_and(|text| !text.trim().is_empty());
+            assert!(described, "the scheme {name} has no description");
+        }
+        if let Some(paths) = document["paths"].as_object() {
+            for (path, operations) in paths {
+                let Some(operations) = operations.as_object() else {
+                    continue;
+                };
+                for (method, operation) in operations {
+                    let Some(security) = operation["security"].as_array() else {
+                        continue;
+                    };
+                    for requirement in security {
+                        let Some(requirement) = requirement.as_object() else {
+                            continue;
+                        };
+                        for scheme_name in requirement.keys() {
+                            assert!(
+                                schemes.contains_key(scheme_name),
+                                "{method} {path} requires {scheme_name}, which is not declared"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// The inline schemas are the shapes the derive cannot see; they are registered once, by name.
+    #[test]
+    fn inline_schemas_are_registered_once() {
+        let document = openapi_value();
+        let schemas = document["components"]["schemas"]
+            .as_object()
+            .expect("the document has components.schemas");
+        let inline = crate::openapi::inline_schemas();
+        for name in inline.keys() {
+            assert!(schemas.contains_key(name), "{name} is missing");
+        }
+        let mut names: Vec<&String> = inline.keys().collect();
+        let declared = names.len();
+        names.dedup();
+        assert_eq!(declared, names.len(), "an inline schema name repeats");
     }
 
     /// The drift check R8-09's acceptance names: **every operation the router declares is

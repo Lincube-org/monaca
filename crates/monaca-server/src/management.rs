@@ -653,6 +653,17 @@ pub struct MeView {
     pub management: &'static str,
     /// The tenant roles the account holds.
     pub roles: Vec<MeRoleView>,
+    /// Every organization this account is a member of, with its role there.
+    pub orgs: Vec<MeOrgView>,
+}
+
+/// One organization membership as `/v1/me` reports it.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct MeOrgView {
+    /// The organization's slug, which is what every route addresses.
+    pub slug: String,
+    /// `owner`, `admin` or `member`.
+    pub role: String,
 }
 
 /// `GET /v1/tenant` — the tenant's own lifecycle record.
@@ -725,6 +736,16 @@ pub async fn get_me(
                 id: role.role_id().to_typed_string(),
                 name: role.name,
                 permissions: role.permissions,
+            })
+            .collect(),
+        orgs: state
+            .store
+            .account_orgs(&tenant, account_id)
+            .await?
+            .into_iter()
+            .map(|(org, role)| MeOrgView {
+                slug: org.slug,
+                role,
             })
             .collect(),
     }))
@@ -1409,6 +1430,10 @@ pub struct UpdateSignInExperienceBody {
     pub password_min_length: Option<i32>,
     /// How many character classes a password must use, 1–4.
     pub password_min_character_types: Option<i32>,
+    /// Days a password stays valid before sign-in pauses on a change; 0 never expires (R2).
+    pub password_expiry_days: Option<i32>,
+    /// How many superseded passwords are refused at change time, 0–24 (R2).
+    pub password_history_depth: Option<i32>,
     /// Whether a password may not contain the account's email local part or username.
     pub password_reject_user_info: Option<bool>,
     /// Whether a password appearing in the breached table is refused (R2-05).
@@ -1496,6 +1521,8 @@ pub async fn update_sign_in_experience(
         && body.mfa_trusted_device_ttl_days.is_none()
         && body.password_min_length.is_none()
         && body.password_min_character_types.is_none()
+        && body.password_expiry_days.is_none()
+        && body.password_history_depth.is_none()
         && body.password_reject_user_info.is_none()
         && body.password_reject_repetition_and_sequence.is_none()
         && body.password_reject_breached.is_none()
@@ -1548,6 +1575,22 @@ pub async fn update_sign_in_experience(
         return Err(ApiError::problem(
             kinds::INVALID_REQUEST,
             "password_min_character_types must be between 1 and 4",
+        ));
+    }
+    if let Some(days) = body.password_expiry_days
+        && !(0..=3650).contains(&days)
+    {
+        return Err(ApiError::problem(
+            kinds::INVALID_REQUEST,
+            "password_expiry_days must be between 0 and 3650",
+        ));
+    }
+    if let Some(depth) = body.password_history_depth
+        && !(0..=24).contains(&depth)
+    {
+        return Err(ApiError::problem(
+            kinds::INVALID_REQUEST,
+            "password_history_depth must be between 0 and 24",
         ));
     }
     if let Some(days) = body.mfa_trusted_device_ttl_days
@@ -1813,6 +1856,8 @@ pub async fn update_sign_in_experience(
             body.sign_up_profile_fields,
             body.phone_sign_in_enabled,
             body.mfa_adaptive,
+            body.password_expiry_days,
+            body.password_history_depth,
         )
         .await?;
     let captcha = body.captcha.as_ref();
@@ -1917,6 +1962,8 @@ pub async fn update_sign_in_experience(
             "mfa_trusted_device_ttl_days": experience.mfa_trusted_device_ttl_days,
             "password_min_length": experience.password_min_length,
             "password_min_character_types": experience.password_min_character_types,
+            "password_expiry_days": experience.password_expiry_days,
+            "password_history_depth": experience.password_history_depth,
             "password_reject_user_info": experience.password_reject_user_info,
             "password_reject_repetition_and_sequence":
                 experience.password_reject_repetition_and_sequence,
@@ -1961,6 +2008,8 @@ fn sign_in_experience_json(
         "mfa_trusted_device_ttl_days": experience.mfa_trusted_device_ttl_days,
         "password_min_length": experience.password_min_length,
         "password_min_character_types": experience.password_min_character_types,
+        "password_expiry_days": experience.password_expiry_days,
+        "password_history_depth": experience.password_history_depth,
         "password_reject_user_info": experience.password_reject_user_info,
         "password_reject_repetition_and_sequence":
             experience.password_reject_repetition_and_sequence,
@@ -2769,6 +2818,83 @@ pub async fn revoke_account_sessions(
         revoked,
         refresh_revoked,
     }))
+}
+
+/// The body of `POST /v1/accounts/{id}/password-reset`.
+#[derive(Debug, Deserialize)]
+pub struct ResetAccountPasswordBody {
+    /// The password the administrator sets. The account must replace it at next sign-in.
+    pub password: String,
+}
+
+/// `POST /v1/accounts/{id}/password-reset` — set a password and force a change (R2).
+///
+/// The replacement is a temporary credential, so the account leaves the sign-in paused on a change
+/// step instead of being signed in with it, and every session and refresh token minted with the old
+/// password is revoked. The password itself is never echoed.
+pub async fn reset_account_password(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Json(body): Json<ResetAccountPasswordBody>,
+) -> Result<Json<Value>, ApiError> {
+    let (tenant, admin) = authorize_admin(&state, &headers).await?;
+    let account_id = parse_account(&id)?;
+    let account = state
+        .store
+        .account_by_id(&tenant, account_id)
+        .await?
+        .ok_or_else(|| ApiError::not_found("account"))?;
+    let experience = state.store.sign_in_experience(&tenant).await?;
+    let local_part = account
+        .primary_email
+        .split('@')
+        .next()
+        .unwrap_or(&account.primary_email);
+    crate::protocol::check_password(&body.password, &experience, &[local_part])?;
+
+    let phc = hash_password(body.password.clone(), state.argon)
+        .await
+        .map_err(ApiError::internal)?;
+    state
+        .store
+        .force_password_reset(&tenant, account_id, &phc)
+        .await?;
+    let revoked = state
+        .store
+        .revoke_account_sessions(&tenant, account_id)
+        .await?;
+    let refresh_revoked = state
+        .store
+        .revoke_account_refresh_tokens(&tenant, account_id)
+        .await?;
+
+    let event = AuditEvent {
+        id: EventId::new(),
+        at: state.now(),
+        action: "account.password_reset".into(),
+        actor_chain: vec![admin.actor()],
+        subject: AuditSubject {
+            subject_type: AuditActorType::Account,
+            id: Some(account_id.to_typed_string()),
+        },
+        decision: AuditDecision::Allow,
+        grant_id: None,
+        jti: None,
+        payload: json!({
+            "password_must_change": true,
+            "revoked": revoked,
+            "refresh_revoked": refresh_revoked,
+        }),
+    };
+    if let Err(err) = state.audit_tenant(&tenant, &event).await {
+        tracing::warn!(%err, "could not append account.password_reset audit event");
+    }
+
+    Ok(Json(json!({
+        "account_id": account_id.to_typed_string(),
+        "password_must_change": true,
+    })))
 }
 
 pub(crate) fn parse_account(raw: &str) -> Result<AccountId, ApiError> {

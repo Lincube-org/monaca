@@ -26,6 +26,7 @@ export type InteractionErrorCode =
   | "MONACA_INTERACTION_NOT_FOUND"
   | "MONACA_INTERACTION_EXPIRED"
   | "MONACA_INTERACTION_CONSUMED"
+  | "MONACA_INTERACTION_CONFLICT"
   | "MONACA_INVALID_REQUEST"
   | "MONACA_UNREACHABLE";
 
@@ -47,6 +48,11 @@ export interface InteractionDetails {
   mfa_required: boolean;
   /** Whether the tenant's mandatory policy requires setting up an authenticator before finishing. */
   mfa_enrollment_required: boolean;
+  /**
+   * Whether the password must be replaced before the flow may continue — an administrator forced a
+   * reset, or the tenant's expiry window passed (R2).
+   */
+  password_change_required: boolean;
   /** Which factors the second-factor step accepts: `totp`, `backup_code` and/or `passkey`. */
   mfa_factors: string[];
   expires_at: string;
@@ -145,7 +151,8 @@ export type SignInResult =
   | { redirect_to: string }
   | { consent_required: true }
   | { mfa_required: true; factors: string[] }
-  | { mfa_enrollment_required: true; factors: string[] };
+  | { mfa_enrollment_required: true; factors: string[] }
+  | { password_change_required: true; interaction: string };
 
 /**
  * The answer to every code-request endpoint. It is deliberately the same whether or not an account
@@ -200,6 +207,7 @@ function codeFor(status: number, monacaCode: string | undefined): InteractionErr
     case "MONACA_INTERACTION_NOT_FOUND":
     case "MONACA_INTERACTION_EXPIRED":
     case "MONACA_INTERACTION_CONSUMED":
+    case "MONACA_INTERACTION_CONFLICT":
     case "MONACA_INVALID_REQUEST":
       return monacaCode;
     default:
@@ -310,6 +318,24 @@ export function submitSignIn(
   return call<SignInResult>(`${base(tenant, iid)}/sign-in`, {
     method: "POST",
     body: JSON.stringify(credentials),
+  });
+}
+
+/**
+ * Replace the password a paused sign-in requires (R2).
+ *
+ * The interaction already holds the account: the primary factor passed and the server parked the
+ * flow on a change step. Success returns the ordinary sign-in result, so the page resumes at
+ * consent, the second factor, or the client redirect.
+ */
+export function changePassword(
+  tenant: string,
+  iid: string,
+  newPassword: string,
+): Promise<SignInResult> {
+  return call<SignInResult>(`${base(tenant, iid)}/change-password`, {
+    method: "POST",
+    body: JSON.stringify({ new_password: newPassword }),
   });
 }
 

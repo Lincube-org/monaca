@@ -16,6 +16,13 @@ import type {
   AuditIntegrity,
   AuditPage,
   Client,
+  ClientAccessRuleInput,
+  CreateMcpServerRequest,
+  McpServer,
+  McpServerRequest,
+  Group,
+  CreateGroupRequest,
+  ClientAccessRuleList,
   ClientSecret,
   Connector,
   CreateAccountRequest,
@@ -566,12 +573,166 @@ export function useRotateClientSecret() {
   });
 }
 
+export function useClientAccessRules(
+  clientId: MaybeRefOrGetter<string | null>,
+): UseQueryReturnType<ClientAccessRuleList, Error> {
+  return useQuery({
+    queryKey: computed(() => queryKeys.clientAccessRules(toValue(clientId) ?? "none")),
+    queryFn: () => api.listClientAccessRules(toValue(clientId) ?? ""),
+    enabled: computed(() => toValue(clientId) !== null),
+    staleTime: STALE.fast,
+  });
+}
+
+export function useReplaceClientAccessRules() {
+  const client = useQueryClient();
+  return useMutation<
+    ClientAccessRuleList,
+    Error,
+    { clientId: string; rules: ClientAccessRuleInput[] }
+  >({
+    mutationFn: ({ clientId, rules }) => api.replaceClientAccessRules(clientId, rules),
+    onSuccess: (_result, variables) => {
+      void client.invalidateQueries({ queryKey: ["clients"] });
+      void client.invalidateQueries({
+        queryKey: queryKeys.clientAccessRules(variables.clientId),
+      });
+      invalidateTenantAudit(client);
+    },
+  });
+}
+
 export function useDeleteClient() {
   const client = useQueryClient();
   return useMutation<void, Error, { clientId: string }>({
     mutationFn: ({ clientId }) => api.deleteClient(clientId),
     onSuccess: () => {
       void client.invalidateQueries({ queryKey: queryKeys.clients() });
+      invalidateTenantAudit(client);
+    },
+  });
+}
+
+export function useGroups(org: MaybeRefOrGetter<string>): UseQueryReturnType<Page<Group>, Error> {
+  return useQuery({
+    queryKey: computed(() => queryKeys.groups(toValue(org))),
+    queryFn: () => api.listGroups(toValue(org)),
+    staleTime: STALE.slow,
+  });
+}
+
+export function useCreateGroup() {
+  const client = useQueryClient();
+  return useMutation<Group, Error, { org: string; body: CreateGroupRequest }>({
+    mutationFn: ({ org, body }) => api.createGroup(org, body),
+    onSuccess: (_group, variables) => {
+      void client.invalidateQueries({ queryKey: queryKeys.groups(variables.org) });
+      invalidateTenantAudit(client);
+    },
+  });
+}
+
+export function useDeleteGroup() {
+  const client = useQueryClient();
+  return useMutation<void, Error, { org: string; groupId: string }>({
+    mutationFn: ({ org, groupId }) => api.deleteGroup(org, groupId),
+    onSuccess: (_result, variables) => {
+      void client.invalidateQueries({ queryKey: queryKeys.groups(variables.org) });
+      invalidateTenantAudit(client);
+    },
+  });
+}
+
+export function useGroupMembers(
+  org: MaybeRefOrGetter<string>,
+  groupId: MaybeRefOrGetter<string | null>,
+): UseQueryReturnType<Page<string>, Error> {
+  return useQuery({
+    queryKey: computed(() => queryKeys.groupMembers(toValue(org), toValue(groupId) ?? "none")),
+    queryFn: () => api.listGroupMembers(toValue(org), toValue(groupId) ?? ""),
+    enabled: computed(() => toValue(groupId) !== null),
+    staleTime: STALE.fast,
+  });
+}
+
+export function useAddGroupMember() {
+  const client = useQueryClient();
+  return useMutation<void, Error, { org: string; groupId: string; accountId: string }>({
+    mutationFn: ({ org, groupId, accountId }) => api.addGroupMember(org, groupId, accountId),
+    onSuccess: (_result, variables) => {
+      void client.invalidateQueries({
+        queryKey: queryKeys.groupMembers(variables.org, variables.groupId),
+      });
+      invalidateTenantAudit(client);
+    },
+  });
+}
+
+export function useRemoveGroupMember() {
+  const client = useQueryClient();
+  return useMutation<void, Error, { org: string; groupId: string; accountId: string }>({
+    mutationFn: ({ org, groupId, accountId }) => api.removeGroupMember(org, groupId, accountId),
+    onSuccess: (_result, variables) => {
+      void client.invalidateQueries({
+        queryKey: queryKeys.groupMembers(variables.org, variables.groupId),
+      });
+      invalidateTenantAudit(client);
+    },
+  });
+}
+
+export function useBindGroupRole() {
+  const client = useQueryClient();
+  return useMutation<void, Error, { org: string; groupId: string; roleId: string }>({
+    mutationFn: ({ org, groupId, roleId }) => api.bindGroupRole(org, groupId, roleId),
+    onSuccess: () => invalidateTenantAudit(client),
+  });
+}
+
+export function useUnbindGroupRole() {
+  const client = useQueryClient();
+  return useMutation<void, Error, { org: string; groupId: string; roleId: string }>({
+    mutationFn: ({ org, groupId, roleId }) => api.unbindGroupRole(org, groupId, roleId),
+    onSuccess: () => invalidateTenantAudit(client),
+  });
+}
+
+export function useMcpServers(): UseQueryReturnType<Page<McpServer>, Error> {
+  return useQuery({
+    queryKey: queryKeys.mcpServers(),
+    queryFn: () => api.listMcpServers(),
+    staleTime: STALE.slow,
+  });
+}
+
+export function useCreateMcpServer() {
+  const client = useQueryClient();
+  return useMutation<McpServer, Error, CreateMcpServerRequest>({
+    mutationFn: (body) => api.createMcpServer(body),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: queryKeys.mcpServers() });
+      invalidateTenantAudit(client);
+    },
+  });
+}
+
+export function useUpdateMcpServer() {
+  const client = useQueryClient();
+  return useMutation<McpServer, Error, { name: string; body: McpServerRequest }>({
+    mutationFn: ({ name, body }) => api.updateMcpServer(name, body),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: queryKeys.mcpServers() });
+      invalidateTenantAudit(client);
+    },
+  });
+}
+
+export function useDeleteMcpServer() {
+  const client = useQueryClient();
+  return useMutation<void, Error, { name: string }>({
+    mutationFn: ({ name }) => api.deleteMcpServer(name),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: queryKeys.mcpServers() });
       invalidateTenantAudit(client);
     },
   });

@@ -3,7 +3,7 @@ import { createGateway, type Gateway } from "../src/index.ts";
 
 /**
  * BFF integration against a stub of the Rust server: the whole login → session → API-rewrite
- * path runs against real HTTP, with the server's token endpoint, member list and `/v1` echo
+ * path runs against real HTTP, with the server's token endpoint, `/v1/me` and `/v1` echo
  * standing in for `monaca-server`. The native verifier is out of the picture here (no `.node`
  * on this machine, and the BFF does not verify tokens — the server does, on `/v1`).
  */
@@ -21,6 +21,8 @@ interface Seen {
 
 const seen: Seen[] = [];
 let meTier: "none" | "read" | "write" | "full" = "none";
+/** The orgs `/v1/me` reports; the BFF copies them into the session verbatim. */
+let meOrgs: { slug: string; role: string }[] = [{ slug: "acme", role: "owner" }];
 let readyzStatus = 200;
 let readyzBody: Record<string, string> = { status: "ready", db: "ok" };
 let stub: ReturnType<typeof Bun.serve>;
@@ -48,7 +50,12 @@ beforeAll(() => {
       // R7-04: the tier `/v1/me` reports, mutable per test; the default is the most restrictive one
       // every other test already expects.
       if (url.pathname === "/v1/me") {
-        return Response.json({ management: meTier, roles: [], is_tenant_admin: false });
+        return Response.json({
+          management: meTier,
+          roles: [],
+          is_tenant_admin: false,
+          orgs: meOrgs,
+        });
       }
       if (url.pathname === "/v1/locked") {
         return Response.json({ error: "insufficient_scope" }, { status: 403 });
@@ -73,15 +80,6 @@ beforeAll(() => {
             exp: 1767226500,
           }),
           scope: "openid monaca:admin",
-        });
-      }
-      if (url.pathname === "/v1/orgs/acme/members") {
-        return Response.json({
-          items: [
-            { account_id: "acc_00000000000000000000000001", email: "admin@demo.localhost", role: "owner" },
-            { account_id: "acc_someone_else", email: "other@demo.localhost", role: "member" },
-          ],
-          next: null,
         });
       }
       if (url.pathname === "/readyz") {
@@ -199,6 +197,53 @@ describe("BFF login (contract §9)", () => {
   });
 });
 
+/** A port that was just free: the gateway's dev proxy is only mounted in `listen()`. */
+function freePort(): number {
+  const probe = Bun.serve({ port: 0, fetch: () => new Response(null) });
+  const port = probe.port ?? 0;
+  probe.stop(true);
+  return port;
+}
+
+describe("dev proxy (contract §9)", () => {
+  test("/t/{tenant}/mcp/* is forwarded unchanged", async () => {
+    const port = freePort();
+    const gateway = createGateway({
+      env: {
+        MONACA_SERVER_URL: `http://127.0.0.1:${stubPort}`,
+        MONACA_PUBLIC_BASE_URL: PUBLIC,
+        MONACA_CONSOLE_URL: CONSOLE,
+        MONACA_DEV_PROXY: "1",
+        MONACA_GATEWAY_ADDR: `127.0.0.1:${port}`,
+        MONACA_LOG_LEVEL: "error",
+      },
+      jwksSync: false,
+    });
+    // The dev proxy is mounted in `listen()` — it has to be last so the module routes win — so this
+    // test runs the real listening gateway rather than `app.request`.
+    await gateway.listen();
+    try {
+      seen.length = 0;
+      const res = await fetch(`http://127.0.0.1:${port}/t/demo/mcp/x`, {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: "Bearer at-1" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+      });
+      // The stub has no `/t/*` route and answers 404; what matters is that the request arrived with
+      // its path, method, credential and body intact rather than being rewritten by the gateway.
+      expect(res.status).toBe(404);
+      const forwarded = seen.find((entry) => entry.path === "/t/demo/mcp/x");
+      expect(forwarded).toBeDefined();
+      expect(forwarded?.method).toBe("POST");
+      // The MCP data plane authenticates with the caller's own token, so the gateway must not drop it.
+      expect(forwarded?.authorization).toBe("Bearer at-1");
+      expect(forwarded?.body).toContain("tools/list");
+    } finally {
+      await gateway.close();
+    }
+  });
+});
+
 describe("BFF session and API rewrite", () => {
   test("sign-in creates a session; /bff/session and /bff/api/session both report it", async () => {
     const gateway = makeGateway();
@@ -235,6 +280,26 @@ describe("BFF session and API rewrite", () => {
       // where signing in would take them.
       account_url: "http://localhost:5174/account/demo",
     });
+  });
+
+  test("two orgs from /v1/me both reach /bff/session (R3)", async () => {
+    const gateway = makeGateway();
+    const previous = meOrgs;
+    meOrgs = [
+      { slug: "acme", role: "owner" },
+      { slug: "beta", role: "member" },
+    ];
+    try {
+      const { cookie } = await signIn(gateway);
+      const res = await gateway.app.request(new Request(`${PUBLIC}/bff/session`, { headers: { cookie } }));
+      const body = (await res.json()) as { orgs: { slug: string; role: string }[] };
+      expect(body.orgs).toEqual([
+        { slug: "acme", role: "owner" },
+        { slug: "beta", role: "member" },
+      ]);
+    } finally {
+      meOrgs = previous;
+    }
   });
 
   test("a 403 refreshes the cached tier, so the console converges without signing in again (R7-04)", async () => {

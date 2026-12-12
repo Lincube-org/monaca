@@ -82,6 +82,18 @@ export const zhCN = {
     usePasskey: "改用通行密钥",
     rememberDevice: "在此浏览器上信任 30 天",
   },
+  passwordChange: {
+    title: "设置新密码",
+    note: "{client} 的密码已过期或被重置。请设置新密码后继续。",
+    noteFallback: "你的密码已过期或被重置。请设置新密码后继续。",
+    newPassword: "新密码",
+    confirm: "再次输入新密码",
+    submit: "保存并继续",
+    submitting: "正在保存",
+    mismatch: "两次输入的密码不一致",
+    reused: "这个密码最近用过，请换一个。",
+    required: "请输入新密码",
+  },
   mfaEnroll: {
     title: "设置两步验证",
     note: "你的组织要求第二因素。请把本账号加入身份验证器，然后输入它显示的验证码。",

@@ -21,6 +21,7 @@ import {
   getSignInExperience,
   getSignInCopy,
   submitSignIn,
+  changePassword,
   verifyMfa,
   getPasskeySignInOptions,
   verifyPasskeySignIn,
@@ -101,6 +102,18 @@ const consentRequired = ref(false);
 const consentRemember = ref(true);
 const consentSubmitting = ref(false);
 const consentError = ref<Error | null>(null);
+
+/**
+ * Set once the primary factor passed and the password itself must be replaced (R2): either an
+ * administrator forced a reset or the tenant's expiry window has passed. The interaction holds the
+ * account, so the page needs no credential of its own — only the new password.
+ */
+const passwordChangeRequired = ref(false);
+const changedPassword = ref("");
+const changedPasswordConfirm = ref("");
+const passwordChangeSubmitting = ref(false);
+const passwordChangeError = ref<InteractionError | null>(null);
+const passwordChangeInput = ref<InstanceType<typeof Input> | null>(null);
 
 /** Set once the password (or code) was accepted and the authenticator is still owed. */
 const mfaRequired = ref(false);
@@ -418,6 +431,7 @@ function validAvatarUrl(value: string): boolean {
 const pageTitle = computed<MessageKey>(() => {
   if (socialLink.value) return "link.title";
   if (consentRequired.value) return "consent.title";
+  if (passwordChangeRequired.value) return "passwordChange.title";
   if (mfaEnrollmentRequired.value) return "mfaEnroll.title";
   if (mfaRequired.value) return "mfa.title";
   switch (mode.value) {
@@ -435,6 +449,9 @@ const pageTitle = computed<MessageKey>(() => {
 /** The line under the title: what this flow will do. */
 const modeNote = computed<MessageKey>(() => {
   if (consentRequired.value) return "consent.request";
+  if (passwordChangeRequired.value) {
+    return details.value ? "passwordChange.note" : "passwordChange.noteFallback";
+  }
   if (mfaEnrollmentRequired.value) return "mfaEnroll.note";
   if (mfaRequired.value) {
     if (useBackupCode.value) return "mfa.backupNote";
@@ -647,6 +664,10 @@ onMounted(async () => {
     if (details.value.mfa_enrollment_required) {
       void beginEnrollment();
     }
+    // A reload after a forced or expired password resumes the change step for the same reason.
+    if (details.value.password_change_required) {
+      passwordChangeRequired.value = true;
+    }
     // The switches decide which forms the page offers. A failed read keeps every method so a
     // transient error cannot keep a visitor from signing in.
     try {
@@ -670,7 +691,8 @@ onMounted(async () => {
     loading.value = false;
     await nextTick();
     if (!loadError.value) {
-      if (mfaRequired.value) mfaInput.value?.$el?.focus?.();
+      if (passwordChangeRequired.value) passwordChangeInput.value?.$el?.focus?.();
+      else if (mfaRequired.value) mfaInput.value?.$el?.focus?.();
       else if (mfaEnrollmentRequired.value) enrollmentInput.value?.$el?.focus?.();
       // With a prefilled identifier the password is the only thing left to type.
       else if (details.value?.login_hint && mode.value === "password") passwordInput.value?.$el?.focus?.();
@@ -841,6 +863,17 @@ async function handleResult(result: SignInResult): Promise<void> {
     consentRequired.value = true;
     return;
   }
+  if ("password_change_required" in result) {
+    // The primary factor passed; nothing is minted until the password is replaced.
+    passwordChangeRequired.value = true;
+    mfaRequired.value = false;
+    password.value = "";
+    changedPassword.value = "";
+    changedPasswordConfirm.value = "";
+    passwordChangeError.value = null;
+    void nextTick(() => passwordChangeInput.value?.$el?.focus?.());
+    return;
+  }
   if ("mfa_required" in result) {
     mfaRequired.value = true;
     mfaFactors.value = result.factors;
@@ -860,6 +893,59 @@ async function handleResult(result: SignInResult): Promise<void> {
   }
   navigateTo(result.redirect_to);
 }
+
+/** Replace the password the flow is waiting for, then resume wherever it now leads. */
+async function submitPasswordChange(): Promise<void> {
+  passwordChangeError.value = null;
+  fieldError.value = null;
+  if (changedPassword.value.length === 0) {
+    fieldError.value = "passwordChange.required";
+    return;
+  }
+  if (!passwordMeetsPolicy(changedPassword.value, passwordMinLength.value, passwordMinTypes.value)) {
+    fieldError.value = "errors.weakPassword";
+    return;
+  }
+  if (changedPassword.value !== changedPasswordConfirm.value) {
+    fieldError.value = "passwordChange.mismatch";
+    return;
+  }
+  if (!tenantFromUrl.value || !interactionId.value) return;
+
+  passwordChangeSubmitting.value = true;
+  try {
+    await handleResult(
+      await changePassword(tenantFromUrl.value, interactionId.value, changedPassword.value),
+    );
+  } catch (error) {
+    passwordChangeError.value = error instanceof InteractionError ? error : null;
+    if (!(error instanceof InteractionError)) {
+      loadError.value = error instanceof Error ? error : new Error(String(error));
+    }
+    await nextTick();
+    passwordChangeInput.value?.$el?.focus?.();
+  } finally {
+    passwordChangeSubmitting.value = false;
+  }
+}
+
+/** The message shown for a rejected new password; a reused one says so specifically. */
+const passwordChangeMessage = computed<MessageKey>(() => {
+  switch (passwordChangeError.value?.code) {
+    case "MONACA_WEAK_PASSWORD":
+      return "passwordChange.reused";
+    case "MONACA_INTERACTION_EXPIRED":
+      return "errors.interactionExpired";
+    case "MONACA_INTERACTION_CONSUMED":
+      return "errors.interactionConsumed";
+    case "MONACA_INTERACTION_NOT_FOUND":
+      return "errors.interactionNotFound";
+    case "MONACA_UNREACHABLE":
+      return "errors.network";
+    default:
+      return "errors.weakPassword";
+  }
+});
 
 /** Fetch the setup data for the enrollment step. */
 async function beginEnrollment(): Promise<void> {
@@ -1477,6 +1563,75 @@ async function cancel(): Promise<void> {
               {{ t("errors.consentFailed") }}
             </p>
           </div>
+
+          <!-- Forced password change: the password was right but is no longer accepted. -->
+          <form v-else-if="passwordChangeRequired" class="flex flex-col gap-4" @submit.prevent="submitPasswordChange">
+            <div class="flex flex-col gap-1.5">
+              <Label for="signin-changed-password">{{ t("passwordChange.newPassword") }}</Label>
+              <Input
+                id="signin-changed-password"
+                ref="passwordChangeInput"
+                v-model="changedPassword"
+                type="password"
+                name="new-password"
+                autocomplete="new-password"
+                :invalid="fieldError === 'passwordChange.required' || fieldError === 'errors.weakPassword'"
+                :aria-describedby="fieldError ? 'signin-error' : 'signin-changed-password-hint'"
+              />
+              <p id="signin-changed-password-hint" class="text-[11.5px] leading-snug text-ink-faint">
+                {{ t(passwordMinTypes > 1 ? "signUp.passwordHintTypes" : "signUp.passwordHint", { min: passwordMinLength, types: passwordMinTypes }) }}
+              </p>
+            </div>
+            <div class="flex flex-col gap-1.5">
+              <Label for="signin-changed-password-confirm">{{ t("passwordChange.confirm") }}</Label>
+              <Input
+                id="signin-changed-password-confirm"
+                v-model="changedPasswordConfirm"
+                type="password"
+                name="confirm-password"
+                autocomplete="new-password"
+                :invalid="fieldError === 'passwordChange.mismatch'"
+              />
+            </div>
+
+            <p
+              v-if="fieldError || passwordChangeError"
+              id="signin-error"
+              role="alert"
+              class="flex items-start gap-1.5 text-[12.5px] leading-snug text-deny"
+            >
+              <AlertCircle class="mt-px size-3.5 shrink-0" aria-hidden="true" />
+              {{ t(fieldError ?? passwordChangeMessage) }}
+            </p>
+
+            <div class="flex flex-col gap-2">
+              <Button
+                type="submit"
+                variant="primary"
+                block
+                :disabled="passwordChangeSubmitting"
+                :aria-busy="passwordChangeSubmitting"
+              >
+                <Loader2 v-if="passwordChangeSubmitting" class="animate-spin" />
+                <KeyRound v-else />
+                {{
+                  passwordChangeSubmitting
+                    ? t("passwordChange.submitting")
+                    : t("passwordChange.submit")
+                }}
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                block
+                :disabled="cancelling || passwordChangeSubmitting"
+                @click="cancel"
+              >
+                <ArrowLeft />
+                {{ cancelling ? t("signIn.cancelling") : t("signIn.cancel") }}
+              </Button>
+            </div>
+          </form>
 
           <!-- Second factor: the password was right, the authenticator code is the last step. -->
           <form v-else-if="mfaRequired" class="flex flex-col gap-4" @submit.prevent="submit">

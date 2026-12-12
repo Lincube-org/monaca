@@ -20,6 +20,8 @@ import type {
   AuditIntegrity,
   AuditPage,
   Client,
+  ClientAccessRuleInput,
+  ClientAccessRuleList,
   ClientSecret,
   Connector,
   CreateAccountRequest,
@@ -41,6 +43,11 @@ import type {
   DeliveryConnector,
   EmailTemplate,
   Grant,
+  Group,
+  CreateGroupRequest,
+  CreateMcpServerRequest,
+  McpServer,
+  McpServerRequest,
   ApiKey,
   CreatedApiKey,
   Hook,
@@ -136,6 +143,29 @@ export interface MonacaApi {
   deleteClient(clientId: string): Promise<void>;
 
   /**
+   * Groups belong to one organisation, so every call names its slug. The member list is account
+   * ids: the group row carries no identity of its own beyond its name.
+   */
+  listGroups(org: string): Promise<Page<Group>>;
+  createGroup(org: string, body: CreateGroupRequest): Promise<Group>;
+  deleteGroup(org: string, groupId: string): Promise<void>;
+  listGroupMembers(org: string, groupId: string): Promise<Page<string>>;
+  addGroupMember(org: string, groupId: string, accountId: string): Promise<void>;
+  removeGroupMember(org: string, groupId: string, accountId: string): Promise<void>;
+  /** A group's bound role is an organisation role (`rol_…`), never a tenant role. */
+  bindGroupRole(org: string, groupId: string, roleId: string): Promise<void>;
+  unbindGroupRole(org: string, groupId: string, roleId: string): Promise<void>;
+  /**
+   * The allowlist that narrows an application (R3). An empty list is the way to remove the
+   * restriction; `PUT` replaces the whole set, so the page edits a local copy and saves once.
+   */
+  listClientAccessRules(clientId: string): Promise<ClientAccessRuleList>;
+  replaceClientAccessRules(
+    clientId: string,
+    rules: ClientAccessRuleInput[],
+  ): Promise<ClientAccessRuleList>;
+
+  /**
    * API resources are tenant-level: the identifier is an audience the whole tenant's applications
    * may request, and its scopes are published once for all of them.
    */
@@ -143,6 +173,15 @@ export interface MonacaApi {
   createResource(body: CreateApiResourceRequest): Promise<ApiResource>;
   updateResource(resourceId: string, body: UpdateApiResourceRequest): Promise<ApiResource>;
   deleteResource(resourceId: string): Promise<void>;
+
+  /**
+   * External MCP servers (R3). The registry is what the data plane reads: the proxy path is
+   * `/t/{tenant}/mcp/{name}`, and a server whose `upstream_auth` is `oauth` is connected per person.
+   */
+  listMcpServers(): Promise<Page<McpServer>>;
+  createMcpServer(body: CreateMcpServerRequest): Promise<McpServer>;
+  updateMcpServer(name: string, body: McpServerRequest): Promise<McpServer>;
+  deleteMcpServer(name: string): Promise<void>;
 
   /** The tenant-wide account directory; organization membership is a separate concept. */
   listAccounts(query?: ListAccountsQuery): Promise<Page<AccountWithRoles>>;

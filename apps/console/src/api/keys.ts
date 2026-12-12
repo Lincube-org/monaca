@@ -16,8 +16,14 @@ export const queryKeys = {
   organizations: () => ["organizations"] as const,
 
   clients: () => ["clients"] as const,
+  clientAccessRules: (clientId: string) => ["clients", "access-rules", clientId] as const,
 
   resources: () => ["resources"] as const,
+
+  mcpServers: () => ["mcp-servers"] as const,
+
+  groups: (org: string) => ["groups", org] as const,
+  groupMembers: (org: string, groupId: string) => ["groups", org, groupId, "members"] as const,
 
   accounts: (query: string) => ["accounts", query] as const,
   account: (accountId: string) => ["accounts", "detail", accountId] as const,

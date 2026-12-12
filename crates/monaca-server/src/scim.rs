@@ -215,6 +215,40 @@ pub fn error_document(status: u16, detail: &str, scim_type: Option<&str>) -> Val
     doc
 }
 
+/// Serialize a SCIM document with its own media type (RFC 7644 §3.1).
+///
+/// SCIM clients are entitled to `application/scim+json` and some refuse `application/json`
+/// outright, so every SCIM-authored body — including the error documents — answers with it.
+pub fn scim_response(status: StatusCode, body: Value) -> Response {
+    (
+        status,
+        [(axum::http::header::CONTENT_TYPE, "application/scim+json")],
+        body.to_string(),
+    )
+        .into_response()
+}
+
+/// A `400` carrying the `scimType` the client branches on.
+fn scim_invalid(scim_type: &'static str, detail: &str) -> Response {
+    scim_response(
+        StatusCode::BAD_REQUEST,
+        error_document(400, detail, Some(scim_type)),
+    )
+}
+
+/// A `404` for a resource that is not there, in the SCIM envelope.
+fn scim_missing(detail: &str) -> Response {
+    scim_response(StatusCode::NOT_FOUND, error_document(404, detail, None))
+}
+
+/// A `409 uniqueness` — the one conflict an identity provider retries as "fetch, then update".
+fn scim_conflict(detail: &str) -> Response {
+    scim_response(
+        StatusCode::CONFLICT,
+        error_document(409, detail, Some("uniqueness")),
+    )
+}
+
 /// The `ListResponse` envelope (RFC 7644 §3.4.2). `startIndex` is 1-based and `totalResults` is the
 /// size of the whole result set, not of the page — a client that pages will use both.
 pub fn list_response(resources: Vec<Value>, total: usize, start_index: usize) -> Value {
@@ -296,7 +330,7 @@ pub async fn get_service_provider_config(
     Path(slug): Path<String>,
 ) -> Result<Response, ApiError> {
     require_tenant(&state, &slug).await?;
-    Ok(axum::Json(service_provider_config()).into_response())
+    Ok(scim_response(StatusCode::OK, service_provider_config()))
 }
 
 /// `GET /t/{tenant}/scim/v2/ResourceTypes`.
@@ -312,7 +346,7 @@ pub async fn get_resource_types(
     Path(slug): Path<String>,
 ) -> Result<Response, ApiError> {
     require_tenant(&state, &slug).await?;
-    Ok(axum::Json(resource_types()).into_response())
+    Ok(scim_response(StatusCode::OK, resource_types()))
 }
 
 /// `GET /t/{tenant}/scim/v2/Schemas`.
@@ -328,7 +362,7 @@ pub async fn get_schemas(
     Path(slug): Path<String>,
 ) -> Result<Response, ApiError> {
     require_tenant(&state, &slug).await?;
-    Ok(axum::Json(schemas()).into_response())
+    Ok(scim_response(StatusCode::OK, schemas()))
 }
 
 // ---------------------------------------------------------------- user input
@@ -615,13 +649,15 @@ pub async fn create_user(
         crate::management::ManagementAccess::Write,
     )
     .await?;
-    let input = parse_user_create(&body)
-        .map_err(|error| ApiError::problem(crate::error::kinds::INVALID_REQUEST, error.detail))?;
+    let input = match parse_user_create(&body) {
+        Ok(input) => input,
+        Err(error) => return Ok(scim_invalid(error.scim_type, &error.detail)),
+    };
     // The account and its `externalId` are one commit: an IdP that reads the user back after a
     // create must not see a row whose correlation id was lost on the way in.
     let mut tx = state.store.begin_tenant(&tenant).await?;
     let account_id = monaca_types::AccountId::new();
-    let mut account = state
+    let mut account = match state
         .store
         .create_account_tx(
             &mut *tx,
@@ -636,24 +672,27 @@ pub async fn create_user(
             None,
         )
         .await
-        .map_err(|err| match err {
-            monaca_store::StoreError::AlreadyExists { .. } => ApiError::problem(
-                crate::error::kinds::ACCOUNT_EXISTS,
-                "a user with this userName already exists",
-            ),
-            other => ApiError::from(other),
-        })?;
-    state
+    {
+        Ok(account) => account,
+        Err(monaca_store::StoreError::AlreadyExists { .. }) => {
+            tx.rollback().await?;
+            return Ok(scim_conflict("a user with this userName already exists"));
+        }
+        Err(other) => return Err(ApiError::from(other)),
+    };
+    if let Err(err) = state
         .store
         .set_scim_external_id_tx(&mut *tx, account.account_id(), input.external_id.as_deref())
         .await
-        .map_err(|err| match err {
-            monaca_store::StoreError::AlreadyExists { .. } => ApiError::problem(
-                crate::error::kinds::ACCOUNT_EXISTS,
-                "a user with this externalId already exists",
-            ),
-            other => ApiError::from(other),
-        })?;
+    {
+        return match err {
+            monaca_store::StoreError::AlreadyExists { .. } => {
+                tx.rollback().await?;
+                Ok(scim_conflict("a user with this externalId already exists"))
+            }
+            other => Err(ApiError::from(other)),
+        };
+    }
     tx.commit().await?;
 
     // `active:false` on create is a deactivation, and it has to revoke what the just-created
@@ -685,30 +724,75 @@ pub async fn create_user(
         account.state == "active",
         input.external_id.as_deref(),
     );
-    Ok((StatusCode::CREATED, Json(resource)).into_response())
+    Ok(scim_response(StatusCode::CREATED, resource))
 }
 
 /// Query parameters of `GET /t/{tenant}/scim/v2/Users`.
 #[derive(Debug, serde::Deserialize)]
 pub struct UsersQuery {
-    /// A SCIM filter. Only `userName eq "…"` is supported (ADR-0007 §4).
+    /// A SCIM filter: `userName eq "…"` or `externalId eq "…"` (ADR-0007 §4).
     pub filter: Option<String>,
+    /// SCIM's 1-based page start; anything below 1 is treated as 1.
+    #[serde(rename = "startIndex")]
+    pub start_index: Option<i64>,
+    /// Page size, default 100, capped at 200 — the ceiling `ServiceProviderConfig` advertises.
+    pub count: Option<i64>,
+}
+
+/// The one filter shape a provisioning client sends before a create.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ScimFilter {
+    /// `userName eq "…"` — the account's email address.
+    UserName(String),
+    /// `externalId eq "…"` — the identity provider's own correlation id.
+    ExternalId(String),
+}
+
+/// Parse the supported SCIM filters, or refuse anything else.
+///
+/// Attribute names and operators are case-insensitive (RFC 7644 §3.4.2.2). Everything else —
+/// another attribute, another operator, `and`/`or`, parentheses — is refused by the caller with
+/// `invalidFilter`, because ignoring a filter is worse than refusing it: "look up this user" would
+/// quietly become "return the first user" and the IdP would update the wrong account.
+pub fn parse_scim_filter(filter: &str) -> Result<ScimFilter, ()> {
+    let mut parts = filter.split_whitespace();
+    let attribute = parts.next().ok_or(())?;
+    let operator = parts.next().ok_or(())?;
+    let value = parts.next().ok_or(())?;
+    if parts.next().is_some() || !operator.eq_ignore_ascii_case("eq") {
+        return Err(());
+    }
+    let value = value.trim_matches('"');
+    if value.is_empty() {
+        return Err(());
+    }
+    if attribute.eq_ignore_ascii_case("userName") {
+        return Ok(ScimFilter::UserName(value.to_owned()));
+    }
+    if attribute.eq_ignore_ascii_case("externalId") {
+        return Ok(ScimFilter::ExternalId(value.to_owned()));
+    }
+    Err(())
 }
 
 /// `GET /t/{tenant}/scim/v2/Users`.
 ///
-/// Only `userName eq "…"` is supported, because it is the one query an IdP runs before creating a
-/// user — "does this person exist already". A filter the service does not implement is refused with
-/// `invalidFilter` rather than ignored: silently ignoring an operator would turn "look up this user"
-/// into "return the first user", and an IdP would then update the wrong account.
+/// A filter answers the one lookup an IdP runs before creating a user — "does this person exist
+/// already" — by either `userName` or `externalId`. Without a filter the whole directory pages,
+/// ordered by `primary_email` so a sync that walks the pages sees a stable order. A filter the
+/// service does not implement is refused with `invalidFilter` rather than ignored.
 #[utoipa::path(
     get,
     path = "/t/{tenant}/scim/v2/Users",
     tag = "scim",
     summary = "List or look up users",
-    params(("filter" = Option<String>, Query, description = "userName eq \"…\"")),
+    params(
+        ("filter" = Option<String>, Query, description = "userName eq \"…\" or externalId eq \"…\""),
+        ("startIndex" = Option<i64>, Query, description = "1-based page start; default 1"),
+        ("count" = Option<i64>, Query, description = "Page size; default 100, max 200")
+    ),
     responses(
-        (status = 200, description = "A ListResponse with the matching user, or none.", body = serde_json::Value),
+        (status = 200, description = "A ListResponse with the matching users, or none.", body = serde_json::Value),
         (status = 400, description = "An unsupported filter.", body = serde_json::Value),
     )
 )]
@@ -725,57 +809,69 @@ pub async fn list_users(
         crate::management::ManagementAccess::Read,
     )
     .await?;
-    let filter = query.filter.as_deref().unwrap_or("");
-    let Some(user_name) = parse_user_name_filter(filter) else {
-        return Err(ApiError::problem(
-            crate::error::kinds::INVALID_REQUEST,
-            "only filter=userName eq \"…\" is supported",
+    let start_index = query.start_index.unwrap_or(1).max(1);
+    let count = query.count.unwrap_or(100).clamp(1, 200);
+    let filter = query
+        .filter
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+
+    let Some(filter) = filter else {
+        let (rows, total) = state
+            .store
+            .scim_accounts_page(&tenant, start_index - 1, count)
+            .await?;
+        let mut resources = Vec::with_capacity(rows.len());
+        for row in &rows {
+            let external_id = state.store.scim_external_id(&tenant, row.account_id()).await?;
+            resources.push(user_resource(
+                &monaca_types::AccountId::from_uuid(row.id).to_typed_string(),
+                &row.primary_email,
+                row.display_name.as_str(),
+                row.state == "active",
+                external_id.as_deref(),
+            ));
+        }
+        return Ok(scim_response(
+            StatusCode::OK,
+            list_response(resources, total as usize, start_index as usize),
         ));
     };
-    let found = state.store.account_by_email(&tenant, &user_name).await?;
-    let resources = match found {
-        Some((account, _hash)) => {
-            let external_id = state
-                .store
-                .scim_external_id(&tenant, monaca_types::AccountId::from_uuid(account.id))
-                .await?;
-            vec![user_resource(
-                &monaca_types::AccountId::from_uuid(account.id).to_typed_string(),
-                &account.primary_email,
-                account.display_name.as_str(),
-                account.state == "active",
-                external_id.as_deref(),
-            )]
-        }
-        None => Vec::new(),
-    };
-    let total = resources.len();
-    Ok(axum::Json(list_response(resources, total, 1)).into_response())
-}
 
-/// Extract the value from `userName eq "…"`, tolerating extra spaces and an unquoted value.
-///
-/// Returns `None` for any other attribute or operator so the caller can refuse it: a parser that
-/// accepted whatever it was given would silently answer the wrong question.
-fn parse_user_name_filter(filter: &str) -> Option<String> {
-    // Tokenised rather than split on a literal `" eq "`: SCIM attribute names and operators are
-    // case-insensitive (RFC 7644 §3.4.2.2), so `userName EQ "x"` must work, and a literal split
-    // would answer 400 to a client that is entirely within its rights.
-    let mut parts = filter.split_whitespace();
-    let attribute = parts.next()?;
-    let operator = parts.next()?;
-    let value = parts.next()?;
-    if parts.next().is_some() {
-        return None;
+    let found = match parse_scim_filter(filter) {
+        Ok(ScimFilter::UserName(user_name)) => state
+            .store
+            .account_by_email(&tenant, &user_name)
+            .await?
+            .map(|(account, _hash)| account),
+        Ok(ScimFilter::ExternalId(external_id)) => state
+            .store
+            .account_by_scim_external_id(&tenant, &external_id)
+            .await?,
+        Err(()) => {
+            return Ok(scim_invalid(
+                "invalidFilter",
+                "only filter=userName eq \"…\" and filter=externalId eq \"…\" are supported",
+            ));
+        }
+    };
+    let mut resources = Vec::new();
+    if let Some(account) = found {
+        let external_id = state.store.scim_external_id(&tenant, account.account_id()).await?;
+        resources.push(user_resource(
+            &monaca_types::AccountId::from_uuid(account.id).to_typed_string(),
+            &account.primary_email,
+            account.display_name.as_str(),
+            account.state == "active",
+            external_id.as_deref(),
+        ));
     }
-    if !attribute.eq_ignore_ascii_case("userName") || !operator.eq_ignore_ascii_case("eq") {
-        return None;
-    }
-    let value = value.trim_matches('"');
-    if value.is_empty() {
-        return None;
-    }
-    Some(value.to_owned())
+    let total = resources.len();
+    Ok(scim_response(
+        StatusCode::OK,
+        list_response(resources, total, start_index as usize),
+    ))
 }
 
 /// The authentication step every data-bearing SCIM route shares.
@@ -879,21 +975,39 @@ async fn scim_org(
     Ok((tenant, org))
 }
 
+/// Query parameters of `GET /t/{tenant}/scim/v2/Groups`.
+#[derive(Debug, serde::Deserialize)]
+pub struct GroupsQuery {
+    /// Present means the client asked for a filter this surface does not implement.
+    pub filter: Option<String>,
+    /// SCIM's 1-based page start; anything below 1 is treated as 1.
+    #[serde(rename = "startIndex")]
+    pub start_index: Option<i64>,
+    /// Page size, default 100, capped at 200.
+    pub count: Option<i64>,
+}
+
 /// `GET /t/{tenant}/scim/v2/Groups`.
 #[utoipa::path(
     get,
     path = "/t/{tenant}/scim/v2/Groups",
     tag = "scim",
     summary = "List the groups of the key's organisation",
+    params(
+        ("filter" = Option<String>, Query, description = "Refused: groups support no filter"),
+        ("startIndex" = Option<i64>, Query, description = "1-based page start; default 1"),
+        ("count" = Option<i64>, Query, description = "Page size; default 100, max 200")
+    ),
     responses(
         (status = 200, description = "A ListResponse of groups.", body = serde_json::Value),
-        (status = 400, description = "The key is not bound to an organisation.", body = serde_json::Value),
+        (status = 400, description = "The key is not bound to an organisation, or a filter was sent.", body = serde_json::Value),
     )
 )]
 pub async fn list_scim_groups(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Path(slug): Path<String>,
+    Query(query): Query<GroupsQuery>,
 ) -> Result<Response, ApiError> {
     let (tenant, org) = scim_org(
         &state,
@@ -902,9 +1016,25 @@ pub async fn list_scim_groups(
         crate::management::ManagementAccess::Read,
     )
     .await?;
+    // Groups support no filter. Refusing is the honest answer: answering a filter the service does
+    // not implement would make a connector believe the result was narrowed.
+    if query
+        .filter
+        .as_deref()
+        .map(str::trim)
+        .is_some_and(|value| !value.is_empty())
+    {
+        return Ok(scim_invalid(
+            "invalidFilter",
+            "the Groups surface supports no filter",
+        ));
+    }
+    let start_index = query.start_index.unwrap_or(1).max(1);
+    let count = query.count.unwrap_or(100).clamp(1, 200);
     let groups = state.store.groups(&tenant, &org).await?;
-    let mut resources = Vec::with_capacity(groups.len());
-    for group in groups {
+    let total = groups.len();
+    let mut resources = Vec::with_capacity(count as usize);
+    for group in groups.into_iter().skip((start_index - 1) as usize).take(count as usize) {
         // A SCIM list is how an IdP reconciles membership. Omitting `members` here makes every
         // group look empty, so the connector either removes everybody or re-adds them on every
         // sweep. Read membership from `group_members`; an empty group then legitimately omits
@@ -925,8 +1055,10 @@ pub async fn list_scim_groups(
             &members,
         ));
     }
-    let total = resources.len();
-    Ok(axum::Json(list_response(resources, total, 1)).into_response())
+    Ok(scim_response(
+        StatusCode::OK,
+        list_response(resources, total, start_index as usize),
+    ))
 }
 
 /// `GET /t/{tenant}/scim/v2/Groups/{id}` — the read a provisioning client makes after a create.
@@ -938,7 +1070,7 @@ pub async fn get_scim_group(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Path((slug, id)): Path<(String, String)>,
-) -> Result<axum::Json<Value>, ApiError> {
+) -> Result<Response, ApiError> {
     let (tenant, org) = scim_org(
         &state,
         &headers,
@@ -962,11 +1094,14 @@ pub async fn get_scim_group(
             )
         })
         .collect();
-    Ok(axum::Json(group_resource(
-        &monaca_types::GroupId::from_uuid(group.id).to_typed_string(),
-        &group.display_name,
-        &members,
-    )))
+    Ok(scim_response(
+        StatusCode::OK,
+        group_resource(
+            &monaca_types::GroupId::from_uuid(group.id).to_typed_string(),
+            &group.display_name,
+            &members,
+        ),
+    ))
 }
 
 /// `PATCH /t/{tenant}/scim/v2/Groups/{id}` — membership changes.
@@ -979,7 +1114,7 @@ pub async fn patch_scim_group(
     headers: HeaderMap,
     Path((slug, id)): Path<(String, String)>,
     Json(body): Json<Value>,
-) -> Result<axum::Json<Value>, ApiError> {
+) -> Result<Response, ApiError> {
     let (tenant, org) = scim_org(
         &state,
         &headers,
@@ -993,25 +1128,25 @@ pub async fn patch_scim_group(
         .group_by_id(&tenant, &org, group_id.uuid())
         .await?
         .ok_or_else(|| ApiError::not_found("group"))?;
-    let operations = body
+    let Some(operations) = body
         .get("Operations")
         .or_else(|| body.get("operations"))
         .and_then(Value::as_array)
-        .ok_or_else(|| {
-            ApiError::problem(
-                crate::error::kinds::INVALID_REQUEST,
-                "a group patch must carry an Operations array",
-            )
-        })?;
+    else {
+        return Ok(scim_invalid(
+            "invalidValue",
+            "a group patch must carry an Operations array",
+        ));
+    };
     for operation in operations {
         let op = operation
             .get("op")
             .and_then(Value::as_str)
             .unwrap_or_default();
         if op != "add" && op != "remove" && op != "replace" {
-            return Err(ApiError::problem(
-                crate::error::kinds::INVALID_REQUEST,
-                format!("unsupported patch op `{op}`"),
+            return Ok(scim_invalid(
+                "invalidSyntax",
+                &format!("unsupported patch op `{op}`"),
             ));
         }
         let members = operation
@@ -1020,21 +1155,18 @@ pub async fn patch_scim_group(
             .cloned()
             .unwrap_or_default();
         if members.is_empty() {
-            return Err(ApiError::problem(
-                crate::error::kinds::INVALID_REQUEST,
+            return Ok(scim_invalid(
+                "invalidValue",
                 "a members patch must name at least one member",
             ));
         }
         for member in members {
-            let raw = member.get("value").and_then(Value::as_str).ok_or_else(|| {
-                ApiError::problem(
-                    crate::error::kinds::INVALID_REQUEST,
-                    "each member needs a `value`",
-                )
-            })?;
-            let account = monaca_types::AccountId::parse(raw).map_err(|_| {
-                ApiError::problem(crate::error::kinds::INVALID_REQUEST, "not an account id")
-            })?;
+            let Some(raw) = member.get("value").and_then(Value::as_str) else {
+                return Ok(scim_invalid("invalidValue", "each member needs a `value`"));
+            };
+            let Ok(account) = monaca_types::AccountId::parse(raw) else {
+                return Ok(scim_invalid("invalidValue", "not an account id"));
+            };
             if op == "remove" {
                 state
                     .store
@@ -1048,9 +1180,9 @@ pub async fn patch_scim_group(
                 .account_is_org_member(&tenant, &org, account.uuid())
                 .await?
             {
-                return Err(ApiError::problem(
-                    crate::error::kinds::INVALID_REQUEST,
-                    format!("member `{raw}` is not in this organisation"),
+                return Ok(scim_invalid(
+                    "invalidValue",
+                    &format!("member `{raw}` is not in this organisation"),
                 ));
             }
             state
@@ -1069,11 +1201,14 @@ pub async fn patch_scim_group(
             )
         })
         .collect();
-    Ok(axum::Json(group_resource(
-        &monaca_types::GroupId::from_uuid(group.id).to_typed_string(),
-        &group.display_name,
-        &members,
-    )))
+    Ok(scim_response(
+        StatusCode::OK,
+        group_resource(
+            &monaca_types::GroupId::from_uuid(group.id).to_typed_string(),
+            &group.display_name,
+            &members,
+        ),
+    ))
 }
 /// `POST /t/{tenant}/scim/v2/Groups`.
 #[utoipa::path(
@@ -1100,17 +1235,19 @@ pub async fn create_scim_group(
         crate::management::ManagementAccess::Write,
     )
     .await?;
-    let input = parse_group_create(&body)
-        .map_err(|error| ApiError::problem(crate::error::kinds::INVALID_REQUEST, error.detail))?;
+    let input = match parse_group_create(&body) {
+        Ok(input) => input,
+        Err(error) => return Ok(scim_invalid(error.scim_type, &error.detail)),
+    };
     // Validate every member before creating anything. A stale member id must not leave a group
     // behind that the IdP cannot complete on retry (the retry would hit the name conflict).
     let mut member_ids = Vec::new();
     let mut members = Vec::new();
     let mut seen = std::collections::HashSet::new();
     for member in input.member_ids.unwrap_or_default() {
-        let account = monaca_types::AccountId::parse(&member).map_err(|_| {
-            ApiError::problem(crate::error::kinds::INVALID_REQUEST, "not an account id")
-        })?;
+        let Ok(account) = monaca_types::AccountId::parse(&member) else {
+            return Ok(scim_invalid("invalidValue", "not an account id"));
+        };
         if !seen.insert(account.uuid()) {
             continue;
         }
@@ -1119,24 +1256,31 @@ pub async fn create_scim_group(
             .account_is_org_member(&tenant, &org, account.uuid())
             .await?
         {
-            return Err(ApiError::problem(
-                crate::error::kinds::INVALID_REQUEST,
-                format!("member `{member}` is not in this organisation"),
+            return Ok(scim_invalid(
+                "invalidValue",
+                &format!("member `{member}` is not in this organisation"),
             ));
         }
         member_ids.push(account.uuid());
         members.push((account.to_typed_string(), String::new()));
     }
-    let group = state
+    let group = match state
         .store
         .create_group_with_members(&tenant, &org, &input.display_name, "", &member_ids)
-        .await?;
+        .await
+    {
+        Ok(group) => group,
+        Err(monaca_store::StoreError::AlreadyExists { .. }) => {
+            return Ok(scim_conflict("a group with this displayName already exists"));
+        }
+        Err(other) => return Err(ApiError::from(other)),
+    };
     let resource = group_resource(
         &monaca_types::GroupId::from_uuid(group.id).to_typed_string(),
         &group.name,
         &members,
     );
-    Ok((StatusCode::CREATED, axum::Json(resource)).into_response())
+    Ok(scim_response(StatusCode::CREATED, resource))
 }
 
 /// `DELETE /t/{tenant}/scim/v2/Groups/{id}`.
@@ -1205,40 +1349,42 @@ pub async fn patch_user(
         crate::management::ManagementAccess::Write,
     )
     .await?;
-    let account_id =
-        monaca_types::AccountId::parse(&id).map_err(|_| ApiError::not_found("user"))?;
-    let active = active_from_patch(&body).ok_or_else(|| {
-        ApiError::problem(
-            crate::error::kinds::INVALID_REQUEST,
-            "the patch must set `active`",
-        )
-    })?;
-    let existing = state
+    let Ok(account_id) = monaca_types::AccountId::parse(&id) else {
+        return Ok(scim_missing("no such user"));
+    };
+    let active = active_from_patch(&body);
+    let external_id = external_id_from_patch(&body);
+    if active.is_none() && external_id.is_none() {
+        return Ok(scim_invalid(
+            "invalidValue",
+            "the patch must set `active` or `externalId`",
+        ));
+    }
+    if state
         .store
         .account_by_id(&tenant, account_id)
         .await?
-        .ok_or_else(|| ApiError::not_found("user"))?;
-    let target = if active { "active" } else { "disabled" };
-    if existing.state != target {
-        if !state
+        .is_none()
+    {
+        return Ok(scim_missing("no such user"));
+    }
+    if let Some(active) = active
+        && !apply_user_active(&state, &tenant, account_id, active).await?
+    {
+        return Ok(scim_missing("no such user"));
+    }
+    if let Some(external_id) = external_id
+        && let Err(err) = state
             .store
-            .set_account_state(&tenant, account_id, target)
-            .await?
-        {
-            return Err(ApiError::not_found("user"));
-        }
-        if !active {
-            // Revoking both is deliberate: a session token and a refresh token are two independent
-            // ways back in, and disabling an account while one of them survives is not a disable.
-            state
-                .store
-                .revoke_account_sessions(&tenant, account_id)
-                .await?;
-            state
-                .store
-                .revoke_account_refresh_tokens(&tenant, account_id)
-                .await?;
-        }
+            .set_scim_external_id(&tenant, account_id, external_id.as_deref())
+            .await
+    {
+        return match err {
+            monaca_store::StoreError::AlreadyExists { .. } => {
+                Ok(scim_conflict("a user with this externalId already exists"))
+            }
+            other => Err(ApiError::from(other)),
+        };
     }
     let account = state
         .store
@@ -1253,7 +1399,7 @@ pub async fn patch_user(
         account.state == "active",
         external_id.as_deref(),
     );
-    Ok(axum::Json(resource).into_response())
+    Ok(scim_response(StatusCode::OK, resource))
 }
 
 /// `GET /t/{tenant}/scim/v2/Users/{id}` — read one user back.
@@ -1265,7 +1411,7 @@ pub async fn get_user(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Path((slug, id)): Path<(String, String)>,
-) -> Result<axum::Json<Value>, ApiError> {
+) -> Result<Response, ApiError> {
     let (tenant, _admin) = scim_admin(
         &state,
         &headers,
@@ -1281,13 +1427,104 @@ pub async fn get_user(
         .await?
         .ok_or_else(|| ApiError::not_found("user"))?;
     let external_id = state.store.scim_external_id(&tenant, account_id).await?;
-    Ok(axum::Json(user_resource(
-        &monaca_types::AccountId::from_uuid(account.id).to_typed_string(),
-        &account.primary_email,
-        account.display_name.as_str(),
-        account.state == "active",
-        external_id.as_deref(),
-    )))
+    Ok(scim_response(
+        StatusCode::OK,
+        user_resource(
+            &monaca_types::AccountId::from_uuid(account.id).to_typed_string(),
+            &account.primary_email,
+            account.display_name.as_str(),
+            account.state == "active",
+            external_id.as_deref(),
+        ),
+    ))
+}
+
+/// Apply `active` to an account, revoking what a deactivation must end.
+///
+/// Returns `false` when the account vanished between the read and the write. Both revocations are
+/// deliberate: a session and a refresh token are two independent ways back in.
+async fn apply_user_active(
+    state: &Arc<AppState>,
+    tenant: &monaca_store::TenantRow,
+    account_id: monaca_types::AccountId,
+    active: bool,
+) -> Result<bool, ApiError> {
+    let target = if active { "active" } else { "disabled" };
+    let Some(existing) = state.store.account_by_id(tenant, account_id).await? else {
+        return Ok(false);
+    };
+    if existing.state == target {
+        return Ok(true);
+    }
+    if !state
+        .store
+        .set_account_state(tenant, account_id, target)
+        .await?
+    {
+        return Ok(false);
+    }
+    if !active {
+        state
+            .store
+            .revoke_account_sessions(tenant, account_id)
+            .await?;
+        state
+            .store
+            .revoke_account_refresh_tokens(tenant, account_id)
+            .await?;
+    }
+    Ok(true)
+}
+
+/// Read an `externalId` replacement from a plain body or an `Operations` array.
+///
+/// The outer `Option` is "did the patch mention it", the inner one "what value": `remove` and an
+/// explicit `null` both clear the correlation id, which is a different request from not naming it.
+fn external_id_from_patch(body: &Value) -> Option<Option<String>> {
+    if let Some(value) = body.get("externalId") {
+        return Some(match value {
+            Value::Null => None,
+            Value::String(raw) => {
+                let trimmed = raw.trim();
+                (!trimmed.is_empty()).then(|| trimmed.to_owned())
+            }
+            // A non-string externalId is the client's mistake; treat it as "clear" rather than
+            // storing a rendered number or boolean as an identity.
+            _ => None,
+        });
+    }
+    let operations = body
+        .get("Operations")
+        .or_else(|| body.get("operations"))?
+        .as_array()?;
+    for operation in operations {
+        // RFC 7644 §3.5.2 lets a path be the bare attribute or a schema-qualified URN.
+        let Some(path) = operation.get("path").and_then(Value::as_str) else {
+            continue;
+        };
+        if !path.eq_ignore_ascii_case("externalId")
+            && !path
+                .to_ascii_lowercase()
+                .ends_with(":user:externalid")
+        {
+            continue;
+        }
+        let op = operation
+            .get("op")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        if op.eq_ignore_ascii_case("remove") {
+            return Some(None);
+        }
+        return Some(match operation.get("value") {
+            Some(Value::String(raw)) => {
+                let trimmed = raw.trim();
+                (!trimmed.is_empty()).then(|| trimmed.to_owned())
+            }
+            _ => None,
+        });
+    }
+    None
 }
 
 /// Read the requested `active` from either a plain body or an `Operations` array.
@@ -1305,6 +1542,214 @@ fn active_from_patch(body: &Value) -> Option<bool> {
             }
             operation.get("value")?.as_bool()
         })
+}
+
+/// `PUT /t/{tenant}/scim/v2/Users/{id}` — the RFC 7644 §3.5.1 replace.
+///
+/// `userName` is immutable here. It is the account's verified email, and letting a provisioning
+/// sync rewrite it would both free an address for an unrelated account and bypass the verified
+/// change flow; the reference IdPs send the same `userName` on every replace, so refusing a
+/// difference costs nothing and prevents that. `displayName`, `active` and `externalId` are
+/// replaced, with `externalId` absent meaning "no correlation id".
+#[utoipa::path(
+    put,
+    path = "/t/{tenant}/scim/v2/Users/{id}",
+    tag = "scim",
+    summary = "Replace a user",
+    responses(
+        (status = 200, description = "The user as it now stands.", body = serde_json::Value),
+        (status = 400, description = "An invalid body, or a changed userName.", body = serde_json::Value),
+        (status = 404, description = "No such user in this tenant.", body = serde_json::Value),
+    )
+)]
+pub async fn put_user(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path((slug, id)): Path<(String, String)>,
+    Json(body): Json<Value>,
+) -> Result<Response, ApiError> {
+    let (tenant, _admin) = scim_admin(
+        &state,
+        &headers,
+        &slug,
+        crate::management::ManagementAccess::Write,
+    )
+    .await?;
+    let Ok(account_id) = monaca_types::AccountId::parse(&id) else {
+        return Ok(scim_missing("no such user"));
+    };
+    let Some(existing) = state.store.account_by_id(&tenant, account_id).await? else {
+        return Ok(scim_missing("no such user"));
+    };
+    let input = match parse_user_create(&body) {
+        Ok(input) => input,
+        Err(error) => return Ok(scim_invalid(error.scim_type, &error.detail)),
+    };
+    if !existing.primary_email.eq_ignore_ascii_case(&input.user_name) {
+        return Ok(scim_invalid("invalidValue", "userName cannot be changed"));
+    }
+
+    let display_name = input.display_name.as_deref().unwrap_or("");
+    if display_name != existing.display_name {
+        state
+            .store
+            .update_display_name(&tenant, account_id, display_name)
+            .await?;
+    }
+    if let Err(err) = state
+        .store
+        .set_scim_external_id(&tenant, account_id, input.external_id.as_deref())
+        .await
+    {
+        return match err {
+            monaca_store::StoreError::AlreadyExists { .. } => {
+                Ok(scim_conflict("a user with this externalId already exists"))
+            }
+            other => Err(ApiError::from(other)),
+        };
+    }
+    if let Some(active) = input.active
+        && !apply_user_active(&state, &tenant, account_id, active).await?
+    {
+        return Ok(scim_missing("no such user"));
+    }
+
+    let account = state
+        .store
+        .account_by_id(&tenant, account_id)
+        .await?
+        .ok_or_else(|| ApiError::not_found("user"))?;
+    let external_id = state.store.scim_external_id(&tenant, account_id).await?;
+    Ok(scim_response(
+        StatusCode::OK,
+        user_resource(
+            &monaca_types::AccountId::from_uuid(account.id).to_typed_string(),
+            &account.primary_email,
+            account.display_name.as_str(),
+            account.state == "active",
+            external_id.as_deref(),
+        ),
+    ))
+}
+
+/// `PUT /t/{tenant}/scim/v2/Groups/{id}` — the RFC 7644 §3.5.1 replace.
+///
+/// `displayName` is the group's name in this service, and `members` replaces the membership
+/// exactly: a member the body does not name is removed. Every named account must already belong to
+/// the organisation, which is the same rule the create and patch paths apply.
+#[utoipa::path(
+    put,
+    path = "/t/{tenant}/scim/v2/Groups/{id}",
+    tag = "scim",
+    summary = "Replace a group",
+    responses(
+        (status = 200, description = "The group as it now stands.", body = serde_json::Value),
+        (status = 400, description = "An invalid body, or a member outside the organisation.", body = serde_json::Value),
+        (status = 404, description = "No such group in this organisation.", body = serde_json::Value),
+        (status = 409, description = "A group with this displayName already exists.", body = serde_json::Value),
+    )
+)]
+pub async fn put_scim_group(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path((slug, id)): Path<(String, String)>,
+    Json(body): Json<Value>,
+) -> Result<Response, ApiError> {
+    let (tenant, org) = scim_org(
+        &state,
+        &headers,
+        &slug,
+        crate::management::ManagementAccess::Write,
+    )
+    .await?;
+    let Ok(group_id) = monaca_types::GroupId::parse(&id) else {
+        return Ok(scim_missing("no such group"));
+    };
+    if state
+        .store
+        .group_by_id(&tenant, &org, group_id.uuid())
+        .await?
+        .is_none()
+    {
+        return Ok(scim_missing("no such group"));
+    }
+    let input = match parse_group_create(&body) {
+        Ok(input) => input,
+        Err(error) => return Ok(scim_invalid(error.scim_type, &error.detail)),
+    };
+
+    let group = match state
+        .store
+        .rename_group(&tenant, &org, group_id.uuid(), &input.display_name)
+        .await
+    {
+        Ok(Some(group)) => group,
+        Ok(None) => return Ok(scim_missing("no such group")),
+        Err(monaca_store::StoreError::AlreadyExists { .. }) => {
+            return Ok(scim_conflict("a group with this displayName already exists"));
+        }
+        Err(other) => return Err(ApiError::from(other)),
+    };
+
+    // Validate every member before touching the group, so a stale id cannot leave a half-replaced
+    // membership that the IdP's retry would then finish from a different starting point.
+    let mut desired = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for member in input.member_ids.unwrap_or_default() {
+        let Ok(account) = monaca_types::AccountId::parse(&member) else {
+            return Ok(scim_invalid("invalidValue", "not an account id"));
+        };
+        if !seen.insert(account.uuid()) {
+            continue;
+        }
+        if !state
+            .store
+            .account_is_org_member(&tenant, &org, account.uuid())
+            .await?
+        {
+            return Ok(scim_invalid(
+                "invalidValue",
+                &format!("member `{member}` is not in this organisation"),
+            ));
+        }
+        desired.push(account.uuid());
+    }
+
+    let current = state.store.group_members(&tenant, &org, group.id).await?;
+    for account in &current {
+        if !desired.contains(account) {
+            state
+                .store
+                .remove_group_member(&tenant, &org, group.id, *account)
+                .await?;
+        }
+    }
+    for account in &desired {
+        if !current.contains(account) {
+            state
+                .store
+                .add_group_member(&tenant, &org, group.id, *account)
+                .await?;
+        }
+    }
+
+    let members: Vec<(String, String)> = desired
+        .iter()
+        .map(|account| {
+            (
+                monaca_types::AccountId::from_uuid(*account).to_typed_string(),
+                String::new(),
+            )
+        })
+        .collect();
+    Ok(scim_response(
+        StatusCode::OK,
+        group_resource(
+            &monaca_types::GroupId::from_uuid(group.id).to_typed_string(),
+            &group.name,
+            &members,
+        ),
+    ))
 }
 
 /// `DELETE /t/{tenant}/scim/v2/Users/{id}` — deactivation, not deletion.
@@ -1367,10 +1812,14 @@ mod filter_and_patch_tests {
     use super::*;
 
     #[test]
-    fn the_supported_filter_is_parsed() {
+    fn the_supported_filters_are_parsed() {
         assert_eq!(
-            parse_user_name_filter("userName eq \"a@example.com\""),
-            Some("a@example.com".to_owned())
+            parse_scim_filter("userName eq \"a@example.com\""),
+            Ok(ScimFilter::UserName("a@example.com".to_owned()))
+        );
+        assert_eq!(
+            parse_scim_filter("externalId eq \"idp-42\""),
+            Ok(ScimFilter::ExternalId("idp-42".to_owned()))
         );
     }
 
@@ -1378,12 +1827,16 @@ mod filter_and_patch_tests {
     #[test]
     fn the_attribute_and_operator_are_case_insensitive() {
         assert_eq!(
-            parse_user_name_filter("userName EQ \"a@example.com\""),
-            Some("a@example.com".to_owned())
+            parse_scim_filter("userName EQ \"a@example.com\""),
+            Ok(ScimFilter::UserName("a@example.com".to_owned()))
         );
         assert_eq!(
-            parse_user_name_filter("USERNAME eq \"a@example.com\""),
-            Some("a@example.com".to_owned())
+            parse_scim_filter("USERNAME eq \"a@example.com\""),
+            Ok(ScimFilter::UserName("a@example.com".to_owned()))
+        );
+        assert_eq!(
+            parse_scim_filter("EXTERNALID Eq \"idp-42\""),
+            Ok(ScimFilter::ExternalId("idp-42".to_owned()))
         );
     }
 
@@ -1391,14 +1844,58 @@ mod filter_and_patch_tests {
     /// that asked for `name eq "x"` and got the first user would update the wrong account.
     #[test]
     fn an_unsupported_attribute_is_refused() {
-        assert_eq!(parse_user_name_filter("name eq \"x\""), None);
-        assert_eq!(parse_user_name_filter("userName sw \"a\""), None);
-        assert_eq!(parse_user_name_filter(""), None);
+        assert_eq!(parse_scim_filter("name eq \"x\""), Err(()));
+        assert_eq!(parse_scim_filter("userName sw \"a\""), Err(()));
+        assert_eq!(parse_scim_filter(""), Err(()));
+        // A compound filter is refused rather than half-answered.
+        assert_eq!(
+            parse_scim_filter("userName eq \"a\" and active eq true"),
+            Err(())
+        );
     }
 
     #[test]
     fn an_empty_filter_value_is_refused() {
-        assert_eq!(parse_user_name_filter("userName eq \"\""), None);
+        assert_eq!(parse_scim_filter("userName eq \"\""), Err(()));
+    }
+
+    /// The envelope a SCIM client parses carries `schemas`, `status` and `scimType`.
+    #[test]
+    fn the_scim_error_envelope_names_its_schema_and_status() {
+        let doc = error_document(400, "only userName and externalId filters", Some("invalidFilter"));
+        assert_eq!(
+            doc["schemas"][0],
+            "urn:ietf:params:scim:api:messages:2.0:Error"
+        );
+        assert_eq!(doc["status"], "400");
+        assert_eq!(doc["scimType"], "invalidFilter");
+    }
+
+    /// `externalId` is a replace-on-`PUT` attribute, so clearing it has to be distinguishable from
+    /// not naming it at all.
+    #[test]
+    fn the_external_id_patch_distinguishes_clear_from_absent() {
+        assert_eq!(external_id_from_patch(&serde_json::json!({})), None);
+        assert_eq!(
+            external_id_from_patch(&serde_json::json!({"externalId": "idp-1"})),
+            Some(Some("idp-1".to_owned()))
+        );
+        assert_eq!(
+            external_id_from_patch(&serde_json::json!({"externalId": null})),
+            Some(None)
+        );
+        assert_eq!(
+            external_id_from_patch(&serde_json::json!({
+                "Operations": [{"op": "remove", "path": "externalId"}]
+            })),
+            Some(None)
+        );
+        assert_eq!(
+            external_id_from_patch(&serde_json::json!({
+                "Operations": [{"op": "replace", "path": "externalId", "value": "idp-2"}]
+            })),
+            Some(Some("idp-2".to_owned()))
+        );
     }
 
     #[test]

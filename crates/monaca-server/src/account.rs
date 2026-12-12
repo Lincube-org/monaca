@@ -778,13 +778,25 @@ pub async fn change_password(
         identifiers.push(username);
     }
     check_password(&body.new_password, &experience, &identifiers)?;
+    crate::protocol::check_password_history(
+        &state,
+        &tenant,
+        account.account_id(),
+        &body.new_password,
+    )
+    .await?;
 
     let phc = hash_password(body.new_password.clone(), state.argon)
         .await
         .map_err(ApiError::internal)?;
     state
         .store
-        .set_password(&tenant, account.account_id(), &phc)
+        .rotate_password(
+            &tenant,
+            account.account_id(),
+            &phc,
+            experience.password_history_depth,
+        )
         .await?;
     state
         .store

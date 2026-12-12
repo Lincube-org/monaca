@@ -8,7 +8,7 @@ use monaca_types::AccountId;
 use sqlx::PgConnection;
 
 use crate::provision::TenantRow;
-use crate::repo::unique_conflict;
+use crate::repo::{AccountRow, unique_conflict};
 use crate::{Store, StoreError};
 
 impl Store {
@@ -42,6 +42,52 @@ impl Store {
         set_scim_external_id_tx(&mut *tx, account_id, external_id).await?;
         tx.commit().await?;
         Ok(())
+    }
+
+    /// The account an identity provider's correlation id names, if any.
+    ///
+    /// `externalId eq "…"` is the other lookup an IdP performs before provisioning, and answering it
+    /// locally is the difference between one user and a duplicate with the same correlation id.
+    pub async fn account_by_scim_external_id(
+        &self,
+        tenant: &TenantRow,
+        external_id: &str,
+    ) -> Result<Option<AccountRow>, StoreError> {
+        let pool = self.tenant_pool(&tenant.db_name).await?;
+        Ok(sqlx::query_as::<_, AccountRow>(
+            "SELECT a.id, a.primary_email, a.display_name, a.avatar_url, a.state,
+                    a.is_tenant_admin, a.created_at
+             FROM tenant.scim_user_external_ids s
+             JOIN tenant.accounts a ON a.id = s.account_id
+             WHERE s.external_id = $1",
+        )
+        .bind(external_id)
+        .fetch_optional(&pool)
+        .await?)
+    }
+
+    /// One page of accounts ordered by email, plus the size of the whole set (SCIM paging).
+    pub async fn scim_accounts_page(
+        &self,
+        tenant: &TenantRow,
+        offset: i64,
+        limit: i64,
+    ) -> Result<(Vec<AccountRow>, i64), StoreError> {
+        let pool = self.tenant_pool(&tenant.db_name).await?;
+        let total: (i64,) = sqlx::query_as("SELECT count(*) FROM tenant.accounts")
+            .fetch_one(&pool)
+            .await?;
+        let rows = sqlx::query_as::<_, AccountRow>(
+            "SELECT id, primary_email, display_name, avatar_url, state, is_tenant_admin, created_at
+             FROM tenant.accounts
+             ORDER BY primary_email, id
+             OFFSET $1 LIMIT $2",
+        )
+        .bind(offset)
+        .bind(limit)
+        .fetch_all(&pool)
+        .await?;
+        Ok((rows, total.0))
     }
 
     /// The same write on a caller's transaction, so a user and its `externalId` are one commit.

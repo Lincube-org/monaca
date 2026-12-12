@@ -40,8 +40,10 @@ pub struct LdapConnectorRow {
     pub email_attribute: String,
     /// The lower-case email domain this connector owns; UNIQUE across the tenant.
     pub domain: String,
-    /// Whether StartTLS was requested. This build refuses `true` rather than silently going plaintext.
+    /// Whether StartTLS was requested: the plaintext connection is upgraded before the bind.
     pub use_start_tls: bool,
+    /// PEM of the CA that signs the directory's certificate. `None` uses the bundled Mozilla roots.
+    pub tls_ca_pem: Option<String>,
     /// Whether the connector may authenticate anyone at all.
     pub enabled: bool,
     /// Creation time.
@@ -70,8 +72,10 @@ pub struct NewLdapConnector<'a> {
     pub email_attribute: &'a str,
     /// The owned email domain.
     pub domain: &'a str,
-    /// StartTLS request; callers pass `false` in this build.
+    /// StartTLS request: the plaintext connection is upgraded before the bind.
     pub use_start_tls: bool,
+    /// PEM of the CA that signs the directory's certificate, or `None` to keep the stored one.
+    pub tls_ca_pem: Option<&'a str>,
     /// Whether the connector is usable.
     pub enabled: bool,
 }
@@ -97,15 +101,17 @@ pub struct LdapConnectorUpdate<'a> {
     pub email_attribute: &'a str,
     /// The owned email domain.
     pub domain: &'a str,
-    /// StartTLS request; callers pass `false` in this build.
+    /// StartTLS request: the plaintext connection is upgraded before the bind.
     pub use_start_tls: bool,
+    /// PEM of the CA that signs the directory's certificate, or `None` to keep the stored one.
+    pub tls_ca_pem: Option<&'a str>,
     /// Whether the connector is usable.
     pub enabled: bool,
 }
 
 const COLUMNS: &str = "id, name, display_name, url, bind_dn, bind_password_sealed, base_dn, \
-                       user_filter, email_attribute, domain, use_start_tls, enabled, created_at, \
-                       updated_at";
+                       user_filter, email_attribute, domain, use_start_tls, tls_ca_pem, enabled, \
+                       created_at, updated_at";
 
 impl Store {
     /// Every connector the tenant configured, ordered by slug.
@@ -197,8 +203,8 @@ impl Store {
         let row = sqlx::query_as::<_, LdapConnectorRow>(sqlx::AssertSqlSafe(format!(
             "INSERT INTO tenant.ldap_connectors
                 (id, name, display_name, url, bind_dn, bind_password_sealed, base_dn,
-                 user_filter, email_attribute, domain, use_start_tls, enabled)
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+                 user_filter, email_attribute, domain, use_start_tls, tls_ca_pem, enabled)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
              RETURNING {COLUMNS}"
         )))
         .bind(Uuid::now_v7())
@@ -212,6 +218,7 @@ impl Store {
         .bind(new.email_attribute)
         .bind(new.domain)
         .bind(new.use_start_tls)
+        .bind(new.tls_ca_pem)
         .bind(new.enabled)
         .fetch_one(&mut *tx)
         .await
@@ -252,8 +259,9 @@ impl Store {
             "UPDATE tenant.ldap_connectors
              SET display_name = $1, url = $2, bind_dn = $3, base_dn = $4, user_filter = $5,
                  email_attribute = $6, domain = $7, use_start_tls = $8, enabled = $9,
-                 bind_password_sealed = COALESCE($10, bind_password_sealed), updated_at = now()
-             WHERE name = $11
+                 bind_password_sealed = COALESCE($10, bind_password_sealed),
+                 tls_ca_pem = COALESCE($11, tls_ca_pem), updated_at = now()
+             WHERE name = $12
              RETURNING {COLUMNS}"
         )))
         .bind(update.display_name)
@@ -266,6 +274,7 @@ impl Store {
         .bind(update.use_start_tls)
         .bind(update.enabled)
         .bind(update.bind_password_sealed)
+        .bind(update.tls_ca_pem)
         .bind(name)
         .fetch_optional(&mut *tx)
         .await

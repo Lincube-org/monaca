@@ -94,6 +94,36 @@ pub mod kinds {
         "State conflict",
         409,
     );
+    /// The interaction is not in the state the request assumed, such as a password-change step
+    /// the flow never asked for.
+    pub const INTERACTION_CONFLICT: ProblemKind = ProblemKind::new(
+        "interaction_conflict",
+        "MONACA_INTERACTION_CONFLICT",
+        "Interaction conflict",
+        409,
+    );
+    /// The MCP tool the caller named is not in the server's scope map, so it may not be called at
+    /// all — a different answer from "you lack the scope for it".
+    pub const TOOL_UNKNOWN: ProblemKind = ProblemKind::new(
+        "tool_unknown",
+        "MONACA_TOOL_UNKNOWN",
+        "Unknown tool",
+        403,
+    );
+    /// The account has not connected its upstream MCP credential yet.
+    pub const MCP_UPSTREAM_NOT_CONNECTED: ProblemKind = ProblemKind::new(
+        "mcp_upstream_not_connected",
+        "MONACA_MCP_UPSTREAM_NOT_CONNECTED",
+        "MCP upstream not connected",
+        401,
+    );
+    /// The upstream MCP server could not be reached or answered incoherently.
+    pub const UPSTREAM_UNAVAILABLE: ProblemKind = ProblemKind::new(
+        "upstream_unavailable",
+        "MONACA_UPSTREAM_UNAVAILABLE",
+        "Upstream unavailable",
+        502,
+    );
     /// A dependency the request needs is temporarily unavailable; the caller may retry.
     pub const UNAVAILABLE: ProblemKind = ProblemKind::new(
         "unavailable",

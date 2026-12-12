@@ -769,6 +769,53 @@ impl AppState {
         Ok(())
     }
 
+    /// Park the interaction on a forced password change (R2).
+    pub async fn mark_password_change(
+        &self,
+        tenant: &TenantRow,
+        id: &str,
+        account: Uuid,
+    ) -> Result<(), monaca_oidc::InteractionError> {
+        self.require_interaction_update(
+            self.store
+                .interaction_password_change(tenant, id, account)
+                .await,
+            tenant,
+            id,
+        )
+        .await?;
+        Ok(())
+    }
+
+    /// The account parked on a forced password change, if any.
+    pub async fn password_change_pending(
+        &self,
+        tenant: &TenantRow,
+        id: &str,
+    ) -> Result<Option<Uuid>, monaca_oidc::InteractionError> {
+        Ok(self
+            .interaction_row(tenant, id)
+            .await?
+            .password_change_account)
+    }
+
+    /// Drop the forced-change marker once the password has been replaced.
+    pub async fn clear_password_change_pending(
+        &self,
+        tenant: &TenantRow,
+        id: &str,
+    ) -> Result<(), monaca_oidc::InteractionError> {
+        self.require_interaction_update(
+            self.store
+                .interaction_clear_password_change(tenant, id)
+                .await,
+            tenant,
+            id,
+        )
+        .await?;
+        Ok(())
+    }
+
     /// Mark this interaction's second factor as satisfied by a completed enrollment.
     pub async fn mark_mfa_satisfied(
         &self,

@@ -19,14 +19,27 @@ import { Copy, Plus, RefreshCw } from "lucide-vue-next";
 import { computed, ref, watch } from "vue";
 
 import { describeError } from "@/api/contract";
-import type { Client, ClientKind } from "@/api/types";
+import type {
+  Client,
+  ClientAccessRuleInput,
+  ClientAccessRuleKind,
+  ClientKind,
+} from "@/api/types";
 import DataView from "@/components/DataView.vue";
 import type { DataColumn } from "@/components/data-view";
 import PageHeader from "@/components/PageHeader.vue";
 import QueryBoundary from "@/components/QueryBoundary.vue";
 import { t } from "@/i18n";
 import { useCanWrite } from "@/composables/use-can-write";
-import { useClients, useCreateClient, useDeleteClient, useRotateClientSecret, useUpdateClient } from "@/queries";
+import {
+  useClientAccessRules,
+  useClients,
+  useCreateClient,
+  useDeleteClient,
+  useReplaceClientAccessRules,
+  useRotateClientSecret,
+  useUpdateClient,
+} from "@/queries";
 import { useUiStore } from "@/stores/ui";
 
 /**
@@ -281,6 +294,120 @@ async function confirmDelete(): Promise<void> {
   }
 }
 
+// --- Access rules (R3) ---------------------------------------------------------------------------
+
+const accessOpen = ref(false);
+const accessTarget = ref<Client | null>(null);
+const accessRules = ref<ClientAccessRuleInput[]>([]);
+const accessKind = ref<ClientAccessRuleKind>("account");
+const accessAccountId = ref("");
+const accessRoleId = ref("");
+const accessOrgId = ref("");
+const accessGroupId = ref("");
+const accessError = ref<string | null>(null);
+
+const accessQuery = useClientAccessRules(() => accessTarget.value?.id ?? null);
+const replaceAccessRules = useReplaceClientAccessRules();
+
+watch(accessQuery.data, (data) => {
+  if (data) accessRules.value = data.items.map(({ id: _id, ...rule }) => rule);
+});
+
+const accessKindLabel: Record<ClientAccessRuleKind, string> = {
+  account: t("applications.accessKindAccount"),
+  role: t("applications.accessKindRole"),
+  org: t("applications.accessKindOrg"),
+  org_role: t("applications.accessKindOrgRole"),
+  group: t("applications.accessKindGroup"),
+};
+
+/** Which id fields the chosen kind needs; the others are hidden and cleared. */
+const accessWantsAccount = computed(() => accessKind.value === "account");
+const accessWantsRole = computed(
+  () => accessKind.value === "role" || accessKind.value === "org_role",
+);
+const accessWantsOrg = computed(
+  () => accessKind.value === "org" || accessKind.value === "org_role" || accessKind.value === "group",
+);
+const accessWantsGroup = computed(() => accessKind.value === "group");
+
+function openAccess(client: Client): void {
+  accessTarget.value = client;
+  accessRules.value = [];
+  accessKind.value = "account";
+  accessAccountId.value = "";
+  accessRoleId.value = "";
+  accessOrgId.value = "";
+  accessGroupId.value = "";
+  accessError.value = null;
+  accessOpen.value = true;
+}
+
+/** Add the rule the form describes to the pending set; nothing is written until Save. */
+function addAccessRule(): void {
+  accessError.value = null;
+  const trimmed = (value: string): string | undefined => value.trim() || undefined;
+  const rule: ClientAccessRuleInput = { kind: accessKind.value };
+  if (accessWantsAccount.value) rule.account_id = trimmed(accessAccountId.value);
+  if (accessWantsRole.value) rule.role_id = trimmed(accessRoleId.value);
+  if (accessWantsOrg.value) rule.org_id = trimmed(accessOrgId.value);
+  if (accessWantsGroup.value) rule.group_id = trimmed(accessGroupId.value);
+  const missing = (
+    [
+      ["account_id", rule.account_id],
+      ["role_id", rule.role_id],
+      ["org_id", rule.org_id],
+      ["group_id", rule.group_id],
+    ] as const
+  ).filter(([key]) => {
+    const required =
+      (key === "account_id" && accessWantsAccount.value) ||
+      (key === "role_id" && accessWantsRole.value) ||
+      (key === "org_id" && accessWantsOrg.value) ||
+      (key === "group_id" && accessWantsGroup.value);
+    return required && rule[key] === undefined;
+  });
+  if (missing.length > 0) {
+    accessError.value = t("applications.accessMissingId");
+    return;
+  }
+  accessRules.value = [...accessRules.value, rule];
+  accessAccountId.value = "";
+  accessRoleId.value = "";
+  accessOrgId.value = "";
+  accessGroupId.value = "";
+}
+
+function removeAccessRule(index: number): void {
+  accessRules.value = accessRules.value.filter((_rule, at) => at !== index);
+}
+
+/** What one rule says, in the order a reader scans it. */
+function accessRuleSummary(rule: ClientAccessRuleInput): string {
+  const parts = [accessKindLabel[rule.kind]];
+  for (const value of [rule.org_id, rule.role_id, rule.group_id, rule.account_id]) {
+    if (value) parts.push(value);
+  }
+  return parts.join(" · ");
+}
+
+async function saveAccessRules(): Promise<void> {
+  const target = accessTarget.value;
+  if (!target) return;
+  accessError.value = null;
+  try {
+    await replaceAccessRules.mutateAsync({ clientId: target.id, rules: accessRules.value });
+    accessOpen.value = false;
+    toast({
+      title: t("applications.accessSavedToast"),
+      description: t("applications.accessSavedDescription", { clientId: target.client_id }),
+      variant: "success",
+    });
+  } catch (error) {
+    accessError.value = describeError(error).title;
+  }
+}
+
 // --- Table helpers -------------------------------------------------------------------------------
 
 function primaryUri(client: Client): string | null {
@@ -364,6 +491,7 @@ const columns: DataColumn[] = [
         <template #cell-actions="{ row: client }">
           <div class="flex flex-wrap justify-end gap-1.5">
             <Button variant="secondary" size="xs" @click="openEdit(client)">{{ t('applications.edit') }}</Button>
+            <Button variant="secondary" size="xs" @click="openAccess(client)">{{ t('applications.access') }}</Button>
             <Button v-if="client.kind === 'confidential'" variant="secondary" size="xs" :disabled="rotateClientSecret.isPending.value || deleteClient.isPending.value" @click="openRotate(client)">{{ t('applications.rotate') }}</Button>
             <Button variant="secondary" size="xs" class="text-ink-muted hover:text-deny" :disabled="deleteClient.isPending.value" @click="openDelete(client)">{{ t('applications.delete') }}</Button>
           </div>
@@ -371,6 +499,7 @@ const columns: DataColumn[] = [
         <template #card-actions="{ row: client }">
           <div class="flex flex-wrap justify-end gap-1.5">
             <Button variant="secondary" size="xs" @click="openEdit(client)">{{ t('applications.edit') }}</Button>
+            <Button variant="secondary" size="xs" @click="openAccess(client)">{{ t('applications.access') }}</Button>
             <Button v-if="client.kind === 'confidential'" variant="secondary" size="xs" :disabled="rotateClientSecret.isPending.value || deleteClient.isPending.value" @click="openRotate(client)">{{ t('applications.rotate') }}</Button>
             <Button variant="secondary" size="xs" class="text-ink-muted hover:text-deny" :disabled="deleteClient.isPending.value" @click="openDelete(client)">{{ t('applications.delete') }}</Button>
           </div>
@@ -563,6 +692,79 @@ const columns: DataColumn[] = [
             @click="confirmRotate"
           >
             {{ rotateClientSecret.isPending.value ? t('common.saving') : t('applications.rotate') }}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+
+    <Dialog v-model:open="accessOpen">
+      <DialogContent class="max-w-[560px]">
+        <DialogHeader>
+          <DialogTitle>{{ t('applications.accessTitle', { clientId: accessTarget?.client_id ?? '' }) }}</DialogTitle>
+          <DialogDescription>{{ t('applications.accessDescription') }}</DialogDescription>
+        </DialogHeader>
+
+        <div class="flex flex-col gap-3">
+          <div v-if="accessQuery.isPending.value" class="text-[12.5px] text-ink-muted">
+            {{ t('common.loading') }}
+          </div>
+          <ul v-else-if="accessRules.length > 0" class="flex flex-col gap-1.5">
+            <li
+              v-for="(rule, index) in accessRules"
+              :key="`${rule.kind}-${index}-${accessRuleSummary(rule)}`"
+              class="flex items-center justify-between gap-2 rounded-lg border border-rule bg-surface-muted px-2.5 py-1.5"
+            >
+              <span class="mono-data min-w-0 truncate text-[11.5px] text-ink-muted">{{ accessRuleSummary(rule) }}</span>
+              <Button variant="ghost" size="xs" type="button" @click="removeAccessRule(index)">
+                {{ t('applications.accessRemove') }}
+              </Button>
+            </li>
+          </ul>
+          <p v-else class="text-[12.5px] leading-snug text-ink-muted">{{ t('applications.accessEmpty') }}</p>
+
+          <div class="flex flex-col gap-2 rounded-lg border border-rule px-2.5 py-2">
+            <div class="flex flex-col gap-1.5">
+              <Label for="access-kind">{{ t('applications.accessKind') }}</Label>
+              <NativeSelect id="access-kind" v-model="accessKind">
+                <option v-for="(label, kind) in accessKindLabel" :key="kind" :value="kind">
+                  {{ label }}
+                </option>
+              </NativeSelect>
+            </div>
+            <div v-if="accessWantsOrg" class="flex flex-col gap-1.5">
+              <Label for="access-org">{{ t('applications.accessOrgId') }}</Label>
+              <Input id="access-org" v-model="accessOrgId" placeholder="org_…" autocomplete="off" spellcheck="false" class="mono-data" />
+            </div>
+            <div v-if="accessWantsRole" class="flex flex-col gap-1.5">
+              <Label for="access-role">{{ t('applications.accessRoleId') }}</Label>
+              <Input id="access-role" v-model="accessRoleId" placeholder="rol_…" autocomplete="off" spellcheck="false" class="mono-data" />
+            </div>
+            <div v-if="accessWantsGroup" class="flex flex-col gap-1.5">
+              <Label for="access-group">{{ t('applications.accessGroupId') }}</Label>
+              <Input id="access-group" v-model="accessGroupId" placeholder="grp_…" autocomplete="off" spellcheck="false" class="mono-data" />
+            </div>
+            <div v-if="accessWantsAccount" class="flex flex-col gap-1.5">
+              <Label for="access-account">{{ t('applications.accessAccountId') }}</Label>
+              <Input id="access-account" v-model="accessAccountId" placeholder="acc_…" autocomplete="off" spellcheck="false" class="mono-data" />
+            </div>
+            <Button variant="secondary" size="sm" type="button" class="self-start" @click="addAccessRule">
+              <Plus />
+              {{ t('applications.accessAdd') }}
+            </Button>
+          </div>
+
+          <p v-if="accessError" class="text-[12.5px] text-deny">{{ accessError }}</p>
+        </div>
+
+        <DialogFooter>
+          <Button variant="ghost" type="button" @click="accessOpen = false">{{ t('common.cancel') }}</Button>
+          <Button
+            variant="primary"
+            type="button"
+            :disabled="replaceAccessRules.isPending.value"
+            @click="saveAccessRules"
+          >
+            {{ replaceAccessRules.isPending.value ? t('common.saving') : t('common.save') }}
           </Button>
         </DialogFooter>
       </DialogContent>
