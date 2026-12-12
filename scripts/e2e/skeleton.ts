@@ -1516,24 +1516,39 @@ async function r3IamFlow(base: string, adminToken: string): Promise<StepResult> 
     (deleted.status === 204 || deleted.status === 200) && gone.status === 404,
   ]);
 
-  // 5. The console client's allowlist reads and clears. An empty list means "every member may use
-  //    this application", which is the state the rest of the walk-through expects to leave behind.
-  const rules = await call(`${base}/v1/clients/monaca-console/access-rules`, { headers });
-  const rulesBody = rules.body as { items?: unknown[] };
-  checks.push([
-    "the application allowlist reads",
-    rules.status === 200 && Array.isArray(rulesBody.items),
-  ]);
-  const cleared = await call(`${base}/v1/clients/monaca-console/access-rules`, {
-    method: "PUT",
-    headers,
-    body: JSON.stringify({ rules: [] }),
-  });
-  const clearedBody = cleared.body as { items?: unknown[] };
-  checks.push([
-    "an empty allowlist is written as an empty list",
-    cleared.status === 200 && Array.isArray(clearedBody.items) && clearedBody.items.length === 0,
-  ]);
+  // 5. An application's allowlist reads and clears. The path takes the `cli_…` id, not the OAuth
+  //    `client_id`, so the console client is resolved from the list first. An empty list means
+  //    "every member may use this application", which is the state the rest of the walk-through
+  //    expects to leave behind.
+  const clients = await call(`${base}/v1/clients`, { headers });
+  const clientItems =
+    ((clients.body as { items?: { id?: string; client_id?: string }[] }).items ?? []);
+  const consoleClient =
+    clientItems.find((row) => row.client_id === "monaca-console") ?? clientItems[0];
+  if (consoleClient?.id === undefined) {
+    detail = `no client to read an allowlist from (GET /v1/clients → ${clients.status})`;
+    checks.push(["the application allowlist reads", false]);
+    checks.push(["an empty allowlist is written as an empty list", false]);
+  } else {
+    const rules = await call(`${base}/v1/clients/${consoleClient.id}/access-rules`, { headers });
+    const rulesBody = rules.body as { items?: unknown[] };
+    checks.push([
+      "the application allowlist reads",
+      rules.status === 200 && Array.isArray(rulesBody.items),
+    ]);
+    if (rules.status !== 200) detail = `GET access-rules → ${rules.status} ${text(rules.body)}`;
+    const cleared = await call(`${base}/v1/clients/${consoleClient.id}/access-rules`, {
+      method: "PUT",
+      headers,
+      body: JSON.stringify({ rules: [] }),
+    });
+    const clearedBody = cleared.body as { items?: unknown[] };
+    checks.push([
+      "an empty allowlist is written as an empty list",
+      cleared.status === 200 && Array.isArray(clearedBody.items) && clearedBody.items.length === 0,
+    ]);
+    if (cleared.status !== 200) detail = `PUT access-rules → ${cleared.status} ${text(cleared.body)}`;
+  }
 
   const failed = checks.filter(([, ok]) => !ok).map(([name]) => name);
   return {

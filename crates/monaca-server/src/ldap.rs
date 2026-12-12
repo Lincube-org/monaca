@@ -2599,6 +2599,7 @@ mod tests {
             "connector_id": "corp",
             "url": "ldap://dir.example.test",
             "bind_dn": "uid=svc,dc=example,dc=test",
+            "bind_password": "service-secret",
             "base_dn": "dc=example,dc=test",
             "domain": "example.test",
             "use_start_tls": true,
