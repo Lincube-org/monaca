@@ -13,7 +13,7 @@ use std::sync::LazyLock;
 use serde::Deserialize;
 use sqlx::PgConnection;
 
-use crate::{q, StoreError};
+use crate::{StoreError, q};
 
 /// Where a module migration runs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -123,8 +123,7 @@ pub async fn apply_module_migrations(
         Err(error) => return Err(StoreError::ModuleManifest(error.clone())),
     };
 
-    sqlx::query(q(
-        "CREATE TABLE IF NOT EXISTS module_migrations (
+    sqlx::query(q("CREATE TABLE IF NOT EXISTS module_migrations (
             module      text NOT NULL,
             version     bigint NOT NULL,
             description text NOT NULL,
@@ -132,8 +131,7 @@ pub async fn apply_module_migrations(
             applied_at  timestamptz NOT NULL DEFAULT now(),
             PRIMARY KEY (module, version)
         )"
-        .to_owned(),
-    ))
+    .to_owned()))
     .execute(&mut *tx)
     .await?;
 
@@ -178,7 +176,9 @@ pub async fn apply_module_migrations(
             .bind(&checksum)
             .execute(&mut *tx)
             .await?;
-            report.applied.push((module.name.clone(), migration.version));
+            report
+                .applied
+                .push((module.name.clone(), migration.version));
         }
     }
     Ok(report)
