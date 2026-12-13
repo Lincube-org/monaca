@@ -784,7 +784,11 @@ mod tests {
         }
         assert_eq!(CONTROL.last().map(|migration| migration.0), Some(8));
         assert!(CONTROL[5].2.contains("auth_ip_rate_buckets"));
-        assert!(CONTROL[5].2.contains("PRIMARY KEY (bucket_hash, endpoint, window_start)"));
+        assert!(
+            CONTROL[5]
+                .2
+                .contains("PRIMARY KEY (bucket_hash, endpoint, window_start)")
+        );
         assert!(CONTROL[7].2.contains("gateway_sessions"));
         assert!(CONTROL[7].2.contains("gateway_login_tickets"));
     }

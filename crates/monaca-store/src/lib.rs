@@ -313,7 +313,10 @@ fn env_bool(name: &str, default: bool) -> bool {
 }
 
 fn platform_keys_from_env() -> Option<Vec<[u8; 32]>> {
-    let production = matches!(env_string("MONACA_ENV").as_deref(), Some("prod" | "production"));
+    let production = matches!(
+        env_string("MONACA_ENV").as_deref(),
+        Some("prod" | "production")
+    );
     let current = if production {
         env_string("MONACA_KEK")?
     } else {
@@ -324,7 +327,8 @@ fn platform_keys_from_env() -> Option<Vec<[u8; 32]>> {
     let provider = monaca_crypto::EnvKeyProvider::from_hex_with_previous(
         &current,
         env_string("MONACA_KEK_PREVIOUS").as_deref(),
-    ).ok()?;
+    )
+    .ok()?;
     let mut keys = vec![*provider.platform_kek()];
     if let Some(previous) = provider.previous_platform_kek() {
         keys.push(previous);
@@ -486,12 +490,17 @@ impl Store {
     }
 
     /// Encrypted admin connection metadata. This method is intended for the provisioner only.
-    pub async fn cluster_admin_dsn_enc(&self, cluster_id: uuid::Uuid) -> Result<Vec<u8>, StoreError> {
+    pub async fn cluster_admin_dsn_enc(
+        &self,
+        cluster_id: uuid::Uuid,
+    ) -> Result<Vec<u8>, StoreError> {
         sqlx::query_scalar("SELECT admin_dsn_enc FROM clusters WHERE id = $1")
             .bind(cluster_id)
             .fetch_optional(&self.control)
             .await?
-            .ok_or_else(|| StoreError::Database(format!("cluster `{cluster_id}` has no admin DSN metadata")))
+            .ok_or_else(|| {
+                StoreError::Database(format!("cluster `{cluster_id}` has no admin DSN metadata"))
+            })
     }
 
     /// Encrypted app connection metadata for a tenant's cluster. Admin DSNs are deliberately
@@ -501,7 +510,9 @@ impl Store {
             .bind(cluster_id)
             .fetch_optional(&self.control)
             .await?
-            .ok_or_else(|| StoreError::Database(format!("cluster `{cluster_id}` has no app DSN metadata")))
+            .ok_or_else(|| {
+                StoreError::Database(format!("cluster `{cluster_id}` has no app DSN metadata"))
+            })
     }
 
     /// Locate a preconfigured cluster without exposing its admin DSN.
@@ -514,7 +525,10 @@ impl Store {
     }
 
     /// Current create-job state for a tenant, if one has been requested.
-    pub async fn tenant_provision_job(&self, tenant_id: uuid::Uuid) -> Result<Option<ProvisionJobRow>, StoreError> {
+    pub async fn tenant_provision_job(
+        &self,
+        tenant_id: uuid::Uuid,
+    ) -> Result<Option<ProvisionJobRow>, StoreError> {
         Ok(sqlx::query_as::<_, ProvisionJobRow>(
             "SELECT id, tenant_id, cluster_id, kind, status, attempts, last_error
              FROM provision_jobs WHERE tenant_id=$1 AND kind='tenant.create'
@@ -560,16 +574,21 @@ impl Store {
         let (cache_key, base) = if self.config.allow_control_db_user {
             (db_name.to_owned(), self.config.control_url.clone())
         } else {
-            let cluster_id: Option<uuid::Uuid> = sqlx::query_scalar(
-                "SELECT cluster_id FROM tenants WHERE db_name = $1",
-            )
-            .bind(db_name)
-            .fetch_optional(&self.control)
-            .await?;
-            let cluster_id = cluster_id.ok_or_else(|| StoreError::UnknownTenant(db_name.to_owned()))?;
-            let sealed = self.cluster_app_dsn_enc(cluster_id).await
+            let cluster_id: Option<uuid::Uuid> =
+                sqlx::query_scalar("SELECT cluster_id FROM tenants WHERE db_name = $1")
+                    .bind(db_name)
+                    .fetch_optional(&self.control)
+                    .await?;
+            let cluster_id =
+                cluster_id.ok_or_else(|| StoreError::UnknownTenant(db_name.to_owned()))?;
+            let sealed = self
+                .cluster_app_dsn_enc(cluster_id)
+                .await
                 .map_err(|_| StoreError::ClusterAppDsnUnavailable(cluster_id))?;
-            let keys = self.platform_keys.as_deref().ok_or(StoreError::ClusterDsnKeyUnavailable)?;
+            let keys = self
+                .platform_keys
+                .as_deref()
+                .ok_or(StoreError::ClusterDsnKeyUnavailable)?;
             let opened = monaca_crypto::open_any(keys, &sealed)
                 .map_err(|_| StoreError::ClusterAppDsnUnavailable(cluster_id))?;
             let base = String::from_utf8(opened)
@@ -592,7 +611,7 @@ impl Store {
                 connect_started.elapsed().as_nanos() as u64,
                 Ordering::Relaxed,
             );
-            connected            .map_err(StoreError::from)
+            connected.map_err(StoreError::from)
         })
         .await
     }
@@ -659,9 +678,17 @@ impl Store {
         if self.config.allow_control_db_user {
             return Ok(());
         }
-        for tenant in self.tenants().await?.into_iter().filter(TenantRow::is_active) {
+        for tenant in self
+            .tenants()
+            .await?
+            .into_iter()
+            .filter(TenantRow::is_active)
+        {
             let pool = self.tenant_pool(&tenant.db_name).await.map_err(|err| {
-                StoreError::TenantPoolRole(format!("tenant `{}` pool cannot be opened: {err}", tenant.slug))
+                StoreError::TenantPoolRole(format!(
+                    "tenant `{}` pool cannot be opened: {err}",
+                    tenant.slug
+                ))
             })?;
             let attrs: Option<(String, bool, bool)> = sqlx::query_as(
                 "SELECT r.rolname, r.rolsuper, r.rolinherit FROM pg_roles r WHERE r.rolname=current_user",
@@ -669,13 +696,24 @@ impl Store {
             .fetch_optional(&pool)
             .await?;
             let Some((user, superuser, inherit)) = attrs else {
-                return Err(StoreError::TenantPoolRole(format!("tenant `{}` app login is not visible in pg_roles", tenant.slug)));
+                return Err(StoreError::TenantPoolRole(format!(
+                    "tenant `{}` app login is not visible in pg_roles",
+                    tenant.slug
+                )));
             };
             if superuser || inherit {
-                return Err(StoreError::TenantPoolRole(format!("cluster app login `{user}` must be non-superuser and NOINHERIT")));
+                return Err(StoreError::TenantPoolRole(format!(
+                    "cluster app login `{user}` must be non-superuser and NOINHERIT"
+                )));
             }
-            if let Err(err) = sqlx::query("SELECT 1 FROM tenant.accounts LIMIT 0").execute(&pool).await {
-                return Err(StoreError::TenantPoolRole(format!("tenant `{}` has no app-role grants: {err}", tenant.slug)));
+            if let Err(err) = sqlx::query("SELECT 1 FROM tenant.accounts LIMIT 0")
+                .execute(&pool)
+                .await
+            {
+                return Err(StoreError::TenantPoolRole(format!(
+                    "tenant `{}` has no app-role grants: {err}",
+                    tenant.slug
+                )));
             }
         }
         Ok(())

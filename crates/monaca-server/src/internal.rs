@@ -141,7 +141,10 @@ pub async fn append_audit(
         Ok(id) => {
             let org = state.store.org_by_id(&tenant, id).await?;
             if org.state != "active" {
-                return Err(ApiError::problem(kinds::NOT_FOUND, "organization is not active"));
+                return Err(ApiError::problem(
+                    kinds::NOT_FOUND,
+                    "organization is not active",
+                ));
             }
             org
         }
@@ -228,7 +231,11 @@ pub async fn active_tenants(
     _auth: InternalAuth,
     State(state): State<Arc<AppState>>,
 ) -> Result<Json<Value>, ApiError> {
-    let tenants = state.store.tenants().await?.into_iter()
+    let tenants = state
+        .store
+        .tenants()
+        .await?
+        .into_iter()
         .filter(|tenant| tenant.is_active())
         .map(|tenant| json!({ "slug": tenant.slug, "issuer": tenant.issuer }))
         .collect::<Vec<_>>();

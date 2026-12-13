@@ -108,11 +108,9 @@ impl AppState {
             store.config().mailer_pool_size,
             store.config().mailer_pool_cache,
         );
-        let ip_limit = crate::ip_limit::IpRateLimiter::from_env(
-            &config.environment,
-            config.production,
-        )
-        .map_err(|err| anyhow::anyhow!(err))?;
+        let ip_limit =
+            crate::ip_limit::IpRateLimiter::from_env(&config.environment, config.production)
+                .map_err(|err| anyhow::anyhow!(err))?;
         Ok(Arc::new(Self {
             store: Arc::new(store),
             mailer_store: Arc::new(mailer_store),
@@ -513,21 +511,14 @@ impl AppState {
         }
 
         let fetched = async {
-            let guarded = crate::outbound::guard(
-                url,
-                443,
-                self.config.allow_private_outbound,
-            )
-            .await
-            .map_err(|refusal| {
-                tracing::warn!(reason = refusal.detail(), "JWKS endpoint was refused");
-                "endpoint refused"
-            })?;
-            let client = crate::outbound::client(
-                &guarded,
-                std::time::Duration::from_secs(10),
-            )
-            .map_err(|_| "client build failed")?;
+            let guarded = crate::outbound::guard(url, 443, self.config.allow_private_outbound)
+                .await
+                .map_err(|refusal| {
+                    tracing::warn!(reason = refusal.detail(), "JWKS endpoint was refused");
+                    "endpoint refused"
+                })?;
+            let client = crate::outbound::client(&guarded, std::time::Duration::from_secs(10))
+                .map_err(|_| "client build failed")?;
             let response = client
                 .get(guarded.url.clone())
                 .header(reqwest::header::ACCEPT, "application/json")

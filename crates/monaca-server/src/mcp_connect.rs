@@ -105,7 +105,12 @@ pub async fn mcp_authorize(
         state.config.allow_private_outbound,
     )
     .await
-    .map_err(|_| ApiError::problem(kinds::INVALID_REQUEST, "the OAuth authorization endpoint was refused"))?;
+    .map_err(|_| {
+        ApiError::problem(
+            kinds::INVALID_REQUEST,
+            "the OAuth authorization endpoint was refused",
+        )
+    })?;
 
     let verifier = hex::encode(monaca_crypto::generate_challenge());
     let challenge = pkce_challenge(&verifier);

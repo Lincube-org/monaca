@@ -23,7 +23,7 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::error::{ApiError, kinds};
-use crate::management::{authorize_admin_family, ManagementAccess, ManagementFamily, ts};
+use crate::management::{ManagementAccess, ManagementFamily, authorize_admin_family, ts};
 use crate::state::AppState;
 
 /// One group as the API renders it — also the OpenAPI response schema (R8-09 floor).
@@ -80,7 +80,13 @@ async fn org_for_admin(
     ),
     ApiError,
 > {
-    let (tenant, admin) = authorize_admin_family(state, headers, ManagementAccess::Full, ManagementFamily::Orgs).await?;
+    let (tenant, admin) = authorize_admin_family(
+        state,
+        headers,
+        ManagementAccess::Full,
+        ManagementFamily::Orgs,
+    )
+    .await?;
     let org = state.store.org_by_slug(&tenant, slug).await?;
     Ok((tenant, org, admin))
 }
@@ -121,7 +127,13 @@ async fn org_for(
     headers: &HeaderMap,
     slug: &str,
 ) -> Result<(monaca_store::TenantRow, monaca_store::OrgRow), ApiError> {
-    let (tenant, _admin) = authorize_admin_family(state, headers, ManagementAccess::Full, ManagementFamily::Orgs).await?;
+    let (tenant, _admin) = authorize_admin_family(
+        state,
+        headers,
+        ManagementAccess::Full,
+        ManagementFamily::Orgs,
+    )
+    .await?;
     let org = state.store.org_by_slug(&tenant, slug).await?;
     Ok((tenant, org))
 }

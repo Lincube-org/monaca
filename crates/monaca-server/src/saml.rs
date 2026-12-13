@@ -56,7 +56,7 @@ use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 use uuid::Uuid;
 
 use crate::error::{ApiError, kinds};
-use crate::management::{authorize_admin_family, ManagementAccess, ManagementFamily};
+use crate::management::{ManagementAccess, ManagementFamily, authorize_admin_family};
 use crate::social::check_connector_id;
 use crate::sso::{email_domain, join_org_and_audit, normalise_domains};
 use crate::state::AppState;
@@ -126,7 +126,13 @@ pub async fn create_saml_connector(
     headers: HeaderMap,
     Json(body): Json<CreateSamlConnectorBody>,
 ) -> Result<Response, ApiError> {
-    let (tenant, admin) = authorize_admin_family(&state, &headers, ManagementAccess::Write, ManagementFamily::Connectors).await?;
+    let (tenant, admin) = authorize_admin_family(
+        &state,
+        &headers,
+        ManagementAccess::Write,
+        ManagementFamily::Connectors,
+    )
+    .await?;
     let connector_id = check_connector_id(&body.connector_id)?;
     let display_name = body.display_name.trim();
     if display_name.is_empty() {
@@ -249,7 +255,13 @@ pub async fn list_saml_connectors(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
 ) -> Result<Json<Value>, ApiError> {
-    let (tenant, _) = authorize_admin_family(&state, &headers, ManagementAccess::Read, ManagementFamily::Connectors).await?;
+    let (tenant, _) = authorize_admin_family(
+        &state,
+        &headers,
+        ManagementAccess::Read,
+        ManagementFamily::Connectors,
+    )
+    .await?;
     let rows = state.store.saml_connectors(&tenant).await?;
     let items: Vec<Value> = rows
         .iter()
@@ -264,7 +276,13 @@ pub async fn delete_saml_connector(
     Path(connector_id): Path<String>,
     headers: HeaderMap,
 ) -> Result<StatusCode, ApiError> {
-    let (tenant, admin) = authorize_admin_family(&state, &headers, ManagementAccess::Write, ManagementFamily::Connectors).await?;
+    let (tenant, admin) = authorize_admin_family(
+        &state,
+        &headers,
+        ManagementAccess::Write,
+        ManagementFamily::Connectors,
+    )
+    .await?;
     // The deletion and its record are one transaction.
     let event = AuditEvent {
         id: EventId::new(),

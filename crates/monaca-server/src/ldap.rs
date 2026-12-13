@@ -40,7 +40,7 @@ use tokio_rustls::rustls;
 
 use crate::client_ip::ClientIp;
 use crate::error::{ApiError, kinds};
-use crate::management::{authorize_admin_family, ManagementAccess, ManagementFamily, ts};
+use crate::management::{ManagementAccess, ManagementFamily, authorize_admin_family, ts};
 use crate::state::AppState;
 
 /// The largest BER frame either direction may occupy. The reference server enforces the same cap;
@@ -1931,7 +1931,13 @@ pub async fn list_ldap_connectors(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
 ) -> Result<Json<Value>, ApiError> {
-    let (tenant, _admin) = authorize_admin_family(&state, &headers, ManagementAccess::Read, ManagementFamily::Connectors).await?;
+    let (tenant, _admin) = authorize_admin_family(
+        &state,
+        &headers,
+        ManagementAccess::Read,
+        ManagementFamily::Connectors,
+    )
+    .await?;
     let rows = state.store.ldap_connectors(&tenant).await?;
     let items: Vec<Value> = rows.iter().map(connector_json).collect();
     Ok(Json(json!({ "items": items, "next": null })))
@@ -1954,7 +1960,13 @@ pub async fn create_ldap_connector(
     headers: HeaderMap,
     Json(body): Json<Value>,
 ) -> Result<Response, ApiError> {
-    let (tenant, admin) = authorize_admin_family(&state, &headers, ManagementAccess::Write, ManagementFamily::Connectors).await?;
+    let (tenant, admin) = authorize_admin_family(
+        &state,
+        &headers,
+        ManagementAccess::Write,
+        ManagementFamily::Connectors,
+    )
+    .await?;
     let fields = parse_connector_fields(&body, None)?;
     let password = fields.bind_password.clone().unwrap_or_default();
     let sealed =
@@ -2018,7 +2030,13 @@ pub async fn get_ldap_connector(
     headers: HeaderMap,
     Path(connector): Path<String>,
 ) -> Result<Json<Value>, ApiError> {
-    let (tenant, _admin) = authorize_admin_family(&state, &headers, ManagementAccess::Read, ManagementFamily::Connectors).await?;
+    let (tenant, _admin) = authorize_admin_family(
+        &state,
+        &headers,
+        ManagementAccess::Read,
+        ManagementFamily::Connectors,
+    )
+    .await?;
     let row = state
         .store
         .ldap_connector(&tenant, &connector)
@@ -2046,7 +2064,13 @@ pub async fn update_ldap_connector(
     Path(connector): Path<String>,
     Json(body): Json<Value>,
 ) -> Result<Json<Value>, ApiError> {
-    let (tenant, admin) = authorize_admin_family(&state, &headers, ManagementAccess::Write, ManagementFamily::Connectors).await?;
+    let (tenant, admin) = authorize_admin_family(
+        &state,
+        &headers,
+        ManagementAccess::Write,
+        ManagementFamily::Connectors,
+    )
+    .await?;
     let existing = state
         .store
         .ldap_connector(&tenant, &connector)
@@ -2109,7 +2133,13 @@ pub async fn delete_ldap_connector(
     headers: HeaderMap,
     Path(connector): Path<String>,
 ) -> Result<Response, ApiError> {
-    let (tenant, admin) = authorize_admin_family(&state, &headers, ManagementAccess::Write, ManagementFamily::Connectors).await?;
+    let (tenant, admin) = authorize_admin_family(
+        &state,
+        &headers,
+        ManagementAccess::Write,
+        ManagementFamily::Connectors,
+    )
+    .await?;
     // The row and its event leave together; every field the event names comes from the row that
     // was read above, so the event can be built before the delete.
     let Some(row) = state.store.ldap_connector(&tenant, &connector).await? else {

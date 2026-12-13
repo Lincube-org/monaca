@@ -149,7 +149,10 @@ struct ToolDenial {
 
 /// Normalize a JSON-RPC object or batch into the tool calls that need policy checks.
 /// Non-tool objects remain absent from the collection and are forwarded unchanged.
-fn normalize_tool_calls(payload: &Value, tool_scopes: &serde_json::Map<String, Value>) -> Vec<ToolCall> {
+fn normalize_tool_calls(
+    payload: &Value,
+    tool_scopes: &serde_json::Map<String, Value>,
+) -> Vec<ToolCall> {
     let items = match payload {
         Value::Object(_) => std::slice::from_ref(payload),
         Value::Array(items) => items.as_slice(),
@@ -174,11 +177,22 @@ fn normalize_tool_calls(payload: &Value, tool_scopes: &serde_json::Map<String, V
                 return Some(ToolCall {
                     name,
                     required_scopes: Vec::new(),
-                    denial: Some(ToolDenial { reason: "unknown_tool", missing: None }),
+                    denial: Some(ToolDenial {
+                        reason: "unknown_tool",
+                        missing: None,
+                    }),
                 });
             };
-            let required_scopes = scopes.iter().filter_map(Value::as_str).map(str::to_owned).collect();
-            Some(ToolCall { name, required_scopes, denial: None })
+            let required_scopes = scopes
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect();
+            Some(ToolCall {
+                name,
+                required_scopes,
+                denial: None,
+            })
         })
         .collect()
 }
@@ -217,7 +231,10 @@ async fn forward(
         .await?
         .ok_or_else(|| ApiError::not_found("mcp server"))?;
     if !server.enabled {
-        return Err(ApiError::problem(kinds::STATE_CONFLICT, "this MCP server is disabled"));
+        return Err(ApiError::problem(
+            kinds::STATE_CONFLICT,
+            "this MCP server is disabled",
+        ));
     }
     let expected_audience = mcp_audience(&state.config.public_base_url, &tenant.slug, &server.name);
     let public_url = mcp_request_url(
@@ -246,18 +263,30 @@ async fn forward(
         match serde_json::from_slice::<Value>(body) {
             Ok(value) => value,
             Err(_) if body.iter().find(|byte| !byte.is_ascii_whitespace()) == Some(&b'[') => {
-                return Err(ApiError::problem(kinds::INVALID_REQUEST, "the JSON-RPC batch is malformed"));
+                return Err(ApiError::problem(
+                    kinds::INVALID_REQUEST,
+                    "the JSON-RPC batch is malformed",
+                ));
             }
             Err(_) => {
-                return Err(ApiError::problem(kinds::INVALID_REQUEST, "the JSON-RPC body is malformed"));
+                return Err(ApiError::problem(
+                    kinds::INVALID_REQUEST,
+                    "the JSON-RPC body is malformed",
+                ));
             }
         }
     };
     if matches!(&payload, Value::Array(items) if items.is_empty()) {
-        return Err(ApiError::problem(kinds::INVALID_REQUEST, "the JSON-RPC batch is empty"));
+        return Err(ApiError::problem(
+            kinds::INVALID_REQUEST,
+            "the JSON-RPC batch is empty",
+        ));
     }
     if matches!(&payload, Value::Array(items) if items.iter().any(|item| !item.is_object())) {
-        return Err(ApiError::problem(kinds::INVALID_REQUEST, "the JSON-RPC batch contains an invalid item"));
+        return Err(ApiError::problem(
+            kinds::INVALID_REQUEST,
+            "the JSON-RPC batch contains an invalid item",
+        ));
     }
     let empty_scopes = serde_json::Map::new();
     let tool_scopes = server.tool_scopes.as_object().unwrap_or(&empty_scopes);
@@ -301,11 +330,22 @@ async fn forward(
         }
         let (kind, detail) = evaluated
             .iter()
-            .find_map(|call| call.denial.as_ref().map(|denial| (denial.reason, denial.missing.clone())))
+            .find_map(|call| {
+                call.denial
+                    .as_ref()
+                    .map(|denial| (denial.reason, denial.missing.clone()))
+            })
             .unwrap_or(("unknown_tool", None));
         return Err(ApiError::problem(
-            if kind == "insufficient_scope" { kinds::INSUFFICIENT_SCOPE } else { kinds::TOOL_UNKNOWN },
-            detail.map_or_else(|| "this tool is not exposed by the server".to_owned(), |missing| format!("this tool requires `{missing}`")),
+            if kind == "insufficient_scope" {
+                kinds::INSUFFICIENT_SCOPE
+            } else {
+                kinds::TOOL_UNKNOWN
+            },
+            detail.map_or_else(
+                || "this tool is not exposed by the server".to_owned(),
+                |missing| format!("this tool requires `{missing}`"),
+            ),
         ));
     }
 
@@ -324,7 +364,12 @@ async fn forward(
             state
                 .audit_org(&org_ctx(state, &tenant, caller.org_id).await?, &event)
                 .await
-                .map_err(|err| ApiError::problem(kinds::UNAVAILABLE, format!("the tool call could not be audited: {err}")))?;
+                .map_err(|err| {
+                    ApiError::problem(
+                        kinds::UNAVAILABLE,
+                        format!("the tool call could not be audited: {err}"),
+                    )
+                })?;
         }
     }
 
@@ -354,7 +399,11 @@ async fn forward(
         .iter()
         .flat_map(|call| call.required_scopes.iter().cloned())
         .collect::<Vec<_>>();
-    let scope_claim = if required_scopes.is_empty() { caller.scopes.join(" ") } else { required_scopes.join(" ") };
+    let scope_claim = if required_scopes.is_empty() {
+        caller.scopes.join(" ")
+    } else {
+        required_scopes.join(" ")
+    };
     if server.identity_mode == "jwt" {
         let identity = mint_identity(state, &tenant, &caller, &server, &scope_claim).await?;
         upstream_headers.push(("x-monaca-identity".to_owned(), format!("Bearer {identity}")));
@@ -375,8 +424,14 @@ async fn forward(
     }
     let guarded = crate::outbound::guard(&target, 443, state.config.allow_private_outbound)
         .await
-        .map_err(|refusal| ApiError::problem(kinds::INVALID_REQUEST, format!("mcp server url: {}", refusal.detail())))?;
-    let client = crate::outbound::client(&guarded, state.config.mcp_proxy_timeout).map_err(ApiError::internal)?;
+        .map_err(|refusal| {
+            ApiError::problem(
+                kinds::INVALID_REQUEST,
+                format!("mcp server url: {}", refusal.detail()),
+            )
+        })?;
+    let client = crate::outbound::client(&guarded, state.config.mcp_proxy_timeout)
+        .map_err(ApiError::internal)?;
     let mut request = client.request(
         reqwest::Method::from_bytes(method.as_str().as_bytes())
             .map_err(|_| ApiError::problem(kinds::INVALID_REQUEST, "unsupported HTTP method"))?,
@@ -384,27 +439,62 @@ async fn forward(
     );
     for (name, value) in headers.iter() {
         let name = name.as_str().to_ascii_lowercase();
-        if HOP_BY_HOP.contains(&name.as_str()) { continue; }
-        let Ok(value) = value.to_str() else { continue; };
+        if HOP_BY_HOP.contains(&name.as_str()) {
+            continue;
+        }
+        let Ok(value) = value.to_str() else {
+            continue;
+        };
         request = request.header(name, value);
     }
-    for (name, value) in &upstream_headers { request = request.header(name.as_str(), value.as_str()); }
-    let response = request.body(body.clone()).send().await.map_err(|err| ApiError::problem(kinds::UPSTREAM_UNAVAILABLE, format!("the MCP server could not be reached: {err}")))?;
+    for (name, value) in &upstream_headers {
+        request = request.header(name.as_str(), value.as_str());
+    }
+    let response = request.body(body.clone()).send().await.map_err(|err| {
+        ApiError::problem(
+            kinds::UPSTREAM_UNAVAILABLE,
+            format!("the MCP server could not be reached: {err}"),
+        )
+    })?;
     let status = response.status();
-    let content_type = response.headers().get(reqwest::header::CONTENT_TYPE).and_then(|value| value.to_str().ok()).map(str::to_owned);
-    let bytes = response.bytes().await.map_err(|err| ApiError::problem(kinds::UPSTREAM_UNAVAILABLE, format!("the MCP server's response was not readable: {err}")))?;
+    let content_type = response
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .map(str::to_owned);
+    let bytes = response.bytes().await.map_err(|err| {
+        ApiError::problem(
+            kinds::UPSTREAM_UNAVAILABLE,
+            format!("the MCP server's response was not readable: {err}"),
+        )
+    })?;
 
     for call in &invoked {
-        let event = tool_event(state, &caller, &server, "tool.completed", json!({ "server": server.name, "tool": call.name, "status": status.as_u16(), "aud": expected_audience }));
+        let event = tool_event(
+            state,
+            &caller,
+            &server,
+            "tool.completed",
+            json!({ "server": server.name, "tool": call.name, "status": status.as_u16(), "aud": expected_audience }),
+        );
         match org_ctx(state, &tenant, caller.org_id).await {
-            Ok(ctx) => if let Err(err) = state.audit_org(&ctx, &event).await { tracing::warn!(%err, "could not append tool.completed"); },
+            Ok(ctx) => {
+                if let Err(err) = state.audit_org(&ctx, &event).await {
+                    tracing::warn!(%err, "could not append tool.completed");
+                }
+            }
             Err(err) => tracing::warn!(%err, "could not resolve the org for tool.completed"),
         }
     }
     let mut response = Response::new(axum::body::Body::from(bytes));
-    *response.status_mut() = StatusCode::from_u16(status.as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
-    if let Some(content_type) = content_type && let Ok(value) = axum::http::HeaderValue::from_str(&content_type) {
-        response.headers_mut().insert(axum::http::header::CONTENT_TYPE, value);
+    *response.status_mut() =
+        StatusCode::from_u16(status.as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
+    if let Some(content_type) = content_type
+        && let Ok(value) = axum::http::HeaderValue::from_str(&content_type)
+    {
+        response
+            .headers_mut()
+            .insert(axum::http::header::CONTENT_TYPE, value);
     }
     Ok(response)
 }
@@ -431,7 +521,12 @@ async fn authenticate(
         return Err(refusal());
     }
     let proof = crate::oauth::verify_resource_proof(
-        state, tenant, headers, method.as_str(), public_url, token,
+        state,
+        tenant,
+        headers,
+        method.as_str(),
+        public_url,
+        token,
     )
     .await?;
     if scheme == "DPoP" && proof.is_none() {
@@ -475,7 +570,11 @@ async fn authenticate(
 
     let scopes = match claims.get("scope") {
         Some(Value::String(raw)) => raw.split_ascii_whitespace().map(str::to_owned).collect(),
-        Some(Value::Array(items)) => items.iter().filter_map(Value::as_str).map(str::to_owned).collect(),
+        Some(Value::Array(items)) => items
+            .iter()
+            .filter_map(Value::as_str)
+            .map(str::to_owned)
+            .collect(),
         _ => Vec::new(),
     };
     let agent_id = match claims.get("act") {
@@ -486,23 +585,55 @@ async fn authenticate(
         }
     };
     if let Some(agent_id) = agent_id {
-        let grant_id = GrantId::parse(claims.get("grant_id").and_then(Value::as_str).ok_or_else(refusal)?)
+        let grant_id = GrantId::parse(
+            claims
+                .get("grant_id")
+                .and_then(Value::as_str)
+                .ok_or_else(refusal)?,
+        )
+        .map_err(|_| refusal())?;
+        let org = state
+            .store
+            .org_by_id(tenant, OrgId::from_uuid(org_id))
+            .await
             .map_err(|_| refusal())?;
-        let org = state.store.org_by_id(tenant, OrgId::from_uuid(org_id)).await.map_err(|_| refusal())?;
-        let mut tx = state.store.begin_org(&org.ctx(tenant)).await.map_err(|_| refusal())?;
-        let agent = state.store.agent(&mut *tx, AgentId::from_uuid(agent_id)).await.map_err(|_| refusal())?;
-        let grant = state.store.grant(&mut *tx, grant_id).await.map_err(|_| refusal())?;
+        let mut tx = state
+            .store
+            .begin_org(&org.ctx(tenant))
+            .await
+            .map_err(|_| refusal())?;
+        let agent = state
+            .store
+            .agent(&mut *tx, AgentId::from_uuid(agent_id))
+            .await
+            .map_err(|_| refusal())?;
+        let grant = state
+            .store
+            .grant(&mut *tx, grant_id)
+            .await
+            .map_err(|_| refusal())?;
         let now = state.now();
         let valid = agent.is_some_and(|row| row.state == "active")
             && grant.is_some_and(|row| {
-                row.agent_id == agent_id && row.account_id == account_id.uuid()
-                    && row.revoked_at.is_none() && row.expires_at.is_none_or(|expiry| expiry > now)
+                row.agent_id == agent_id
+                    && row.account_id == account_id.uuid()
+                    && row.revoked_at.is_none()
+                    && row.expires_at.is_none_or(|expiry| expiry > now)
                     && row.resource == expected_audience
             });
         tx.rollback().await.map_err(|_| refusal())?;
-        if !valid { return Err(refusal()); }
+        if !valid {
+            return Err(refusal());
+        }
     }
-    Ok(Caller { account_id, agent_id, org_id, scopes, jti, claims })
+    Ok(Caller {
+        account_id,
+        agent_id,
+        org_id,
+        scopes,
+        jti,
+        claims,
+    })
 }
 
 /// The bearer token to present upstream, refreshing it when it has expired.
@@ -735,7 +866,10 @@ mod tests {
 
     #[test]
     fn authorization_scheme_is_case_insensitive() {
-        assert_eq!(authorization_scheme("bEaReR token"), Some(("Bearer", "token")));
+        assert_eq!(
+            authorization_scheme("bEaReR token"),
+            Some(("Bearer", "token"))
+        );
         assert_eq!(authorization_scheme("DPOP token"), Some(("DPoP", "token")));
         assert_eq!(authorization_scheme("Basic token"), None);
         assert_eq!(authorization_scheme("Bearer"), None);
@@ -748,14 +882,15 @@ mod tests {
             {"jsonrpc":"2.0", "id":2, "method":"tools/list"},
             {"jsonrpc":"2.0", "id":3, "method":"tools/call", "params":{"name":"delete"}}
         ]);
-        let scopes = serde_json::Map::from_iter([
-            ("read".to_owned(), json!(["mcp:read"])),
-        ]);
+        let scopes = serde_json::Map::from_iter([("read".to_owned(), json!(["mcp:read"]))]);
         let calls = normalize_tool_calls(&payload, &scopes);
         assert_eq!(calls.len(), 2);
         assert_eq!(calls[0].name, "read");
         assert!(calls[0].denial.is_none());
         assert_eq!(calls[1].name, "delete");
-        assert_eq!(calls[1].denial.as_ref().map(|denial| denial.reason), Some("unknown_tool"));
+        assert_eq!(
+            calls[1].denial.as_ref().map(|denial| denial.reason),
+            Some("unknown_tool")
+        );
     }
 }

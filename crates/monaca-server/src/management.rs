@@ -641,7 +641,8 @@ pub async fn authorize_tenant_read(
     state: &Arc<AppState>,
     headers: &HeaderMap,
 ) -> Result<(TenantRow, AdminPrincipal), ApiError> {
-    let (tenant, principal) = authorize_management(state, headers, ManagementAccess::Read, true).await?;
+    let (tenant, principal) =
+        authorize_management(state, headers, ManagementAccess::Read, true).await?;
     require_family(&principal, ManagementFamily::SignIn)?;
     Ok((tenant, principal))
 }
@@ -651,7 +652,8 @@ pub async fn authorize_tenant_full(
     state: &Arc<AppState>,
     headers: &HeaderMap,
 ) -> Result<(TenantRow, AdminPrincipal), ApiError> {
-    let (tenant, principal) = authorize_management(state, headers, ManagementAccess::Full, true).await?;
+    let (tenant, principal) =
+        authorize_management(state, headers, ManagementAccess::Full, true).await?;
     require_family(&principal, ManagementFamily::SignIn)?;
     Ok((tenant, principal))
 }
@@ -889,7 +891,13 @@ pub async fn list_accounts(
     headers: HeaderMap,
     Query(query): Query<AccountsQuery>,
 ) -> Result<Json<AccountList>, ApiError> {
-    let (tenant, _) = authorize_admin_family(&state, &headers, ManagementAccess::Read, ManagementFamily::Accounts).await?;
+    let (tenant, _) = authorize_admin_family(
+        &state,
+        &headers,
+        ManagementAccess::Read,
+        ManagementFamily::Accounts,
+    )
+    .await?;
     let limit = query.limit.unwrap_or(50).clamp(1, 200);
     let needle = query
         .query
@@ -922,7 +930,13 @@ pub async fn create_account(
     headers: HeaderMap,
     Json(body): Json<CreateAccountBody>,
 ) -> Result<Response, ApiError> {
-    let (tenant, admin) = authorize_admin_family(&state, &headers, ManagementAccess::Write, ManagementFamily::Accounts).await?;
+    let (tenant, admin) = authorize_admin_family(
+        &state,
+        &headers,
+        ManagementAccess::Write,
+        ManagementFamily::Accounts,
+    )
+    .await?;
     if body.email.trim().is_empty() || !body.email.contains('@') {
         return Err(ApiError::problem(
             kinds::INVALID_REQUEST,
@@ -991,7 +1005,13 @@ pub async fn get_account(
     headers: HeaderMap,
     Path(id): Path<String>,
 ) -> Result<Json<AccountDetailView>, ApiError> {
-    let (tenant, _) = authorize_admin_family(&state, &headers, ManagementAccess::Read, ManagementFamily::Accounts).await?;
+    let (tenant, _) = authorize_admin_family(
+        &state,
+        &headers,
+        ManagementAccess::Read,
+        ManagementFamily::Accounts,
+    )
+    .await?;
     let id = AccountId::parse(&id)
         .map_err(|_| ApiError::problem(kinds::INVALID_REQUEST, "not an account id"))?;
     let account = state
@@ -1052,7 +1072,13 @@ pub async fn update_account(
     Path(id): Path<String>,
     Json(body): Json<UpdateAccountBody>,
 ) -> Result<Json<AccountDetailView>, ApiError> {
-    let (tenant, admin) = authorize_admin_family(&state, &headers, ManagementAccess::Write, ManagementFamily::Accounts).await?;
+    let (tenant, admin) = authorize_admin_family(
+        &state,
+        &headers,
+        ManagementAccess::Write,
+        ManagementFamily::Accounts,
+    )
+    .await?;
     let account_id = parse_account(&id)?;
     if body.state.is_none()
         && body.display_name.is_none()
@@ -1247,7 +1273,13 @@ pub async fn delete_account(
     Path(id): Path<String>,
     Query(query): Query<DeleteAccountQuery>,
 ) -> Result<Json<Value>, ApiError> {
-    let (tenant, admin) = authorize_admin_family(&state, &headers, ManagementAccess::Write, ManagementFamily::Accounts).await?;
+    let (tenant, admin) = authorize_admin_family(
+        &state,
+        &headers,
+        ManagementAccess::Write,
+        ManagementFamily::Accounts,
+    )
+    .await?;
     let account_id = parse_account(&id)?;
     let account = state
         .store
@@ -1519,7 +1551,13 @@ pub async fn get_sign_in_experience(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
 ) -> Result<Json<Value>, ApiError> {
-    let (tenant, _) = authorize_admin_family(&state, &headers, ManagementAccess::Read, ManagementFamily::SignIn).await?;
+    let (tenant, _) = authorize_admin_family(
+        &state,
+        &headers,
+        ManagementAccess::Read,
+        ManagementFamily::SignIn,
+    )
+    .await?;
     let experience = state.store.sign_in_experience(&tenant).await?;
     let branding = state.store.branding(&tenant).await?;
     let dcr_policy = state.store.dcr_policy(&tenant).await?;
@@ -1540,7 +1578,13 @@ pub async fn update_sign_in_experience(
     headers: HeaderMap,
     Json(body): Json<UpdateSignInExperienceBody>,
 ) -> Result<Json<Value>, ApiError> {
-    let (tenant, admin) = authorize_admin_family(&state, &headers, ManagementAccess::Write, ManagementFamily::SignIn).await?;
+    let (tenant, admin) = authorize_admin_family(
+        &state,
+        &headers,
+        ManagementAccess::Write,
+        ManagementFamily::SignIn,
+    )
+    .await?;
     if body.sign_up_enabled.is_none()
         && body.password_sign_in_enabled.is_none()
         && body.email_code_sign_in_enabled.is_none()
@@ -2374,7 +2418,13 @@ pub async fn create_role(
     headers: HeaderMap,
     Json(body): Json<CreateRoleBody>,
 ) -> Result<Response, ApiError> {
-    let (tenant, admin) = authorize_admin_family(&state, &headers, ManagementAccess::Full, ManagementFamily::Accounts).await?;
+    let (tenant, admin) = authorize_admin_family(
+        &state,
+        &headers,
+        ManagementAccess::Full,
+        ManagementFamily::Accounts,
+    )
+    .await?;
     let name = body.name.trim();
     if name.is_empty() || name.len() > 80 {
         return Err(ApiError::problem(
@@ -2446,7 +2496,13 @@ pub async fn update_role(
     headers: HeaderMap,
     Json(body): Json<UpdateRoleBody>,
 ) -> Result<Json<RoleView>, ApiError> {
-    let (tenant, admin) = authorize_admin_family(&state, &headers, ManagementAccess::Full, ManagementFamily::Accounts).await?;
+    let (tenant, admin) = authorize_admin_family(
+        &state,
+        &headers,
+        ManagementAccess::Full,
+        ManagementFamily::Accounts,
+    )
+    .await?;
     let role_id = RoleId::parse(&role)
         .map_err(|_| ApiError::problem(kinds::INVALID_REQUEST, "not a role id"))?;
     let Some(before) = state.store.role_by_id(&tenant, role_id.uuid()).await? else {
@@ -2550,7 +2606,13 @@ pub async fn list_roles(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
 ) -> Result<Json<RoleList>, ApiError> {
-    let (tenant, _) = authorize_admin_family(&state, &headers, ManagementAccess::Read, ManagementFamily::Accounts).await?;
+    let (tenant, _) = authorize_admin_family(
+        &state,
+        &headers,
+        ManagementAccess::Read,
+        ManagementFamily::Accounts,
+    )
+    .await?;
     let rows = state.store.roles(&tenant).await?;
     let items: Vec<RoleView> = rows.iter().map(role_json).collect();
     Ok(Json(RoleList { items, next: None }))
@@ -2562,7 +2624,13 @@ pub async fn delete_role(
     Path(role): Path<String>,
     headers: HeaderMap,
 ) -> Result<StatusCode, ApiError> {
-    let (tenant, admin) = authorize_admin_family(&state, &headers, ManagementAccess::Full, ManagementFamily::Accounts).await?;
+    let (tenant, admin) = authorize_admin_family(
+        &state,
+        &headers,
+        ManagementAccess::Full,
+        ManagementFamily::Accounts,
+    )
+    .await?;
     let role_id = RoleId::parse(&role)
         .map_err(|_| ApiError::problem(kinds::INVALID_REQUEST, "not a role id"))?;
     let Some(row) = state.store.role_by_id(&tenant, role_id.uuid()).await? else {
@@ -2601,7 +2669,13 @@ pub async fn assign_role(
     Path((account, role)): Path<(String, String)>,
     headers: HeaderMap,
 ) -> Result<StatusCode, ApiError> {
-    let (tenant, admin) = authorize_admin_family(&state, &headers, ManagementAccess::Full, ManagementFamily::Accounts).await?;
+    let (tenant, admin) = authorize_admin_family(
+        &state,
+        &headers,
+        ManagementAccess::Full,
+        ManagementFamily::Accounts,
+    )
+    .await?;
     let account_id = AccountId::parse(&account)
         .map_err(|_| ApiError::problem(kinds::INVALID_REQUEST, "not an account id"))?;
     let role_id = RoleId::parse(&role)
@@ -2653,7 +2727,13 @@ pub async fn unassign_role(
     Path((account, role)): Path<(String, String)>,
     headers: HeaderMap,
 ) -> Result<StatusCode, ApiError> {
-    let (tenant, admin) = authorize_admin_family(&state, &headers, ManagementAccess::Full, ManagementFamily::Accounts).await?;
+    let (tenant, admin) = authorize_admin_family(
+        &state,
+        &headers,
+        ManagementAccess::Full,
+        ManagementFamily::Accounts,
+    )
+    .await?;
     let account_id = AccountId::parse(&account)
         .map_err(|_| ApiError::problem(kinds::INVALID_REQUEST, "not an account id"))?;
     let role_id = RoleId::parse(&role)
@@ -2718,7 +2798,13 @@ pub async fn list_account_sessions(
     headers: HeaderMap,
     Path(id): Path<String>,
 ) -> Result<Json<SessionList>, ApiError> {
-    let (tenant, _) = authorize_admin_family(&state, &headers, ManagementAccess::Read, ManagementFamily::Accounts).await?;
+    let (tenant, _) = authorize_admin_family(
+        &state,
+        &headers,
+        ManagementAccess::Read,
+        ManagementFamily::Accounts,
+    )
+    .await?;
     let account_id = parse_account(&id)?;
     state
         .store
@@ -2751,7 +2837,13 @@ pub async fn revoke_account_session(
     headers: HeaderMap,
     Path((id, session)): Path<(String, String)>,
 ) -> Result<StatusCode, ApiError> {
-    let (tenant, admin) = authorize_admin_family(&state, &headers, ManagementAccess::Write, ManagementFamily::Accounts).await?;
+    let (tenant, admin) = authorize_admin_family(
+        &state,
+        &headers,
+        ManagementAccess::Write,
+        ManagementFamily::Accounts,
+    )
+    .await?;
     let account_id = parse_account(&id)?;
     let session_id = SessionId::parse(&session)
         .map_err(|_| ApiError::problem(kinds::INVALID_REQUEST, "not a session id"))?;
@@ -2810,7 +2902,13 @@ pub async fn revoke_account_sessions(
     headers: HeaderMap,
     Path(id): Path<String>,
 ) -> Result<Json<crate::schemas::RevokedSessionsView>, ApiError> {
-    let (tenant, admin) = authorize_admin_family(&state, &headers, ManagementAccess::Write, ManagementFamily::Accounts).await?;
+    let (tenant, admin) = authorize_admin_family(
+        &state,
+        &headers,
+        ManagementAccess::Write,
+        ManagementFamily::Accounts,
+    )
+    .await?;
     let account_id = parse_account(&id)?;
     state
         .store
@@ -2869,7 +2967,13 @@ pub async fn reset_account_password(
     Path(id): Path<String>,
     Json(body): Json<ResetAccountPasswordBody>,
 ) -> Result<Json<Value>, ApiError> {
-    let (tenant, admin) = authorize_admin_family(&state, &headers, ManagementAccess::Write, ManagementFamily::Accounts).await?;
+    let (tenant, admin) = authorize_admin_family(
+        &state,
+        &headers,
+        ManagementAccess::Write,
+        ManagementFamily::Accounts,
+    )
+    .await?;
     let account_id = parse_account(&id)?;
     let account = state
         .store
@@ -2943,7 +3047,13 @@ pub async fn get_account_security(
     headers: HeaderMap,
     Path(id): Path<String>,
 ) -> Result<Json<Value>, ApiError> {
-    let (tenant, _) = authorize_admin_family(&state, &headers, ManagementAccess::Read, ManagementFamily::Accounts).await?;
+    let (tenant, _) = authorize_admin_family(
+        &state,
+        &headers,
+        ManagementAccess::Read,
+        ManagementFamily::Accounts,
+    )
+    .await?;
     let account_id = parse_account(&id)?;
     if state
         .store
@@ -2995,7 +3105,13 @@ pub async fn reset_account_mfa(
     headers: HeaderMap,
     Path(id): Path<String>,
 ) -> Result<StatusCode, ApiError> {
-    let (tenant, admin) = authorize_admin_family(&state, &headers, ManagementAccess::Write, ManagementFamily::Accounts).await?;
+    let (tenant, admin) = authorize_admin_family(
+        &state,
+        &headers,
+        ManagementAccess::Write,
+        ManagementFamily::Accounts,
+    )
+    .await?;
     let account_id = parse_account(&id)?;
     if state
         .store
@@ -3036,7 +3152,13 @@ pub async fn delete_account_passkey(
     headers: HeaderMap,
     Path((id, raw)): Path<(String, String)>,
 ) -> Result<StatusCode, ApiError> {
-    let (tenant, admin) = authorize_admin_family(&state, &headers, ManagementAccess::Write, ManagementFamily::Accounts).await?;
+    let (tenant, admin) = authorize_admin_family(
+        &state,
+        &headers,
+        ManagementAccess::Write,
+        ManagementFamily::Accounts,
+    )
+    .await?;
     let account_id = parse_account(&id)?;
     let passkey = PasskeyId::parse(&raw)
         .map_err(|_| ApiError::problem(kinds::INVALID_REQUEST, "not a passkey id"))?;
@@ -3088,7 +3210,13 @@ pub async fn add_member(
     Path(org): Path<String>,
     Json(body): Json<AddMemberBody>,
 ) -> Result<Response, ApiError> {
-    let (tenant, admin) = authorize_admin_family(&state, &headers, ManagementAccess::Write, ManagementFamily::Orgs).await?;
+    let (tenant, admin) = authorize_admin_family(
+        &state,
+        &headers,
+        ManagementAccess::Write,
+        ManagementFamily::Orgs,
+    )
+    .await?;
     let org = state.store.org_by_slug(&tenant, &org).await?;
     let ctx = org.ctx(&tenant);
     let account_id = AccountId::parse(&body.account_id)
@@ -3150,7 +3278,13 @@ pub async fn list_members(
     headers: HeaderMap,
     Path(org): Path<String>,
 ) -> Result<Json<Value>, ApiError> {
-    let (tenant, _) = authorize_admin_family(&state, &headers, ManagementAccess::Read, ManagementFamily::Orgs).await?;
+    let (tenant, _) = authorize_admin_family(
+        &state,
+        &headers,
+        ManagementAccess::Read,
+        ManagementFamily::Orgs,
+    )
+    .await?;
     let org = state.store.org_by_slug(&tenant, &org).await?;
     let ctx = org.ctx(&tenant);
     let mut tx = state.store.begin_org(&ctx).await?;
@@ -3176,7 +3310,13 @@ pub async fn update_member(
     Path((org, account)): Path<(String, String)>,
     Json(body): Json<UpdateMemberBody>,
 ) -> Result<Json<Value>, ApiError> {
-    let (tenant, admin) = authorize_admin_family(&state, &headers, ManagementAccess::Write, ManagementFamily::Orgs).await?;
+    let (tenant, admin) = authorize_admin_family(
+        &state,
+        &headers,
+        ManagementAccess::Write,
+        ManagementFamily::Orgs,
+    )
+    .await?;
     let org = state.store.org_by_slug(&tenant, &org).await?;
     let ctx = org.ctx(&tenant);
     let account_id = parse_account(&account)?;
@@ -3232,7 +3372,13 @@ pub async fn remove_member(
     headers: HeaderMap,
     Path((org, account)): Path<(String, String)>,
 ) -> Result<StatusCode, ApiError> {
-    let (tenant, admin) = authorize_admin_family(&state, &headers, ManagementAccess::Write, ManagementFamily::Orgs).await?;
+    let (tenant, admin) = authorize_admin_family(
+        &state,
+        &headers,
+        ManagementAccess::Write,
+        ManagementFamily::Orgs,
+    )
+    .await?;
     let org = state.store.org_by_slug(&tenant, &org).await?;
     let ctx = org.ctx(&tenant);
     let account_id = parse_account(&account)?;
@@ -3484,7 +3630,13 @@ pub async fn register_agent_key(
     Path((org, agent)): Path<(String, String)>,
     Json(body): Json<RegisterKeyBody>,
 ) -> Result<Response, ApiError> {
-    let (tenant, admin) = authorize_admin_family(&state, &headers, ManagementAccess::Write, ManagementFamily::Agents).await?;
+    let (tenant, admin) = authorize_admin_family(
+        &state,
+        &headers,
+        ManagementAccess::Write,
+        ManagementFamily::Agents,
+    )
+    .await?;
     let org = state.store.org_by_slug(&tenant, &org).await?;
     let ctx = org.ctx(&tenant);
     let agent_id = AgentId::parse(&agent)
@@ -3614,7 +3766,13 @@ pub async fn list_grants(
     headers: HeaderMap,
     Path(org): Path<String>,
 ) -> Result<Json<Value>, ApiError> {
-    let (tenant, _) = authorize_admin_family(&state, &headers, ManagementAccess::Read, ManagementFamily::Agents).await?;
+    let (tenant, _) = authorize_admin_family(
+        &state,
+        &headers,
+        ManagementAccess::Read,
+        ManagementFamily::Agents,
+    )
+    .await?;
     let org = state.store.org_by_slug(&tenant, &org).await?;
     let ctx = org.ctx(&tenant);
     let mut tx = state.store.begin_org(&ctx).await?;
@@ -3631,7 +3789,13 @@ pub async fn create_grant(
     Path(org): Path<String>,
     Json(body): Json<CreateGrantBody>,
 ) -> Result<Response, ApiError> {
-    let (tenant, admin) = authorize_admin_family(&state, &headers, ManagementAccess::Write, ManagementFamily::Agents).await?;
+    let (tenant, admin) = authorize_admin_family(
+        &state,
+        &headers,
+        ManagementAccess::Write,
+        ManagementFamily::Agents,
+    )
+    .await?;
     let org = state.store.org_by_slug(&tenant, &org).await?;
     let ctx = org.ctx(&tenant);
 
@@ -3724,7 +3888,13 @@ pub async fn revoke_grant(
     headers: HeaderMap,
     Path((org, grant)): Path<(String, String)>,
 ) -> Result<StatusCode, ApiError> {
-    let (tenant, admin) = authorize_admin_family(&state, &headers, ManagementAccess::Write, ManagementFamily::Agents).await?;
+    let (tenant, admin) = authorize_admin_family(
+        &state,
+        &headers,
+        ManagementAccess::Write,
+        ManagementFamily::Agents,
+    )
+    .await?;
     let org = state.store.org_by_slug(&tenant, &org).await?;
     let ctx = org.ctx(&tenant);
     let grant_id = GrantId::parse(&grant)
@@ -3765,7 +3935,13 @@ pub async fn list_audit(
     Path(org): Path<String>,
     Query(query): Query<AuditQuery>,
 ) -> Result<Json<Value>, ApiError> {
-    let (tenant, _) = authorize_admin_family(&state, &headers, ManagementAccess::Read, ManagementFamily::Audit).await?;
+    let (tenant, _) = authorize_admin_family(
+        &state,
+        &headers,
+        ManagementAccess::Read,
+        ManagementFamily::Audit,
+    )
+    .await?;
     let org = state.store.org_by_slug(&tenant, &org).await?;
     let ctx = org.ctx(&tenant);
     let limit = query.limit.unwrap_or(50).clamp(1, 200);
@@ -3824,7 +4000,13 @@ pub async fn list_tenant_audit(
     headers: HeaderMap,
     Query(query): Query<TenantAuditQuery>,
 ) -> Result<Json<Value>, ApiError> {
-    let (tenant, _) = authorize_admin_family(&state, &headers, ManagementAccess::Read, ManagementFamily::Audit).await?;
+    let (tenant, _) = authorize_admin_family(
+        &state,
+        &headers,
+        ManagementAccess::Read,
+        ManagementFamily::Audit,
+    )
+    .await?;
     let limit = query.limit.unwrap_or(50).clamp(1, 200);
     let from = parse_audit_time(query.from.as_deref(), "from")?;
     let to = parse_audit_time(query.to.as_deref(), "to")?;
@@ -3897,7 +4079,13 @@ pub async fn get_usage(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
 ) -> Result<Json<UsageView>, ApiError> {
-    let (tenant, _) = authorize_admin_family(&state, &headers, ManagementAccess::Read, ManagementFamily::Usage).await?;
+    let (tenant, _) = authorize_admin_family(
+        &state,
+        &headers,
+        ManagementAccess::Read,
+        ManagementFamily::Usage,
+    )
+    .await?;
     let summary = state.store.usage_summary(&tenant).await?;
     Ok(Json(usage_view(summary)))
 }
@@ -3919,7 +4107,13 @@ pub async fn update_usage(
     headers: HeaderMap,
     Json(body): Json<UpdateUsageBody>,
 ) -> Result<Json<UsageView>, ApiError> {
-    let (tenant, admin) = authorize_admin_family(&state, &headers, ManagementAccess::Write, ManagementFamily::Usage).await?;
+    let (tenant, admin) = authorize_admin_family(
+        &state,
+        &headers,
+        ManagementAccess::Write,
+        ManagementFamily::Usage,
+    )
+    .await?;
     let max_accounts = normalise_cap(body.max_accounts, "max_accounts")?;
     let max_clients = normalise_cap(body.max_clients, "max_clients")?;
     if max_accounts.is_none() && max_clients.is_none() {
@@ -4026,7 +4220,13 @@ pub async fn verify_audit(
     Path(org): Path<String>,
     Query(bounds): Query<AuditBounds>,
 ) -> Result<Json<Value>, ApiError> {
-    let (tenant, _) = authorize_admin_family(&state, &headers, ManagementAccess::Read, ManagementFamily::Audit).await?;
+    let (tenant, _) = authorize_admin_family(
+        &state,
+        &headers,
+        ManagementAccess::Read,
+        ManagementFamily::Audit,
+    )
+    .await?;
     let org = state.store.org_by_slug(&tenant, &org).await?;
     let ctx = org.ctx(&tenant);
     let from = bounds.from.unwrap_or(1).max(1);
@@ -4049,7 +4249,13 @@ pub async fn delivery_queue(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
 ) -> Result<Json<Value>, ApiError> {
-    let (tenant, _) = authorize_admin_family(&state, &headers, ManagementAccess::Read, ManagementFamily::Hooks).await?;
+    let (tenant, _) = authorize_admin_family(
+        &state,
+        &headers,
+        ManagementAccess::Read,
+        ManagementFamily::Hooks,
+    )
+    .await?;
     let summary = state
         .store
         .outbox_summary(&tenant, crate::mailer::MAX_ATTEMPTS, 10)
@@ -4063,7 +4269,13 @@ pub async fn verify_tenant_audit(
     headers: HeaderMap,
     Query(bounds): Query<AuditBounds>,
 ) -> Result<Json<Value>, ApiError> {
-    let (tenant, _) = authorize_admin_family(&state, &headers, ManagementAccess::Read, ManagementFamily::Audit).await?;
+    let (tenant, _) = authorize_admin_family(
+        &state,
+        &headers,
+        ManagementAccess::Read,
+        ManagementFamily::Audit,
+    )
+    .await?;
     let from = bounds.from.unwrap_or(1).max(1);
     let report = state
         .store
@@ -4327,7 +4539,13 @@ pub async fn get_rate_limits(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
 ) -> Result<Json<RateLimitsDocument>, ApiError> {
-    let (tenant, _) = authorize_admin_family(&state, &headers, ManagementAccess::Read, ManagementFamily::Usage).await?;
+    let (tenant, _) = authorize_admin_family(
+        &state,
+        &headers,
+        ManagementAccess::Read,
+        ManagementFamily::Usage,
+    )
+    .await?;
     let rows = state.store.rate_limits(&tenant).await?;
     let counters = state.store.rate_limit_counters(&tenant).await?;
     Ok(Json(rate_limits_document(&state, &rows, &counters)))
@@ -4351,7 +4569,13 @@ pub async fn update_rate_limits(
     headers: HeaderMap,
     Json(body): Json<RateLimitsPatch>,
 ) -> Result<Json<RateLimitsDocument>, ApiError> {
-    let (tenant, _) = authorize_admin_family(&state, &headers, ManagementAccess::Write, ManagementFamily::Usage).await?;
+    let (tenant, _) = authorize_admin_family(
+        &state,
+        &headers,
+        ManagementAccess::Write,
+        ManagementFamily::Usage,
+    )
+    .await?;
 
     let mut seen: HashSet<(String, Option<String>)> = HashSet::new();
     let mut rows = Vec::with_capacity(body.items.len());
@@ -4491,7 +4715,13 @@ pub async fn list_signing_keys(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
 ) -> Result<Json<SigningKeyList>, ApiError> {
-    let (tenant, _) = authorize_admin_family(&state, &headers, ManagementAccess::Read, ManagementFamily::SignIn).await?;
+    let (tenant, _) = authorize_admin_family(
+        &state,
+        &headers,
+        ManagementAccess::Read,
+        ManagementFamily::SignIn,
+    )
+    .await?;
     let mut rows = state.store.list_signing_keys(&tenant).await?;
     if rows.is_empty() {
         let _ = state.signing_key(&tenant).await?;
@@ -4519,7 +4749,13 @@ pub async fn rotate_signing_key(
     headers: HeaderMap,
     body: Option<Json<RotateSigningKeyBody>>,
 ) -> Result<Json<RotatedSigningKeyView>, ApiError> {
-    let (tenant, admin) = authorize_admin_family(&state, &headers, ManagementAccess::Write, ManagementFamily::SignIn).await?;
+    let (tenant, admin) = authorize_admin_family(
+        &state,
+        &headers,
+        ManagementAccess::Write,
+        ManagementFamily::SignIn,
+    )
+    .await?;
     let overlap_secs = body
         .and_then(|Json(b)| b.overlap_secs)
         .unwrap_or(state.config.signing_key_overlap_secs);
@@ -4595,7 +4831,13 @@ async fn retire_signing_key_inner(
     headers: &HeaderMap,
     key: &str,
 ) -> Result<SigningKeyView, ApiError> {
-    let (tenant, admin) = authorize_admin_family(state, headers, ManagementAccess::Write, ManagementFamily::SignIn).await?;
+    let (tenant, admin) = authorize_admin_family(
+        state,
+        headers,
+        ManagementAccess::Write,
+        ManagementFamily::SignIn,
+    )
+    .await?;
     let retired = state.store.retire_signing_key(&tenant, key).await?;
     let view = signing_key_view(&retired, state.now());
 

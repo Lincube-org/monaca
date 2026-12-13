@@ -39,10 +39,12 @@ impl IpRateLimiter {
             Ok(key) if !key.is_empty() => Ok(Self {
                 key: key.into_bytes(),
             }),
-            Ok(_) if production => Err(
-                "MONACA_IP_RATE_LIMIT_KEY must be set and non-empty in production".to_owned(),
-            ),
-            Err(_) if !production && matches!(environment, "dev" | "development" | "ci" | "test") => {
+            Ok(_) if production => {
+                Err("MONACA_IP_RATE_LIMIT_KEY must be set and non-empty in production".to_owned())
+            }
+            Err(_)
+                if !production && matches!(environment, "dev" | "development" | "ci" | "test") =>
+            {
                 Ok(Self::default())
             }
             Err(_) => Err("MONACA_IP_RATE_LIMIT_KEY is required outside dev/ci".to_owned()),
@@ -110,7 +112,10 @@ mod tests {
         let ip: IpAddr = "203.0.113.7".parse().expect("ip");
         let first = bucket_hash_with_key(key, ip);
         assert_eq!(first, bucket_hash_with_key(key, ip));
-        assert_ne!(first, bucket_hash_with_key(key, "203.0.113.8".parse().expect("ip")));
+        assert_ne!(
+            first,
+            bucket_hash_with_key(key, "203.0.113.8".parse().expect("ip"))
+        );
         assert!(!hex::encode(first).contains("203.0.113.7"));
     }
 

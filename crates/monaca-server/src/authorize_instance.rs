@@ -18,7 +18,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::error::ApiError;
-use crate::management::{authorize_admin_family, ManagementAccess, ManagementFamily};
+use crate::management::{ManagementAccess, ManagementFamily, authorize_admin_family};
 use crate::state::AppState;
 
 /// The body of `POST /v1/authorize/instance`.
@@ -52,7 +52,13 @@ pub async fn upsert_instance_policy(
     headers: HeaderMap,
     Json(body): Json<UpsertPolicyBody>,
 ) -> Result<Response, ApiError> {
-    let (tenant, _) = authorize_admin_family(&state, &headers, ManagementAccess::Write, ManagementFamily::Policies).await?;
+    let (tenant, _) = authorize_admin_family(
+        &state,
+        &headers,
+        ManagementAccess::Write,
+        ManagementFamily::Policies,
+    )
+    .await?;
     state
         .store
         .upsert_instance_policy(&tenant, &body.resource_type, &body.action, &body.policy)
@@ -69,7 +75,13 @@ pub async fn delete_instance_policy(
     headers: HeaderMap,
     Path((resource_type, action)): Path<(String, String)>,
 ) -> Result<Response, ApiError> {
-    let (tenant, _) = authorize_admin_family(&state, &headers, ManagementAccess::Write, ManagementFamily::Policies).await?;
+    let (tenant, _) = authorize_admin_family(
+        &state,
+        &headers,
+        ManagementAccess::Write,
+        ManagementFamily::Policies,
+    )
+    .await?;
     let removed = state
         .store
         .delete_instance_policy(&tenant, &resource_type, &action)
@@ -87,7 +99,13 @@ pub async fn authorize_instance(
 ) -> Result<Response, ApiError> {
     // Layer one: the credential must be a management credential. A caller that cannot act on the
     // tenant at all cannot be allowed to act on one of its instances.
-    let (tenant, admin) = authorize_admin_family(&state, &headers, ManagementAccess::Read, ManagementFamily::Policies).await?;
+    let (tenant, admin) = authorize_admin_family(
+        &state,
+        &headers,
+        ManagementAccess::Read,
+        ManagementFamily::Policies,
+    )
+    .await?;
     // The principal comes from the credential, never from the body: a request that can name its
     // own principal is a request that can impersonate.
     let principal = if admin.subject.starts_with("cli_") {

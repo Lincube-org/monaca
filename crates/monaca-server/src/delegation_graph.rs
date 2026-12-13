@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 use monaca_types::TypedId;
 
 use crate::error::ApiError;
-use crate::management::{authorize_admin_family, ManagementAccess, ManagementFamily};
+use crate::management::{ManagementAccess, ManagementFamily, authorize_admin_family};
 use crate::state::AppState;
 
 /// `GET /v1/orgs/{org}/agents/delegation-graph`.
@@ -26,7 +26,13 @@ pub async fn delegation_graph(
     headers: HeaderMap,
     Path(org): Path<String>,
 ) -> Result<Response, ApiError> {
-    let (tenant, _) = authorize_admin_family(&state, &headers, ManagementAccess::Read, ManagementFamily::Orgs).await?;
+    let (tenant, _) = authorize_admin_family(
+        &state,
+        &headers,
+        ManagementAccess::Read,
+        ManagementFamily::Orgs,
+    )
+    .await?;
     let org = state.store.org_by_slug(&tenant, &org).await?;
     let ctx = org.ctx(&tenant);
     let mut tx = state.store.begin_org(&ctx).await?;

@@ -26,12 +26,13 @@ pub use verifier::{Verifier, VerifierOptions};
 /// `MONACA_CLOCK_SKEW_SECS`.
 pub const DEFAULT_CLOCK_SKEW_SECS: u64 = 60;
 
+pub use monaca_policy::scope_satisfies;
 /// Re-export of the M0 scope decision, so `monaca-napi` binds one symbol and the answer cannot
 /// differ between the Rust server and the native verifier.
 pub use monaca_policy::{
-    evaluate as evaluate_policy, validate_policy, EntityRef, PolicyDecision, PolicyError, PolicyRequest,
+    EntityRef, PolicyDecision, PolicyError, PolicyRequest, evaluate as evaluate_policy,
+    validate_policy,
 };
-pub use monaca_policy::scope_satisfies;
 
 /// The crate version, surfaced as `version()` on the napi module.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

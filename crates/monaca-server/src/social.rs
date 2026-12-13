@@ -41,7 +41,7 @@ use uuid::Uuid;
 
 use crate::account::signed_in_account;
 use crate::error::{ApiError, kinds};
-use crate::management::{authorize_admin_family, ManagementAccess, ManagementFamily};
+use crate::management::{ManagementAccess, ManagementFamily, authorize_admin_family};
 use crate::schemas::{ConnectorList, ConnectorView};
 use crate::session;
 use crate::state::AppState;
@@ -251,7 +251,13 @@ pub async fn create_connector(
     headers: HeaderMap,
     Json(body): Json<CreateConnectorBody>,
 ) -> Result<Response, ApiError> {
-    let (tenant, admin) = authorize_admin_family(&state, &headers, ManagementAccess::Write, ManagementFamily::Connectors).await?;
+    let (tenant, admin) = authorize_admin_family(
+        &state,
+        &headers,
+        ManagementAccess::Write,
+        ManagementFamily::Connectors,
+    )
+    .await?;
     let connector_id = check_connector_id(&body.connector_id)?;
     let provider = check_provider(body.provider.as_deref())?;
     let link_policy = check_link_policy(body.link_policy.as_deref())?;
@@ -348,7 +354,13 @@ pub async fn list_connectors(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
 ) -> Result<Json<ConnectorList>, ApiError> {
-    let (tenant, _) = authorize_admin_family(&state, &headers, ManagementAccess::Read, ManagementFamily::Connectors).await?;
+    let (tenant, _) = authorize_admin_family(
+        &state,
+        &headers,
+        ManagementAccess::Read,
+        ManagementFamily::Connectors,
+    )
+    .await?;
     let rows = state.store.social_connectors(&tenant).await?;
     let items: Vec<ConnectorView> = rows.iter().map(connector_json).collect();
     Ok(Json(ConnectorList { items, next: None }))
@@ -402,7 +414,13 @@ pub async fn update_connector(
     headers: HeaderMap,
     Json(body): Json<UpdateConnectorBody>,
 ) -> Result<Json<ConnectorView>, ApiError> {
-    let (tenant, admin) = authorize_admin_family(&state, &headers, ManagementAccess::Write, ManagementFamily::Connectors).await?;
+    let (tenant, admin) = authorize_admin_family(
+        &state,
+        &headers,
+        ManagementAccess::Write,
+        ManagementFamily::Connectors,
+    )
+    .await?;
     if body.is_empty() {
         return Err(ApiError::problem(
             kinds::INVALID_REQUEST,
@@ -511,7 +529,13 @@ pub async fn delete_connector(
     Path(connector_id): Path<String>,
     headers: HeaderMap,
 ) -> Result<StatusCode, ApiError> {
-    let (tenant, admin) = authorize_admin_family(&state, &headers, ManagementAccess::Write, ManagementFamily::Connectors).await?;
+    let (tenant, admin) = authorize_admin_family(
+        &state,
+        &headers,
+        ManagementAccess::Write,
+        ManagementFamily::Connectors,
+    )
+    .await?;
     // The deletion and its record are one transaction.
     let event = AuditEvent {
         id: EventId::new(),
@@ -1686,13 +1710,9 @@ async fn guarded_provider_client(
     state: &AppState,
     endpoint: &str,
 ) -> Result<reqwest::Client, ApiError> {
-    let guarded = crate::outbound::guard(
-        endpoint,
-        443,
-        state.config.allow_private_outbound,
-    )
-    .await
-    .map_err(|_| provider_error("the provider endpoint was refused"))?;
+    let guarded = crate::outbound::guard(endpoint, 443, state.config.allow_private_outbound)
+        .await
+        .map_err(|_| provider_error("the provider endpoint was refused"))?;
     crate::outbound::client(&guarded, Duration::from_secs(PROVIDER_TIMEOUT_SECS))
         .map_err(|_| provider_error("the provider HTTP client could not be built"))
 }

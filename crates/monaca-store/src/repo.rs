@@ -6731,13 +6731,15 @@ impl Store {
         }
         match row.status.as_str() {
             "approved" => {
-                let account_state: Option<(String,)> = sqlx::query_as(
-                    "SELECT state FROM tenant.accounts WHERE id = $1 FOR SHARE",
-                )
-                .bind(row.account_id)
-                .fetch_optional(&mut *tx)
-                .await?;
-                if !account_state.as_ref().is_some_and(|(state,)| state == "active") {
+                let account_state: Option<(String,)> =
+                    sqlx::query_as("SELECT state FROM tenant.accounts WHERE id = $1 FOR SHARE")
+                        .bind(row.account_id)
+                        .fetch_optional(&mut *tx)
+                        .await?;
+                if !account_state
+                    .as_ref()
+                    .is_some_and(|(state,)| state == "active")
+                {
                     sqlx::query(
                         "UPDATE tenant.device_authorizations SET status = 'denied' WHERE id = $1",
                     )
@@ -9987,13 +9989,12 @@ impl Store {
     ) -> Result<bool, StoreError> {
         let pool = self.tenant_pool(&tenant.db_name).await?;
         let mut tx = pool.begin().await?;
-        let affected = sqlx::query(
-            "DELETE FROM tenant.api_keys WHERE key_id = $1 AND revoked_at IS NOT NULL",
-        )
-        .bind(key_id)
-        .execute(&mut *tx)
-        .await?
-        .rows_affected();
+        let affected =
+            sqlx::query("DELETE FROM tenant.api_keys WHERE key_id = $1 AND revoked_at IS NOT NULL")
+                .bind(key_id)
+                .execute(&mut *tx)
+                .await?
+                .rows_affected();
         if affected == 0 {
             tx.rollback().await?;
             return Ok(false);

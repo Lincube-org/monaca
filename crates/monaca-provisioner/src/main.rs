@@ -64,7 +64,9 @@ async fn main() -> anyhow::Result<()> {
                 .await;
                 heartbeat.abort();
                 match result {
-                    Ok(()) => info!(job_id = %job.id, tenant_id = %job.tenant_id, "tenant provisioning completed"),
+                    Ok(()) => {
+                        info!(job_id = %job.id, tenant_id = %job.tenant_id, "tenant provisioning completed")
+                    }
                     Err(err) => {
                         error!(job_id = %job.id, tenant_id = %job.tenant_id, %err, "tenant provisioning failed; job will retry");
                         if let Err(mark_err) = coordinator
@@ -127,25 +129,36 @@ async fn execute_job(
         .find(|org| org.slug == "acme")
     {
         Some(org) => org,
-        None => executor
-            .provision_org(&tenant, "acme", OrgId::new(), true)
-            .await?,
+        None => {
+            executor
+                .provision_org(&tenant, "acme", OrgId::new(), true)
+                .await?
+        }
     };
     // `provision_org` may have created the app-role membership after the first grant pass.
     executor
         .provision_app_role_for_tenant(&tenant, &app_user, &app_password)
         .await?;
     info!(tenant_id = %tenant.id, org_id = %org.id, attempts = job.attempts, "tenant schema and default org ready");
-    coordinator.complete_provision_job(job.id, worker_id).await?;
+    coordinator
+        .complete_provision_job(job.id, worker_id)
+        .await?;
     Ok(())
 }
 
 fn keyring() -> anyhow::Result<Vec<[u8; 32]>> {
-    let production = matches!(std::env::var("MONACA_ENV").as_deref(), Ok("prod" | "production"));
+    let production = matches!(
+        std::env::var("MONACA_ENV").as_deref(),
+        Ok("prod" | "production")
+    );
     let current = std::env::var("MONACA_KEK")
         .ok()
         .filter(|value| !value.is_empty())
-        .or_else(|| std::env::var("MONACA_DEV_KEK").ok().filter(|value| !value.is_empty()));
+        .or_else(|| {
+            std::env::var("MONACA_DEV_KEK")
+                .ok()
+                .filter(|value| !value.is_empty())
+        });
     let current = match (current, production) {
         (Some(value), _) => value,
         (None, true) => bail!("MONACA_KEK is required by the provisioner in production"),
@@ -168,7 +181,10 @@ fn app_password() -> anyhow::Result<String> {
     {
         return Ok(password);
     }
-    if matches!(std::env::var("MONACA_ENV").as_deref(), Ok("prod" | "production")) {
+    if matches!(
+        std::env::var("MONACA_ENV").as_deref(),
+        Ok("prod" | "production")
+    ) {
         bail!("MONACA_APP_DB_PASSWORD is required by the provisioner in production");
     }
     warn!("MONACA_APP_DB_PASSWORD unset; using the documented development role password");

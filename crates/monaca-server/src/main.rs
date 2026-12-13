@@ -154,7 +154,9 @@ pub(crate) async fn admin_state() -> anyhow::Result<Arc<AppState>> {
 async fn serve(args: cli::ServeArgs) -> anyhow::Result<()> {
     let addr = resolve_addr(args.addr.as_deref())?;
     if is_production() && !delivery_worker_enabled() {
-        anyhow::bail!("MONACA_DELIVERY_WORKER_ENABLED=1 is required in production; delivery runs in the separate delivery-worker service");
+        anyhow::bail!(
+            "MONACA_DELIVERY_WORKER_ENABLED=1 is required in production; delivery runs in the separate delivery-worker service"
+        );
     }
     let state = build_state(false, true).await?;
     // Custom hostnames are resolved from this map on the request path. A failure here is fatal:
@@ -234,7 +236,10 @@ async fn delivery_worker() -> anyhow::Result<()> {
 }
 
 fn is_production() -> bool {
-    matches!(std::env::var("MONACA_ENV").as_deref(), Ok("prod" | "production"))
+    matches!(
+        std::env::var("MONACA_ENV").as_deref(),
+        Ok("prod" | "production")
+    )
 }
 
 fn delivery_worker_enabled() -> bool {

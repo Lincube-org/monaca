@@ -21,8 +21,8 @@ use serde_json::{Value, json};
 
 use crate::delivery::{EMAIL, SMS};
 use crate::error::{ApiError, kinds};
+use crate::management::{ManagementAccess, ManagementFamily, authorize_admin_family, ts};
 use crate::outbound;
-use crate::management::{authorize_admin_family, ManagementAccess, ManagementFamily, ts};
 use crate::state::AppState;
 
 /// A route as an administrator submits it. `secret` omitted keeps the stored one; an empty string
@@ -102,7 +102,13 @@ async fn get_connector(
     headers: &HeaderMap,
     channel: &str,
 ) -> Result<Json<Value>, ApiError> {
-    let (tenant, _) = authorize_admin_family(state, headers, ManagementAccess::Read, ManagementFamily::Connectors).await?;
+    let (tenant, _) = authorize_admin_family(
+        state,
+        headers,
+        ManagementAccess::Read,
+        ManagementFamily::Connectors,
+    )
+    .await?;
     let row = state.store.delivery_connector(&tenant, channel).await?;
     Ok(Json(connector_json(channel, row.as_ref())))
 }
@@ -113,8 +119,15 @@ async fn update_connector(
     channel: &str,
     body: UpdateConnectorBody,
 ) -> Result<Json<Value>, ApiError> {
-    let (tenant, admin) = authorize_admin_family(state, headers, ManagementAccess::Write, ManagementFamily::Connectors).await?;
-    let (provider, endpoint, from_address, from_name) = validate_route(state, channel, &body).await?;
+    let (tenant, admin) = authorize_admin_family(
+        state,
+        headers,
+        ManagementAccess::Write,
+        ManagementFamily::Connectors,
+    )
+    .await?;
+    let (provider, endpoint, from_address, from_name) =
+        validate_route(state, channel, &body).await?;
     let secret_enc = seal_secret(state, &tenant, body.secret.as_deref(), &provider)?;
     let set_secret = body.secret.is_some();
     let existing = state.store.delivery_connector(&tenant, channel).await?;
@@ -152,7 +165,13 @@ async fn delete_connector(
     headers: &HeaderMap,
     channel: &str,
 ) -> Result<Response, ApiError> {
-    let (tenant, admin) = authorize_admin_family(state, headers, ManagementAccess::Write, ManagementFamily::Connectors).await?;
+    let (tenant, admin) = authorize_admin_family(
+        state,
+        headers,
+        ManagementAccess::Write,
+        ManagementFamily::Connectors,
+    )
+    .await?;
     let deleted = state
         .store
         .delete_delivery_connector(&tenant, channel)

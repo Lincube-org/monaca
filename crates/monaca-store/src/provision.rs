@@ -144,7 +144,10 @@ impl Store {
         .await?;
         if tenant.state == "active" {
             tx.commit().await?;
-            return Err(StoreError::Conflict { entity: "tenant provisioning", id: slug.to_owned() });
+            return Err(StoreError::Conflict {
+                entity: "tenant provisioning",
+                id: slug.to_owned(),
+            });
         }
         let job_id = Uuid::now_v7();
         sqlx::query(
@@ -170,7 +173,10 @@ impl Store {
     }
 
     /// Atomically claim one pending or expired lease for any cluster.
-    pub async fn claim_provision_job(&self, worker_id: &str) -> Result<Option<ProvisionJobRow>, StoreError> {
+    pub async fn claim_provision_job(
+        &self,
+        worker_id: &str,
+    ) -> Result<Option<ProvisionJobRow>, StoreError> {
         self.claim_provision_job_for_cluster(worker_id, None).await
     }
 
@@ -201,7 +207,11 @@ impl Store {
     }
 
     /// Mark a claimed job done and activate its tenant in the same control transaction.
-    pub async fn complete_provision_job(&self, job_id: Uuid, worker_id: &str) -> Result<(), StoreError> {
+    pub async fn complete_provision_job(
+        &self,
+        job_id: Uuid,
+        worker_id: &str,
+    ) -> Result<(), StoreError> {
         let mut tx = self.control().begin().await?;
         let tenant_id: Option<(Uuid,)> = sqlx::query_as(
             "UPDATE provision_jobs SET status='succeeded', locked_at=NULL, lock_owner=NULL,
@@ -213,19 +223,29 @@ impl Store {
         .fetch_optional(&mut *tx)
         .await?;
         let Some((tenant_id,)) = tenant_id else {
-            return Err(StoreError::Conflict { entity: "provision job lease", id: job_id.to_string() });
+            return Err(StoreError::Conflict {
+                entity: "provision job lease",
+                id: job_id.to_string(),
+            });
         };
         let activated = sqlx::query("UPDATE tenants SET state='active', updated_at=now() WHERE id=$1 AND state='provisioning'")
             .bind(tenant_id).execute(&mut *tx).await?;
         if activated.rows_affected() != 1 {
-            return Err(StoreError::Conflict { entity: "tenant provisioning state", id: tenant_id.to_string() });
+            return Err(StoreError::Conflict {
+                entity: "tenant provisioning state",
+                id: tenant_id.to_string(),
+            });
         }
         tx.commit().await?;
         Ok(())
     }
 
     /// Extend a job lease while a worker is performing a long migration.
-    pub async fn renew_provision_job_lease(&self, job_id: Uuid, worker_id: &str) -> Result<(), StoreError> {
+    pub async fn renew_provision_job_lease(
+        &self,
+        job_id: Uuid,
+        worker_id: &str,
+    ) -> Result<(), StoreError> {
         let result = sqlx::query(
             "UPDATE provision_jobs SET locked_at=now(), updated_at=now()
              WHERE id=$1 AND status='running' AND lock_owner=$2",
@@ -235,32 +255,46 @@ impl Store {
         .execute(self.control())
         .await?;
         if result.rows_affected() != 1 {
-            return Err(StoreError::Conflict { entity: "provision job lease", id: job_id.to_string() });
+            return Err(StoreError::Conflict {
+                entity: "provision job lease",
+                id: job_id.to_string(),
+            });
         }
         Ok(())
     }
 
     /// Return a failed job to the retry queue without changing tenant state.
-    pub async fn fail_provision_job(&self, job_id: Uuid, worker_id: &str, error: &str) -> Result<(), StoreError> {
+    pub async fn fail_provision_job(
+        &self,
+        job_id: Uuid,
+        worker_id: &str,
+        error: &str,
+    ) -> Result<(), StoreError> {
         sqlx::query(
             "UPDATE provision_jobs SET status='pending', locked_at=NULL, lock_owner=NULL,
                last_error=$3, updated_at=now()
              WHERE id=$1 AND status='running' AND lock_owner=$2",
         )
-        .bind(job_id).bind(worker_id).bind(error.chars().take(1000).collect::<String>())
-        .execute(self.control()).await?;
+        .bind(job_id)
+        .bind(worker_id)
+        .bind(error.chars().take(1000).collect::<String>())
+        .execute(self.control())
+        .await?;
         Ok(())
     }
 
     /// Create the tenant database and apply tenant/module migrations without activating it.
     /// Called only by a claimed provisioner job; completion/activation is a separate atomic step.
     pub async fn prepare_tenant_database(&self, tenant: &TenantRow) -> Result<(), StoreError> {
-        if let Err(err) = sqlx::query(q(format!("CREATE DATABASE {}", quote_ident(&tenant.db_name))))
-            .execute(self.admin())
-            .await
+        if let Err(err) = sqlx::query(q(format!(
+            "CREATE DATABASE {}",
+            quote_ident(&tenant.db_name)
+        )))
+        .execute(self.admin())
+        .await
         {
             match &err {
-                sqlx::Error::Database(db) if db.code().as_deref() == Some("42P04") => {},
+                sqlx::Error::Database(db) if db.code().as_deref() == Some("42P04") => {}
                 _ => return Err(err.into()),
             }
         }
@@ -390,9 +424,14 @@ impl Store {
             .fetch_one(self.control())
             .await?;
         for statement in [
-            format!("GRANT CONNECT ON DATABASE {} TO {role}", quote_ident(&control_database)),
+            format!(
+                "GRANT CONNECT ON DATABASE {} TO {role}",
+                quote_ident(&control_database)
+            ),
             format!("GRANT USAGE ON SCHEMA public TO {role}"),
-            format!("GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.auth_ip_rate_buckets TO {role}"),
+            format!(
+                "GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.auth_ip_rate_buckets TO {role}"
+            ),
         ] {
             sqlx::query(q(statement)).execute(self.control()).await?;
         }
@@ -455,12 +494,17 @@ impl Store {
     ) -> Result<(), StoreError> {
         validate_login_role(user)?;
         if password.is_empty() {
-            return Err(StoreError::TenantPoolRole("MONACA_APP_DB_PASSWORD is empty".to_owned()));
+            return Err(StoreError::TenantPoolRole(
+                "MONACA_APP_DB_PASSWORD is empty".to_owned(),
+            ));
         }
         let role = quote_ident(user);
         let password = password.replace('\'', "''");
-        let exists: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM pg_roles WHERE rolname=$1)")
-            .bind(user).fetch_one(self.admin()).await?;
+        let exists: bool =
+            sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM pg_roles WHERE rolname=$1)")
+                .bind(user)
+                .fetch_one(self.admin())
+                .await?;
         let ddl = if exists {
             format!("ALTER ROLE {role} LOGIN NOINHERIT PASSWORD '{password}'")
         } else {
@@ -468,26 +512,39 @@ impl Store {
         };
         sqlx::query(q(ddl)).execute(self.admin()).await?;
         let database = quote_ident(&tenant.db_name);
-        sqlx::query(q(format!("REVOKE CONNECT ON DATABASE {database} FROM PUBLIC")))
-            .execute(self.admin()).await?;
+        sqlx::query(q(format!(
+            "REVOKE CONNECT ON DATABASE {database} FROM PUBLIC"
+        )))
+        .execute(self.admin())
+        .await?;
         sqlx::query(q(format!("GRANT CONNECT ON DATABASE {database} TO {role}")))
-            .execute(self.admin()).await?;
+            .execute(self.admin())
+            .await?;
         let pool = self.provisioning_pool(&tenant.db_name).await?;
         for statement in [
             format!("GRANT USAGE ON SCHEMA tenant TO {role}"),
-            format!("GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA tenant TO {role}"),
-            format!("ALTER DEFAULT PRIVILEGES IN SCHEMA tenant GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO {role}"),
+            format!(
+                "GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA tenant TO {role}"
+            ),
+            format!(
+                "ALTER DEFAULT PRIVILEGES IN SCHEMA tenant GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO {role}"
+            ),
             format!("GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA tenant TO {role}"),
-            format!("ALTER DEFAULT PRIVILEGES IN SCHEMA tenant GRANT USAGE, SELECT ON SEQUENCES TO {role}"),
+            format!(
+                "ALTER DEFAULT PRIVILEGES IN SCHEMA tenant GRANT USAGE, SELECT ON SEQUENCES TO {role}"
+            ),
         ] {
             sqlx::query(q(statement)).execute(&pool).await?;
         }
         let org_roles: Vec<(String,)> = sqlx::query_as(
             "SELECT rolname FROM pg_roles WHERE rolname ~ '^t[0-9a-z]+_o[0-9a-z]+$'",
-        ).fetch_all(&pool).await?;
+        )
+        .fetch_all(&pool)
+        .await?;
         for (org_role,) in org_roles {
             sqlx::query(q(format!("GRANT {} TO {role}", quote_ident(&org_role))))
-                .execute(&pool).await?;
+                .execute(&pool)
+                .await?;
         }
         Ok(())
     }

@@ -39,7 +39,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::error::{ApiError, kinds};
-use crate::management::{authorize_admin_family, ManagementAccess, ManagementFamily, ts};
+use crate::management::{ManagementAccess, ManagementFamily, authorize_admin_family, ts};
 use crate::state::AppState;
 
 /// The points a hook may occupy.
@@ -445,7 +445,13 @@ pub async fn list_hooks(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
 ) -> Result<Json<Value>, ApiError> {
-    let (tenant, _) = authorize_admin_family(&state, &headers, ManagementAccess::Read, ManagementFamily::Hooks).await?;
+    let (tenant, _) = authorize_admin_family(
+        &state,
+        &headers,
+        ManagementAccess::Read,
+        ManagementFamily::Hooks,
+    )
+    .await?;
     let rows = state.store.hooks(&tenant).await?;
     let items: Vec<Value> = rows.iter().map(hook_json).collect();
     Ok(Json(json!({ "items": items, "next": null })))
@@ -469,7 +475,13 @@ pub async fn create_hook(
     headers: HeaderMap,
     Json(body): Json<CreateHookBody>,
 ) -> Result<Response, ApiError> {
-    let (tenant, admin) = authorize_admin_family(&state, &headers, ManagementAccess::Write, ManagementFamily::Hooks).await?;
+    let (tenant, admin) = authorize_admin_family(
+        &state,
+        &headers,
+        ManagementAccess::Write,
+        ManagementFamily::Hooks,
+    )
+    .await?;
     let point = check_point(&body.hook_point)?;
     let url = check_endpoint(&body.url)?;
     let timeout_ms = check_timeout(body.timeout_ms)?;
@@ -547,7 +559,13 @@ pub async fn update_hook(
     headers: HeaderMap,
     Json(body): Json<UpdateHookBody>,
 ) -> Result<Json<Value>, ApiError> {
-    let (tenant, admin) = authorize_admin_family(&state, &headers, ManagementAccess::Write, ManagementFamily::Hooks).await?;
+    let (tenant, admin) = authorize_admin_family(
+        &state,
+        &headers,
+        ManagementAccess::Write,
+        ManagementFamily::Hooks,
+    )
+    .await?;
     let id = parse_hook_id(&id)?;
     if body.url.is_none()
         && body.enabled.is_none()
@@ -627,7 +645,13 @@ pub async fn delete_hook(
     Path(id): Path<String>,
     headers: HeaderMap,
 ) -> Result<StatusCode, ApiError> {
-    let (tenant, admin) = authorize_admin_family(&state, &headers, ManagementAccess::Write, ManagementFamily::Hooks).await?;
+    let (tenant, admin) = authorize_admin_family(
+        &state,
+        &headers,
+        ManagementAccess::Write,
+        ManagementFamily::Hooks,
+    )
+    .await?;
     let id = parse_hook_id(&id)?;
     if !state.store.delete_hook(&tenant, id).await? {
         return Err(ApiError::not_found("hook"));

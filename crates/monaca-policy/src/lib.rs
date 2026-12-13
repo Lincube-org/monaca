@@ -71,4 +71,7 @@ impl Decision {
 #[cfg(feature = "cedar")]
 mod cedar;
 #[cfg(feature = "cedar")]
-pub use cedar::{evaluate, evaluate_with_entities, validate_policy, InstanceDecision, InstanceRequest, evaluate_instance};
+pub use cedar::{
+    InstanceDecision, InstanceRequest, evaluate, evaluate_instance, evaluate_with_entities,
+    validate_policy,
+};
