@@ -9,7 +9,7 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { isListening, waitForHttp, waitForPort } from "./lib/net.ts";
-import { startEmbeddedPg, type EmbeddedPgHandle } from "./lib/embedded-pg.ts";
+import { ensureDatabase, startEmbeddedPg, type EmbeddedPgHandle } from "./lib/embedded-pg.ts";
 import { runChild, Supervisor, startChild, type ChildSpec } from "./lib/proc.ts";
 import { MODE_HELP, chooseMode, parseArgs, type DevMode } from "./lib/dev-config.ts";
 
@@ -180,10 +180,15 @@ async function modeA(withGateway: boolean): Promise<number> {
         `${pg.timings.initialiseMs === null ? "" : `${pg.timings.initialiseMs} ms initdb + `}${pg.timings.startMs} ms`,
     );
     info(`log: ${pg.logFile}`);
+    if (process.env.MONACA_CONTROL_DATABASE_URL === undefined) {
+      const created = await ensureDatabase(pg.url("postgres"), "monaca_control");
+      if (created) info("created the monaca_control database");
+    }
     controlUrl = process.env.MONACA_CONTROL_DATABASE_URL ?? pg.url("monaca_control");
     adminUrl = process.env.MONACA_ADMIN_DATABASE_URL ?? pg.url("postgres");
   }
 
+  const appDbPassword = process.env.MONACA_APP_DB_PASSWORD ?? "monaca_app_dev";
   const moduleDbPassword = process.env.MONACA_MODULE_DB_PASSWORD ?? "monaca_module_dev";
   const serverEnv: Record<string, string> = {
     MONACA_SERVER_ADDR: `127.0.0.1:${PORTS.server}`,
@@ -191,8 +196,15 @@ async function modeA(withGateway: boolean): Promise<number> {
     MONACA_PUBLIC_BASE_URL: ENV.publicBaseUrl,
     MONACA_CONTROL_DATABASE_URL: controlUrl,
     MONACA_ADMIN_DATABASE_URL: adminUrl,
+    MONACA_APP_DB_USER: "monaca_app",
+    MONACA_APP_DB_PASSWORD: appDbPassword,
+    MONACA_APP_DATABASE_URL:
+      process.env.MONACA_APP_DATABASE_URL ??
+      roleUrl(controlUrl, "monaca_app", appDbPassword, "monaca_control"),
     MONACA_MODULE_DB_USER: "monaca_module",
     MONACA_MODULE_DB_PASSWORD: moduleDbPassword,
+    MONACA_INTERNAL_SECRET:
+      process.env.MONACA_INTERNAL_SECRET ?? "dev-internal-secret-change-me",
     // The dev gateway and the server are on this host and the gateway appends X-Forwarded-For.
     MONACA_TRUSTED_PROXY_CIDRS: "127.0.0.1/32,::1/128",
   };
@@ -240,7 +252,9 @@ async function modeA(withGateway: boolean): Promise<number> {
           ...serverEnv,
           MONACA_DEV_PROXY: "1",
           MONACA_GATEWAY_ADDR: `127.0.0.1:${PORTS.gateway}`,
-          MONACA_MODULE_DATABASE_URL: moduleDbTemplate(controlUrl, moduleDbPassword),
+          MONACA_MODULE_DATABASE_URL:
+            process.env.MONACA_MODULE_DATABASE_URL ??
+            roleUrl(controlUrl, "monaca_module", moduleDbPassword, "{database}"),
           MONACA_CONTROL_DB_NAME: new URL(controlUrl).pathname.slice(1),
         },
       },
@@ -298,10 +312,10 @@ function withDatabaseName(url: string, name: string): string {
   }
 }
 
-/** A DSN template for the module role; the gateway replaces `{database}` per tenant. */
-function moduleDbTemplate(controlUrl: string, password: string): string {
+/** A DSN for a named role and database; the database may be the `{database}` template. */
+function roleUrl(controlUrl: string, user: string, password: string, database: string): string {
   const parsed = new URL(controlUrl);
-  return `${parsed.protocol}//monaca_module:${encodeURIComponent(password)}@${parsed.host}/{database}`;
+  return `${parsed.protocol}//${encodeURIComponent(user)}:${encodeURIComponent(password)}@${parsed.host}/${database}`;
 }
 
 /** Hides the password of a DSN before it reaches a terminal or a log. */
