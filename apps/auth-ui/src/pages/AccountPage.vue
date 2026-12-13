@@ -391,7 +391,7 @@ async function disconnectSocial(connector: string): Promise<void> {
 
 /** After deletion the page has no account to show; offer the way back to sign-in. */
 function goHome(): void {
-  window.location.assign("/");
+  window.location.assign(import.meta.env.BASE_URL);
 }
 
 /** Ask for the deletion code; the account stays intact until it is confirmed. */

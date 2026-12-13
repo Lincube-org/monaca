@@ -26,6 +26,8 @@ const DEV_ADMIN_CLIENT_SECRET: &str = "dev-admin-client-secret";
 const DEV_CONSOLE_CLIENT_SECRET: &str = "dev-console-client-secret";
 /// The dev/ci default for `MONACA_APP_DB_PASSWORD`; `MONACA_ENV=prod` refuses it.
 const DEV_APP_DB_PASSWORD: &str = "monaca_app_dev";
+/// The dev/ci default for `MONACA_MODULE_DB_PASSWORD`; `MONACA_ENV=prod` refuses it.
+const DEV_MODULE_DB_PASSWORD: &str = "monaca_module_dev";
 
 /// The server's configuration.
 #[derive(Clone)]
@@ -93,6 +95,10 @@ pub struct Config {
     pub app_db_user: String,
     /// Its password (`MONACA_APP_DB_PASSWORD`); `bootstrap` creates or updates the role with it.
     pub app_db_password: String,
+    /// The least-privilege login module data-plane pools connect as (`monaca_module`).
+    pub module_db_user: String,
+    /// Its password (`MONACA_MODULE_DB_PASSWORD`); `bootstrap` creates or updates the role with it.
+    pub module_db_password: String,
     /// The least-privilege tenant-pool DSN (`MONACA_APP_DATABASE_URL`), when configured. `serve`
     /// refuses to start without it unless `MONACA_ALLOW_SUPERUSER_TENANT_POOLS=1` is set.
     pub app_database_url: Option<String>,
@@ -342,6 +348,13 @@ impl Config {
             ),
             app_db_user: env("MONACA_APP_DB_USER").unwrap_or_else(|| "monaca_app".to_owned()),
             app_db_password: seeded("MONACA_APP_DB_PASSWORD", DEV_APP_DB_PASSWORD, production),
+            module_db_user: env("MONACA_MODULE_DB_USER")
+                .unwrap_or_else(|| "monaca_module".to_owned()),
+            module_db_password: seeded(
+                "MONACA_MODULE_DB_PASSWORD",
+                DEV_MODULE_DB_PASSWORD,
+                production,
+            ),
             app_database_url: env("MONACA_APP_DATABASE_URL"),
             production,
             kek_hex,
@@ -590,6 +603,13 @@ impl Config {
             DEV_APP_DB_PASSWORD,
             "least-privilege app role password",
         );
+        require_seed(
+            &mut problems,
+            "MONACA_MODULE_DB_PASSWORD",
+            &self.module_db_password,
+            DEV_MODULE_DB_PASSWORD,
+            "module data-plane role password",
+        );
 
         reject("bootstrap", problems)
     }
@@ -698,6 +718,8 @@ mod tests {
             bootstrap_admin_password: DEV_ADMIN_PASSWORD.into(),
             app_db_user: "monaca_app".into(),
             app_db_password: DEV_APP_DB_PASSWORD.into(),
+            module_db_user: "monaca_module".into(),
+            module_db_password: DEV_MODULE_DB_PASSWORD.into(),
             app_database_url: None,
             production: false,
             kek_hex: "11".repeat(32),
@@ -737,6 +759,7 @@ mod tests {
         config.admin_client_secret = "explicit-admin-secret".into();
         config.console_client_secret = "explicit-console-secret".into();
         config.app_db_password = "explicit-app-password".into();
+        config.module_db_password = "explicit-module-password".into();
     }
 
     #[test]
@@ -833,6 +856,12 @@ mod tests {
         config.app_db_password = DEV_APP_DB_PASSWORD.into();
         let err = config.validate_bootstrap().expect_err("must fail");
         assert!(err.to_string().contains("MONACA_APP_DB_PASSWORD"));
+
+        let mut config = prod_config();
+        seed_all(&mut config);
+        config.module_db_password = DEV_MODULE_DB_PASSWORD.into();
+        let err = config.validate_bootstrap().expect_err("must fail");
+        assert!(err.to_string().contains("MONACA_MODULE_DB_PASSWORD"));
     }
 
     #[test]

@@ -14,12 +14,15 @@ export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), "");
   const gateway = env.VITE_MONACA_GATEWAY_URL || "http://localhost:8080";
   const port = Number(env.MONACA_AUTH_UI_PORT || 5174);
+  // The gateway serves the account centre at /auth in the suite image; dev and preview keep /.
+  const base = process.env.MONACA_AUTH_UI_BASE ?? env.MONACA_AUTH_UI_BASE ?? "/";
 
   const proxy = Object.fromEntries(
     PROXIED_PREFIXES.map((prefix) => [prefix, { target: gateway, changeOrigin: true }]),
   );
 
   return {
+    base,
     plugins: [vue(), tailwindcss()],
     resolve: {
       alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) },

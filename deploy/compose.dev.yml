@@ -16,6 +16,7 @@
 #   MONACA_BOOTSTRAP_ADMIN_PASSWORD / MONACA_BOOTSTRAP_ADMIN_CLIENT_SECRET /
 #   MONACA_CONSOLE_CLIENT_SECRET
 #   MONACA_APP_DB_PASSWORD   password of the monaca_app login role
+#   MONACA_MODULE_DB_PASSWORD  password of the monaca_module login role
 #
 # `MONACA_ENV` defaults to `dev` here. Setting it to `prod` makes remote-deploy.sh preflight these
 # requirements before anything starts, and the server then refuses dev defaults (§2.2):
@@ -84,6 +85,8 @@ services:
       # Administrative commands always use the owner connection, even when .env carries the app
       # DSN; an empty value makes that explicit for anyone reading the compose file.
       MONACA_APP_DATABASE_URL: ""
+      MONACA_MODULE_DB_USER: monaca_module
+      MONACA_MODULE_DB_PASSWORD: ${MONACA_MODULE_DB_PASSWORD:?set MONACA_MODULE_DB_PASSWORD in deploy/.env}
     command: ["migrate"]
     networks: [monaca]
 
@@ -100,6 +103,8 @@ services:
       MONACA_ENV: ${MONACA_ENV:-dev}
       MONACA_CONTROL_DATABASE_URL: postgres://monaca:${POSTGRES_PASSWORD}@postgres:5432/monaca_control
       MONACA_ADMIN_DATABASE_URL: postgres://monaca:${POSTGRES_PASSWORD}@postgres:5432/postgres
+      MONACA_MODULE_DB_USER: monaca_module
+      MONACA_MODULE_DB_PASSWORD: ${MONACA_MODULE_DB_PASSWORD:?set MONACA_MODULE_DB_PASSWORD in deploy/.env}
     # Idempotent by contract (§5.6 seed rows); safe on every deploy.
     command: ["bootstrap"]
     networks: [monaca]
@@ -119,6 +124,8 @@ services:
       # A second listener that serves only /metrics (§6.4); the scrape is mapped to the host
       # loopback below, never to the public origin.
       MONACA_METRICS_ADDR: 0.0.0.0:9090
+      # ADR 0019: the gateway serves the account centre under /auth on the public origin.
+      MONACA_AUTH_UI_URL: ${MONACA_PUBLIC_BASE_URL}/auth
       MONACA_CONTROL_DATABASE_URL: postgres://monaca:${POSTGRES_PASSWORD}@postgres:5432/monaca_control
       MONACA_ADMIN_DATABASE_URL: postgres://monaca:${POSTGRES_PASSWORD}@postgres:5432/postgres
       # The request path uses the least-privilege login by default. bootstrap creates it and
@@ -160,6 +167,13 @@ services:
       # surface, but a deployment that routes /t, /v1 and /.well-known at the edge must be able to
       # turn it off without editing this file.
       MONACA_DEV_PROXY: "${MONACA_DEV_PROXY:-1}"
+      # ADR 0019: the console is the origin root and the account centre is /auth. These are the
+      # suite defaults; a separate-origin deployment overrides them with a compose override.
+      MONACA_CONSOLE_URL: ${MONACA_PUBLIC_BASE_URL}
+      MONACA_AUTH_UI_URL: ${MONACA_PUBLIC_BASE_URL}/auth
+      # ADR 0019 module data plane: a {database} template; the gateway never gets the admin DSN.
+      MONACA_MODULE_DATABASE_URL: postgres://monaca_module:${MONACA_MODULE_DB_PASSWORD:?set MONACA_MODULE_DB_PASSWORD in deploy/.env}@postgres:5432/{database}
+      MONACA_CONTROL_DB_NAME: monaca_control
     ports:
       - "${MONACA_GATEWAY_PORT:-8080}:8080"
     healthcheck:

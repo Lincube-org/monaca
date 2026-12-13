@@ -61,6 +61,14 @@ jobs:
       - name: bun run typecheck
         run: bun run typecheck
 
+      # ADR 0019: apps may depend on packages; packages never depend on an app. The SDKs are
+      # contract clients, so they must not pull the design system or a runtime adapter.
+      - name: product boundaries
+        run: bun run check:boundaries
+
+      - name: module manifest drift
+        run: bun run modules:manifest:check
+
       # `spec/i18n/en.json` is embedded into the server with `include_str!`, and the page holds the
       # same strings as a typed object. Neither can be derived from the other, so this proves they
       # still agree — a string edited on one side only would otherwise ship as English text inside

@@ -1,5 +1,6 @@
 import type { Hono } from "hono";
 import type { Config } from "./config.ts";
+import type { ModuleDb } from "./db.ts";
 import { KernelError } from "./errors.ts";
 import type { Logger } from "./logger.ts";
 import type { Registry } from "./registry.ts";
@@ -16,11 +17,13 @@ export interface ModuleContext {
   readonly verifier: VerifierSlot;
   /** Absolute path prefix `routes` is mounted under, e.g. `/mcp/demo`. */
   readonly mountPath: string;
+  /** Transaction-scoped, least-privilege access to this module's own tables (ADR 0019 data plane). */
+  readonly db: ModuleDb;
 }
 
 /**
- * A SQL migration owned by a module. Applied by the Rust orchestrator in the next run
- * (docs/architecture.md §3); until then the kernel only validates and exposes them.
+ * A SQL migration owned by a module. Declared here, emitted into `spec/modules.json` by
+ * `bun run modules:manifest`, and applied by `monaca-server migrate` — the only DDL executor.
  * Modules may touch only `mod_<name>_*` tables (see {@link moduleTablePrefix}).
  */
 export interface ModuleMigration {
@@ -28,6 +31,8 @@ export interface ModuleMigration {
   readonly version: number;
   readonly description: string;
   readonly sql: string;
+  /** Where the SQL runs: every org schema, or the tenant schema. Default: `"org"`. */
+  readonly scope?: "org" | "tenant";
 }
 
 export interface ModuleDefinition {
@@ -125,6 +130,9 @@ export function defineModule(definition: ModuleDefinition): Module {
   for (const migration of definition.migrations ?? []) {
     if (!Number.isInteger(migration.version) || migration.version <= previous) {
       fail(`migration versions must be strictly increasing integers (got ${migration.version} after ${previous})`);
+    }
+    if (migration.scope !== undefined && migration.scope !== "org" && migration.scope !== "tenant") {
+      fail(`migration ${migration.version} scope must be "org" or "tenant"`);
     }
     if (migration.description.trim() === "" || migration.sql.trim() === "") {
       fail(`migration ${migration.version} needs a description and SQL`);

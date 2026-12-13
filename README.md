@@ -34,6 +34,22 @@ monaca-server (Rust/axum, :8081) ──sqlx──► PostgreSQL   control DB + o
 * [docs/contracts/m0.md](docs/contracts/m0.md) — the binding M0 contract: names, ports, DDL, token
   formats, API shapes, CI artifacts. Read this before changing anything.
 
+## One product, three surfaces
+
+Monaca is one account system, not three products that happen to share a server (ADR 0019). The
+surfaces differ by audience and deploy unit; they share one version, one OpenAPI contract and one
+commit.
+
+| surface | package | served at |
+|---|---|---|
+| core (OIDC/OAuth 2.1 + `/v1`) | `crates/monaca-*` | `/t/*`, `/v1/*`, `/.well-known/*` |
+| hosted sign-in + account centre | `@monaca/auth-ui` | `/auth/` when `MONACA_AUTH_UI_ROOT` is set |
+| admin console | `@monaca/console` | `/` when `MONACA_CONSOLE_ROOT` is set |
+| SDK / components | `@monaca/sdk`, `@monaca/node`, `@monaca/vue` | not served; contract clients |
+
+Dependency direction is `apps/* -> packages/*`: no package depends on an app, and `@monaca/sdk`
+depends on `spec/openapi.json` only. `scripts/check-boundaries.ts` enforces that in CI.
+
 ## Social sign-in and account linking
 
 Social connectors are tenant-level configuration. `provider: "github"` and `provider: "google"`

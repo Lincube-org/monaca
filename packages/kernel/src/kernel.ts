@@ -10,12 +10,22 @@ import {
 } from "./errors.ts";
 import { orderModules } from "./graph.ts";
 import { createLogger, parseLogLevel, silentLogger, type Logger } from "./logger.ts";
+import type { ModuleDb } from "./db.ts";
 import { assertValidMountPath, moduleTablePrefix, type Module, type ModuleContext, type ModuleMigration } from "./module.ts";
 import { Registry } from "./registry.ts";
 import { createVerifierSlot, type AccessTokenVerifier, type VerifierSlot } from "./verifier.ts";
 
 /** rootRoutes are for RFC 8615 well-known URIs only; every other root path is owned by the gateway. */
 const WELL_KNOWN_PREFIX = "/.well-known/";
+
+/** No data plane configured: a module that asks for storage gets a typed, fail-closed rejection. */
+const failClosedDb: ModuleDb = {
+  run<T>(): Promise<T> {
+    return Promise.reject(
+      new KernelError("MODULE_DB_UNAVAILABLE", "MONACA_MODULE_DATABASE_URL is not configured"),
+    );
+  },
+};
 
 export type KernelState = "created" | "booting" | "running" | "stopping" | "stopped" | "failed";
 
@@ -29,6 +39,8 @@ export interface KernelOptions {
   app?: Hono;
   /** Per-module mount path overrides, keyed by module name (e.g. from `MONACA_MCP_DEMO_MOUNT`). */
   mountOverrides?: Readonly<Record<string, string>>;
+  /** Module data plane. Default: fail closed with `MODULE_DB_UNAVAILABLE`. */
+  db?: ModuleDb;
 }
 
 export interface ModuleMigrations {
@@ -53,6 +65,7 @@ export class Kernel {
 
   readonly #modules: Module[] = [];
   readonly #mountOverrides: Readonly<Record<string, string>>;
+  readonly #db: ModuleDb;
   #state: KernelState = "created";
   #order: Module[] = [];
   #contexts = new Map<string, ModuleContext>();
@@ -67,6 +80,7 @@ export class Kernel {
     this.registry = options.registry ?? new Registry();
     this.verifier = createVerifierSlot(options.verifier);
     this.#mountOverrides = options.mountOverrides ?? {};
+    this.#db = options.db ?? failClosedDb;
   }
 
   get state(): KernelState {
@@ -244,6 +258,7 @@ export class Kernel {
       registry: this.registry,
       verifier: this.verifier,
       mountPath: this.mountPathOf(module),
+      db: this.#db,
     };
   }
 }

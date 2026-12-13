@@ -1,0 +1,16 @@
+{
+  "modules": [
+    {
+      "name": "mcp-demo",
+      "table_prefix": "mod_mcp_demo_",
+      "migrations": [
+        {
+          "version": 1,
+          "description": "demo notes table and seed rows",
+          "scope": "org",
+          "sql": "CREATE TABLE IF NOT EXISTS mod_mcp_demo_notes (\n  id         uuid PRIMARY KEY,\n  title      text NOT NULL,\n  body       text NOT NULL DEFAULT '',\n  created_at timestamptz NOT NULL DEFAULT now(),\n  created_by uuid NOT NULL\n);\nINSERT INTO mod_mcp_demo_notes (id, title, body, created_by) VALUES\n  ('00000000-0000-7000-8000-000000000001','Welcome to Monaca','','00000000-0000-7000-8000-000000000000'),\n  ('00000000-0000-7000-8000-000000000002','Agents get delegated tokens','','00000000-0000-7000-8000-000000000000')\nON CONFLICT (id) DO NOTHING;"
+        }
+      ]
+    }
+  ]
+}

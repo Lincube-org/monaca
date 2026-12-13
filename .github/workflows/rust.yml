@@ -380,6 +380,7 @@ jobs:
       MONACA_ADMIN_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres
       MONACA_APP_DB_USER: monaca_app
       MONACA_APP_DB_PASSWORD: monaca_app_ci
+      MONACA_MODULE_DB_PASSWORD: monaca_module_ci
       # The request path uses this login by default; bootstrap provisions it and its grants.
       MONACA_APP_DATABASE_URL: postgres://monaca_app:monaca_app_ci@127.0.0.1:5432/monaca_control
       MONACA_DEV_KEK: "00000000000000000000000000000000000000000000000000000000000000ff"

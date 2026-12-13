@@ -6,6 +6,7 @@ use monaca_crypto::{hash_password, seal};
 use monaca_store::Store;
 use monaca_types::AccountId;
 
+use crate::config::Config;
 use crate::state::AppState;
 
 /// Seed everything the walk-through needs. Idempotent.
@@ -176,7 +177,7 @@ pub(crate) async fn ensure_local_cluster(state: &Arc<AppState>) -> anyhow::Resul
 }
 
 /// Apply the control and tenant migration sets — `monaca-server migrate`.
-pub async fn migrate(store: &Store) -> anyhow::Result<()> {
+pub async fn migrate(store: &Store, config: &Config) -> anyhow::Result<()> {
     let report = monaca_store::apply_control(store.control()).await?;
     tracing::info!(applied = ?report.applied, skipped = report.skipped, "control migrations");
 
@@ -220,11 +221,22 @@ pub async fn migrate(store: &Store) -> anyhow::Result<()> {
     // Running it here makes `migrate` sufficient to bring an existing deployment up to date. The
     // password is not needed for a re-grant, so an empty `MONACA_APP_DB_PASSWORD` is skipped rather
     // than treated as an error — `migrate` must stay runnable in a context that has no app password.
-    let app_user = std::env::var("MONACA_APP_DB_USER").unwrap_or_else(|_| "monaca_app".to_owned());
-    let app_password = std::env::var("MONACA_APP_DB_PASSWORD").unwrap_or_default();
-    if !app_password.is_empty() {
-        store.provision_app_role(&app_user, &app_password).await?;
-        tracing::info!(role = %app_user, "app role grants re-applied");
+    if !config.app_db_password.is_empty() {
+        store
+            .provision_app_role(&config.app_db_user, &config.app_db_password)
+            .await?;
+        tracing::info!(role = %config.app_db_user, "app role grants re-applied");
+    }
+
+    if config.module_db_password.is_empty() {
+        tracing::warn!(
+            "MONACA_MODULE_DB_PASSWORD is empty; module data-plane role was not provisioned"
+        );
+    } else {
+        store
+            .provision_module_role(&config.module_db_user, &config.module_db_password)
+            .await?;
+        tracing::info!(role = %config.module_db_user, "module data-plane role provisioned");
     }
     Ok(())
 }

@@ -79,27 +79,6 @@ export type VerifiedTokenCopiesMatch = [
 ];
 
 // ---------------------------------------------------------------------------
-// the in-memory note store (M0: one demo org, module-local)
-// ---------------------------------------------------------------------------
-
-interface Note {
-  readonly id: string;
-  title: string;
-}
-
-const notes = new Map<string, Note>([
-  ["note_welcome", { id: "note_welcome", title: "Welcome to Monaca" }],
-  ["note_agents", { id: "note_agents", title: "Agents get delegated tokens" }],
-]);
-
-/** Test seam: restore the seeded store. */
-export function resetDemoNotes(): void {
-  notes.clear();
-  notes.set("note_welcome", { id: "note_welcome", title: "Welcome to Monaca" });
-  notes.set("note_agents", { id: "note_agents", title: "Agents get delegated tokens" });
-}
-
-// ---------------------------------------------------------------------------
 // config derivation
 // ---------------------------------------------------------------------------
 
@@ -135,25 +114,62 @@ function demoConfig(ctx: ModuleContext): DemoConfig {
  * A fresh MCP server per request (stateless pattern). Tool handlers are trivial; the guard has
  * already authenticated, scope-checked and audited the call by the time they run.
  */
-async function handleMcpRequest(c: Context): Promise<Response> {
+async function handleMcpRequest(c: Context, ctx: ModuleContext): Promise<Response> {
   const guardContext = c.get(MCP_GUARD_KEY);
+  const token = guardContext.token;
+  const scope =
+    token.tid === "" || token.org === ""
+      ? undefined
+      : ({ kind: "org", tenantId: token.tid, orgId: token.org } as const);
   const server = new McpServer({ name: "monaca-mcp-demo", version: MODULE_VERSION });
 
-  server.registerTool("list_notes", { title: "List notes", description: "List the demo notes." }, async () => ({
-    content: [{ type: "text", text: JSON.stringify({ notes: [...notes.values()] }) }],
-  }));
+  server.registerTool("list_notes", { title: "List notes", description: "List the demo notes." }, async () => {
+    if (scope === undefined) {
+      return { content: [{ type: "text", text: "token has no tenant/org scope" }], isError: true };
+    }
+    try {
+      const notes = await ctx.db.run(scope, (tx) =>
+        tx.unsafe<{ id: string; title: string }[]>(
+          "SELECT id, title FROM mod_mcp_demo_notes ORDER BY created_at, id",
+        ),
+      );
+      return { content: [{ type: "text", text: JSON.stringify({ notes }) }] };
+    } catch (error) {
+      ctx.logger.error("list_notes failed", {
+        error: error instanceof Error ? error.message : String(error),
+      });
+      return { content: [{ type: "text", text: "notes storage unavailable" }], isError: true };
+    }
+  });
 
   server.registerTool(
     "delete_note",
     {
       title: "Delete note",
       description: "Delete one demo note by id.",
-      inputSchema: z.object({ id: z.string().describe("The note id to delete.") }),
+      inputSchema: z.object({ id: z.string().uuid().describe("The note id to delete.") }),
     },
     async ({ id }) => {
-      const existed = notes.delete(id);
-      if (!existed) return { content: [{ type: "text", text: `no such note: ${id}` }], isError: true };
-      return { content: [{ type: "text", text: JSON.stringify({ deleted: id }) }] };
+      if (scope === undefined) {
+        return { content: [{ type: "text", text: "token has no tenant/org scope" }], isError: true };
+      }
+      try {
+        const rows = await ctx.db.run(scope, (tx) =>
+          tx.unsafe<{ id: string }[]>(
+            "DELETE FROM mod_mcp_demo_notes WHERE id = $1::uuid RETURNING id",
+            [id],
+          ),
+        );
+        if (rows.length === 0) {
+          return { content: [{ type: "text", text: `no such note: ${id}` }], isError: true };
+        }
+        return { content: [{ type: "text", text: JSON.stringify({ deleted: id }) }] };
+      } catch (error) {
+        ctx.logger.error("delete_note failed", {
+          error: error instanceof Error ? error.message : String(error),
+        });
+        return { content: [{ type: "text", text: "notes storage unavailable" }], isError: true };
+      }
     },
   );
 
@@ -169,6 +185,24 @@ async function handleMcpRequest(c: Context): Promise<Response> {
 export const mcpDemoModule: Module = defineModule({
   name: MCP_DEMO_MODULE_NAME,
   version: MODULE_VERSION,
+  migrations: [
+    {
+      version: 1,
+      description: "demo notes table and seed rows",
+      scope: "org",
+      sql: `CREATE TABLE IF NOT EXISTS mod_mcp_demo_notes (
+  id         uuid PRIMARY KEY,
+  title      text NOT NULL,
+  body       text NOT NULL DEFAULT '',
+  created_at timestamptz NOT NULL DEFAULT now(),
+  created_by uuid NOT NULL
+);
+INSERT INTO mod_mcp_demo_notes (id, title, body, created_by) VALUES
+  ('00000000-0000-7000-8000-000000000001','Welcome to Monaca','','00000000-0000-7000-8000-000000000000'),
+  ('00000000-0000-7000-8000-000000000002','Agents get delegated tokens','','00000000-0000-7000-8000-000000000000')
+ON CONFLICT (id) DO NOTHING;`,
+    },
+  ],
   // No mountPath here: the gateway passes it through kernel `mountOverrides`
   // (MONACA_MCP_DEMO_MOUNT, default `/mcp/demo`), which is the documented override point.
 
@@ -190,7 +224,7 @@ export const mcpDemoModule: Module = defineModule({
         logger: ctx.logger,
       }),
     );
-    app.all("*", handleMcpRequest);
+    app.all("*", (c) => handleMcpRequest(c, ctx));
   },
 
   rootRoutes(app, ctx): void {

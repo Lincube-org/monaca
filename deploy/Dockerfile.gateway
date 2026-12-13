@@ -25,6 +25,14 @@ COPY --chown=bun:bun . .
 RUN --mount=type=cache,target=/home/bun/.bun/install/cache,sharing=locked,uid=1000,gid=1000 \
     bun install --frozen-lockfile
 
+# The suite image carries both browser surfaces (ADR 0019): the console at / and the hosted
+# sign-in/account centre at /auth. Vite's base is build-time, so the account centre is built
+# under the same path the gateway mounts.
+RUN bun run --filter @monaca/console build \
+    && MONACA_AUTH_UI_BASE=/auth/ bun run --filter @monaca/auth-ui build
+ENV MONACA_CONSOLE_ROOT=/home/bun/app/apps/console/dist \
+    MONACA_AUTH_UI_ROOT=/home/bun/app/apps/auth-ui/dist
+
 # A .node binding is a rust.yml artifact, not an npm package (§2.4), so it is only present
 # when image.yml managed to fetch one. Absent, @monaca/core throws MONACA_CORE_BINARY_MISSING
 # on first use; the gateway's JWKS verifier is the only thing that needs it.

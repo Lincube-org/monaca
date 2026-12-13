@@ -12,6 +12,7 @@
 use sha2::{Digest, Sha256};
 use sqlx::{PgConnection, PgPool};
 
+use crate::module_migrations::{ModuleScope, apply_module_migrations};
 use crate::{StoreError, q};
 
 /// What one migration run did.
@@ -625,6 +626,8 @@ pub async fn apply_tenant(pool: &PgPool, _short: &str) -> Result<MigrationReport
         .await?;
     }
 
+    apply_module_migrations(&mut *tx, ModuleScope::Tenant).await?;
+
     tx.commit().await?;
     Ok(report)
 }
@@ -659,6 +662,8 @@ pub async fn apply_org(
             report.skipped += 1;
         }
     }
+
+    apply_module_migrations(tx, ModuleScope::Org).await?;
 
     Ok(report)
 }
@@ -728,7 +733,7 @@ async fn record_rollup(
 }
 
 /// Lowercase hex SHA-256 of a migration file.
-fn checksum(sql: &str) -> String {
+pub(crate) fn checksum(sql: &str) -> String {
     let mut hasher = Sha256::new();
     hasher.update(sql.as_bytes());
     hex::encode(hasher.finalize())

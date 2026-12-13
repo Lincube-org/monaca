@@ -24,6 +24,7 @@ mod domains;
 mod ldap_connectors;
 mod mcp;
 mod migrate;
+mod module_migrations;
 mod provision;
 mod repo;
 mod runtime_state;
@@ -53,6 +54,7 @@ pub use mcp::{
     McpOauthStateRow, McpServerRow, McpUpstreamTokenRow, McpUpstreamTokenWrite, NewMcpServer,
 };
 pub use migrate::{MigrationReport, apply_control, apply_tenant};
+pub use module_migrations::{ModuleMigrationReport, ModuleScope, apply_module_migrations};
 pub use provision::{OrgRow, TenantRow};
 pub use repo::{
     AccountLivenessRow, AccountPasswordStateRow, AccountRow, AgentKeyRow, AgentRow, ApiKeyRow,
@@ -106,6 +108,23 @@ pub enum StoreError {
         /// The checksum of the file on disk.
         computed: String,
     },
+    /// A module migration's checksum does not match what was recorded.
+    #[error(
+        "module `{module}` migration {version} checksum mismatch: recorded {recorded}, computed {computed}"
+    )]
+    ModuleMigrationChecksum {
+        /// The module name.
+        module: String,
+        /// The migration version.
+        version: i64,
+        /// The checksum in `module_migrations`.
+        recorded: String,
+        /// The checksum of the manifest entry.
+        computed: String,
+    },
+    /// `spec/modules.json` is missing, malformed, or violates the module contract.
+    #[error("module manifest: {0}")]
+    ModuleManifest(String),
     /// Provisioning stopped part-way; the saga row still says `provisioning`.
     #[error("tenant provisioning is incomplete at step {0}")]
     ProvisioningIncomplete(u8),
@@ -130,6 +149,9 @@ pub enum StoreError {
     /// The app login named by `MONACA_APP_DATABASE_URL` cannot be used for tenant pools.
     #[error("MONACA_APP_DATABASE_URL: {0}")]
     TenantPoolRole(String),
+    /// A required database role password is empty.
+    #[error("{0}")]
+    RolePassword(String),
     /// The database driver reported an error.
     #[error("database error: {0}")]
     Database(String),

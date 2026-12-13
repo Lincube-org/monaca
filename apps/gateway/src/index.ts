@@ -23,7 +23,7 @@ import {
   type Module,
 } from "@monaca/kernel";
 import { getConnInfo } from "hono/bun";
-import { AUDIT_SINK_TOKEN, REVOCATIONS_TOKEN, mcpDemoModule } from "@monaca/module-mcp-demo";
+import { AUDIT_SINK_TOKEN, REVOCATIONS_TOKEN } from "@monaca/module-mcp-demo";
 import { RevocationLog, streamRevocations, type ToolAuditSink } from "@monaca/mcp";
 import { createHttpAuditSink } from "./audit.ts";
 import { registerBffRoutes } from "./bff.ts";
@@ -31,6 +31,9 @@ import { resolveGatewayConfig, type GatewayConfig } from "./config.ts";
 import { createJwksSyncer, loadNativeVerifier, type JwksSyncer } from "./jwks.ts";
 import { forward } from "./proxy.ts";
 import { SessionStore } from "./sessions.ts";
+import { registerStaticRoutes } from "./static.ts";
+import { modules } from "./modules.ts";
+import { createModuleDb, type ModuleDbHandle } from "./module-db.ts";
 
 export interface GatewayOptions {
   /** Environment source; defaults to `process.env`. */
@@ -58,6 +61,16 @@ export interface Gateway {
 
 export function createGateway(options: GatewayOptions = {}): Gateway {
   const config = resolveGatewayConfig(options.env ?? process.env);
+  const moduleDb: ModuleDbHandle | undefined =
+    config.moduleDatabaseUrl === undefined
+      ? undefined
+      : createModuleDb({
+          template: config.moduleDatabaseUrl,
+          controlDatabase: config.controlDbName,
+          poolSize: config.moduleDbPoolSize,
+          poolCache: config.moduleDbPoolCache,
+          metadataTtlMs: config.moduleDbMetadataTtlSecs * 1_000,
+        });
   const logger = createLogger({
     level: parseLogLevel(config.raw.get("MONACA_LOG_LEVEL")),
     format: config.raw.get("MONACA_LOG_FORMAT") === "json" ? "json" : "pretty",
@@ -70,6 +83,7 @@ export function createGateway(options: GatewayOptions = {}): Gateway {
     config: config.raw,
     logger,
     mountOverrides: { "mcp-demo": config.mcpDemoMount },
+    db: moduleDb,
   });
 
   // The gateway is the side that knows the internal secret, so it owns the audit sink and
@@ -95,7 +109,7 @@ export function createGateway(options: GatewayOptions = {}): Gateway {
   });
   registerBffRoutes(app, { config, sessions, logger });
 
-  for (const module of options.modules ?? [mcpDemoModule]) kernel.register(module);
+  for (const module of options.modules ?? modules) kernel.register(module);
 
   let server: ReturnType<typeof Bun.serve> | undefined;
   let syncer: JwksSyncer | undefined;
@@ -179,6 +193,10 @@ export function createGateway(options: GatewayOptions = {}): Gateway {
         logger.info("dev proxy enabled", { prefixes: ["/t/*", "/v1/*", "/.well-known/*"], target: config.serverUrl });
       }
 
+      // ADR 0019: the two browser surfaces share the public origin when a deployment provides
+      // their build output. Unset roots keep the dev/external-hosting behaviour.
+      registerStaticRoutes(app, { consoleRoot: config.consoleRoot, authUiRoot: config.authUiRoot });
+
       sessions.startSweep();
       server = Bun.serve({ fetch: app.fetch, hostname: config.hostname, port: config.port });
       listening = true;
@@ -204,6 +222,7 @@ export function createGateway(options: GatewayOptions = {}): Gateway {
       server = undefined;
       listening = false;
       await kernel.stop();
+      await moduleDb?.close();
       logger.info("gateway stopped");
     },
   };

@@ -13,7 +13,7 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::repo::unique_conflict;
-use crate::{Store, StoreError, q, quote_ident, validate_login_role};
+use crate::{Store, StoreError, q, quote_ident, validate_login_role, validate_schema_name};
 
 /// A tenant as stored in the control plane.
 #[derive(Debug, Clone, FromRow)]
@@ -258,6 +258,120 @@ impl Store {
                 sqlx::query(q(format!("GRANT {org_role} TO {role}")))
                     .execute(&pool)
                     .await?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Provision the least-privilege login the Bun module data plane uses.
+    ///
+    /// The role may read the tenant directory (`public.tenants` and `tenant.organizations`) and
+    /// read/write `mod_*` tables. It may not touch a core table and has no `CREATE` privilege:
+    /// module DDL runs through `migrate`, never through the gateway.
+    pub async fn provision_module_role(
+        &self,
+        user: &str,
+        password: &str,
+    ) -> Result<(), StoreError> {
+        validate_login_role(user)?;
+        if password.is_empty() {
+            return Err(StoreError::RolePassword(
+                "MONACA_MODULE_DB_PASSWORD is empty".to_owned(),
+            ));
+        }
+        let role = quote_ident(user);
+        let password = password.replace('\'', "''");
+        let exists: bool =
+            sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = $1)")
+                .bind(user)
+                .fetch_one(self.admin())
+                .await?;
+        let statement = if exists {
+            format!("ALTER ROLE {role} LOGIN NOINHERIT PASSWORD '{password}'")
+        } else {
+            format!("CREATE ROLE {role} LOGIN NOINHERIT PASSWORD '{password}'")
+        };
+        sqlx::query(q(statement)).execute(self.admin()).await?;
+
+        let control: String = sqlx::query_scalar("SELECT current_database()")
+            .fetch_one(self.admin())
+            .await?;
+        for statement in [
+            format!(
+                "GRANT CONNECT ON DATABASE {} TO {role}",
+                quote_ident(&control)
+            ),
+            format!("GRANT USAGE ON SCHEMA public TO {role}"),
+            format!("GRANT SELECT (id, slug, db_name, state) ON public.tenants TO {role}"),
+        ] {
+            sqlx::query(q(statement)).execute(self.admin()).await?;
+        }
+
+        for tenant in self.tenants().await? {
+            sqlx::query(q(format!(
+                "GRANT CONNECT ON DATABASE {} TO {role}",
+                quote_ident(&tenant.db_name)
+            )))
+            .execute(self.admin())
+            .await?;
+
+            let pool = self.provisioning_pool(&tenant.db_name).await?;
+            sqlx::query(q(format!("GRANT USAGE ON SCHEMA tenant TO {role}")))
+                .execute(&pool)
+                .await?;
+            sqlx::query(q(format!(
+                "GRANT SELECT (id, slug, schema_name, state) ON tenant.organizations TO {role}"
+            )))
+            .execute(&pool)
+            .await?;
+
+            let mut schemas = vec!["tenant".to_owned()];
+            for org in self.all_orgs(&tenant).await? {
+                validate_schema_name(&org.schema_name)?;
+                schemas.push(org.schema_name);
+            }
+
+            for schema_name in schemas {
+                sqlx::query(q(format!(
+                    "GRANT USAGE ON SCHEMA {} TO {role}",
+                    quote_ident(&schema_name)
+                )))
+                .execute(&pool)
+                .await?;
+
+                let tables: Vec<(String,)> = sqlx::query_as(
+                    "SELECT tablename FROM pg_tables \
+                     WHERE schemaname = $1 AND tablename LIKE 'mod\\_%'",
+                )
+                .bind(&schema_name)
+                .fetch_all(&pool)
+                .await?;
+                for (table,) in tables {
+                    sqlx::query(q(format!(
+                        "GRANT SELECT, INSERT, UPDATE, DELETE ON {}.{} TO {role}",
+                        quote_ident(&schema_name),
+                        quote_ident(&table)
+                    )))
+                    .execute(&pool)
+                    .await?;
+                }
+
+                let sequences: Vec<(String,)> = sqlx::query_as(
+                    "SELECT sequencename FROM pg_sequences \
+                     WHERE schemaname = $1 AND sequencename LIKE 'mod\\_%'",
+                )
+                .bind(&schema_name)
+                .fetch_all(&pool)
+                .await?;
+                for (sequence,) in sequences {
+                    sqlx::query(q(format!(
+                        "GRANT USAGE, SELECT ON SEQUENCE {}.{} TO {role}",
+                        quote_ident(&schema_name),
+                        quote_ident(&sequence)
+                    )))
+                    .execute(&pool)
+                    .await?;
+                }
             }
         }
         Ok(())

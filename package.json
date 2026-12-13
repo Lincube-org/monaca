@@ -25,6 +25,9 @@
     "bench": "bun scripts/bench/run.ts",
     "bench:compare": "bun scripts/bench/compare.ts",
     "typecheck": "bun run --filter '*' typecheck && tsc -p scripts/tsconfig.json",
+    "check:boundaries": "bun scripts/check-boundaries.ts",
+    "modules:manifest": "bun scripts/module-manifest.ts",
+    "modules:manifest:check": "bun scripts/module-manifest.ts --check",
     "test": "bun test --pass-with-no-tests",
     "build": "bun run --filter '!@monaca/core' build"
   },

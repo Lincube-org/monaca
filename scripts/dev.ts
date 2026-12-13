@@ -184,12 +184,15 @@ async function modeA(withGateway: boolean): Promise<number> {
     adminUrl = process.env.MONACA_ADMIN_DATABASE_URL ?? pg.url("postgres");
   }
 
+  const moduleDbPassword = process.env.MONACA_MODULE_DB_PASSWORD ?? "monaca_module_dev";
   const serverEnv: Record<string, string> = {
     MONACA_SERVER_ADDR: `127.0.0.1:${PORTS.server}`,
     MONACA_SERVER_URL: ENV.serverUrl,
     MONACA_PUBLIC_BASE_URL: ENV.publicBaseUrl,
     MONACA_CONTROL_DATABASE_URL: controlUrl,
     MONACA_ADMIN_DATABASE_URL: adminUrl,
+    MONACA_MODULE_DB_USER: "monaca_module",
+    MONACA_MODULE_DB_PASSWORD: moduleDbPassword,
     // The dev gateway and the server are on this host and the gateway appends X-Forwarded-For.
     MONACA_TRUSTED_PROXY_CIDRS: "127.0.0.1/32,::1/128",
   };
@@ -233,7 +236,13 @@ async function modeA(withGateway: boolean): Promise<number> {
         name: "gateway",
         color: "magenta",
         cmd: ["bun", "--watch", gatewayEntry()],
-        env: { ...serverEnv, MONACA_DEV_PROXY: "1", MONACA_GATEWAY_ADDR: `127.0.0.1:${PORTS.gateway}` },
+        env: {
+          ...serverEnv,
+          MONACA_DEV_PROXY: "1",
+          MONACA_GATEWAY_ADDR: `127.0.0.1:${PORTS.gateway}`,
+          MONACA_MODULE_DATABASE_URL: moduleDbTemplate(controlUrl, moduleDbPassword),
+          MONACA_CONTROL_DB_NAME: new URL(controlUrl).pathname.slice(1),
+        },
       },
       (name, code) => void die(`${name} exited with code ${code}`),
     );
@@ -287,6 +296,12 @@ function withDatabaseName(url: string, name: string): string {
   } catch {
     return url;
   }
+}
+
+/** A DSN template for the module role; the gateway replaces `{database}` per tenant. */
+function moduleDbTemplate(controlUrl: string, password: string): string {
+  const parsed = new URL(controlUrl);
+  return `${parsed.protocol}//monaca_module:${encodeURIComponent(password)}@${parsed.host}/{database}`;
 }
 
 /** Hides the password of a DSN before it reaches a terminal or a log. */

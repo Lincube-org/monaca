@@ -36,6 +36,16 @@ export interface GatewayConfig {
   readonly publicBaseUrl: string;
   readonly consoleUrl: string;
   readonly authUiUrl: string;
+  /** Static build output for the console; unset means the gateway does not serve it (ADR 0019). */
+  readonly consoleRoot: string | undefined;
+  /** Static build output for the hosted sign-in/account centre; unset means not served here. */
+  readonly authUiRoot: string | undefined;
+  /** `MONACA_MODULE_DATABASE_URL`; must contain `{database}`. Unset disables the data plane. */
+  readonly moduleDatabaseUrl: string | undefined;
+  readonly controlDbName: string;
+  readonly moduleDbPoolSize: number;
+  readonly moduleDbPoolCache: number;
+  readonly moduleDbMetadataTtlSecs: number;
   readonly tenant: string;
   readonly consoleClientId: string;
   readonly consoleClientSecret: string;
@@ -105,6 +115,13 @@ export function resolveGatewayConfig(env: EnvLike): GatewayConfig {
     publicBaseUrl,
     consoleUrl: stripTrailingSlash(raw.getOr("MONACA_CONSOLE_URL", "http://localhost:5173")),
     authUiUrl: stripTrailingSlash(raw.getOr("MONACA_AUTH_UI_URL", "http://localhost:5174")),
+    consoleRoot: raw.get("MONACA_CONSOLE_ROOT"),
+    authUiRoot: raw.get("MONACA_AUTH_UI_ROOT"),
+    moduleDatabaseUrl: raw.get("MONACA_MODULE_DATABASE_URL"),
+    controlDbName: raw.getOr("MONACA_CONTROL_DB_NAME", "monaca_control"),
+    moduleDbPoolSize: raw.int("MONACA_MODULE_DB_POOL_SIZE", 3),
+    moduleDbPoolCache: raw.int("MONACA_MODULE_DB_POOL_CACHE", 16),
+    moduleDbMetadataTtlSecs: raw.int("MONACA_MODULE_DB_METADATA_TTL_SECS", 60),
     tenant: raw.getOr("MONACA_CONSOLE_TENANT", "demo"),
     consoleClientId: raw.getOr("MONACA_CONSOLE_CLIENT_ID", "monaca-console"),
     consoleClientSecret: raw.get("MONACA_CONSOLE_CLIENT_SECRET") ?? "",

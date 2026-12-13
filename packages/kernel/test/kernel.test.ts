@@ -12,6 +12,8 @@ import {
   type AccessTokenVerifier,
   type LogRecord,
   type ModuleContext,
+  type ModuleDb,
+  type ModuleDbScope,
   type ModuleDefinition,
   type VerifiedToken,
 } from "../src/index.ts";
@@ -100,7 +102,53 @@ describe("lifecycle", () => {
     expect(ctx.registry).toBe(kernel.registry);
     expect(ctx.verifier).toBe(kernel.verifier);
     expect(ctx.mountPath).toBe("/probe");
+    expect(typeof ctx.db.run).toBe("function");
     expect(typeof ctx.logger.info).toBe("function");
+  });
+
+  test("the default module data plane fails closed", async () => {
+    const seen: ModuleContext[] = [];
+    const kernel = new Kernel();
+    kernel.register(mod("nodb", [], { init: (ctx) => void seen.push(ctx) }));
+    await kernel.boot();
+    const ctx = seen[0] as ModuleContext;
+    await expect(ctx.db.run({ kind: "tenant", tenantId: "ten_x" }, async () => 1)).rejects.toThrow(
+      "MONACA_MODULE_DATABASE_URL is not configured",
+    );
+  });
+
+  test("a supplied module data plane is passed through", async () => {
+    const scopes: ModuleDbScope[] = [];
+    const db: ModuleDb = {
+      async run(scope, fn) {
+        scopes.push(scope);
+        return fn({} as never);
+      },
+    };
+    const seen: ModuleContext[] = [];
+    const kernel = new Kernel({ db });
+    kernel.register(mod("withdb", [], { init: (ctx) => void seen.push(ctx) }));
+    await kernel.boot();
+    const result = await (seen[0] as ModuleContext).db.run(
+      { kind: "org", tenantId: "ten_x", orgId: "org_y" },
+      async () => "ok",
+    );
+    expect(result).toBe("ok");
+    expect(scopes).toEqual([{ kind: "org", tenantId: "ten_x", orgId: "org_y" }]);
+  });
+
+  test("migration scope accepts org and tenant and rejects anything else", () => {
+    const base = { version: 1, description: "notes", sql: "select 1" };
+    expect(() => defineModule({ name: "a", version: "1.0.0", migrations: [base] })).not.toThrow();
+    expect(() =>
+      defineModule({ name: "b", version: "1.0.0", migrations: [{ ...base, scope: "org" as const }] }),
+    ).not.toThrow();
+    expect(() =>
+      defineModule({ name: "c", version: "1.0.0", migrations: [{ ...base, scope: "tenant" as const }] }),
+    ).not.toThrow();
+    expect(() =>
+      defineModule({ name: "d", version: "1.0.0", migrations: [{ ...base, scope: "global" as never }] }),
+    ).toThrow(/scope/);
   });
 
   test("the module logger is tagged with the module name", async () => {

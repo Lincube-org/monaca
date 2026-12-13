@@ -1331,7 +1331,7 @@ async function toolCalls(
     detail: listed ? `200, list_notes returned ${body?.result?.content?.length ?? 0} content block(s)` : `${probe.status} ${text(probe.body)}`,
   };
 
-  const denied = await mcpCall(base, "delete_note", { id: "note_welcome" }, token);
+  const denied = await mcpCall(base, "delete_note", { id: "00000000-0000-7000-8000-000000000001" }, token);
   const challenge = denied.headers.get("www-authenticate") ?? "";
   const hasScope = /scope="tools:write"/.test(challenge);
   const hasError = /error="insufficient_scope"/.test(challenge);

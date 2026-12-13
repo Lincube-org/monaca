@@ -215,7 +215,7 @@ async fn migrate() -> anyhow::Result<()> {
     let store = Store::connect(StoreConfig::from_env().with_control_tenant_pools())
         .await
         .context("could not connect to PostgreSQL")?;
-    bootstrap::migrate(&store).await
+    bootstrap::migrate(&store, &config).await
 }
 
 /// `monaca-server bootstrap`.
@@ -229,7 +229,7 @@ async fn bootstrap() -> anyhow::Result<()> {
     let store = Store::connect(StoreConfig::from_env().with_control_tenant_pools())
         .await
         .context("could not connect to PostgreSQL")?;
-    bootstrap::migrate(&store).await?;
+    bootstrap::migrate(&store, &config).await?;
     let state = AppState::new(store, config).map_err(|err| anyhow::anyhow!("{err}"))?;
     bootstrap::run(&state).await
 }

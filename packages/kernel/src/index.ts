@@ -14,6 +14,7 @@ export {
 export { Config, createConfig, type EnvLike } from "./config.ts";
 export { createLogger, parseLogLevel, silentLogger, type Logger, type LoggerOptions, type LogFields, type LogLevel, type LogRecord } from "./logger.ts";
 export { createToken, Registry, Token } from "./registry.ts";
+export type { ModuleDb, ModuleDbScope } from "./db.ts";
 export {
   assertValidMountPath,
   defineModule,

@@ -63,6 +63,18 @@ is exactly what the compose file sets.
 startup checks (§2.2). The bootstrap secrets are read only when the seeded rows do not exist:
 an existing admin password or client secret is never overwritten by a later deploy.
 
+The suite is served from the same public origin (ADR 0019): `https://<host>/` is the admin
+console and `https://<host>/auth/` is the hosted sign-in and account centre. `compose.dev.yml`
+derives `MONACA_AUTH_UI_URL` and `MONACA_CONSOLE_URL` from `MONACA_PUBLIC_BASE_URL`, so neither
+belongs in the deployed `.env`; a separate-origin UI deployment overrides them with a compose
+override file.
+
+The Bun module data plane uses a third login, `monaca_module`. `migrate`/`bootstrap` create it and
+grant it only `mod_*` tables plus the tenant directory (`public.tenants` and
+`tenant.organizations`). `compose.dev.yml` builds `MONACA_MODULE_DATABASE_URL` from
+`MONACA_MODULE_DB_PASSWORD` and the `{database}` placeholder; the gateway never receives the admin
+or app DSN, and module DDL is applied only by `monaca-server migrate` from `spec/modules.json`.
+
 ## Owner override: `is_tenant_admin` is CLI-demoted only
 
 The tenant owner override is a boolean on `tenant.accounts`, set only by `bootstrap` or
