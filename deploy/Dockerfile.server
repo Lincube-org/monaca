@@ -26,8 +26,9 @@ COPY spec ./spec
 
 RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     --mount=type=cache,target=/app/target,sharing=locked \
-    cargo build --release -p monaca-server \
- && cp target/release/monaca-server /usr/local/bin/monaca-server
+    cargo build --release -p monaca-server -p monaca-provisioner \
+ && cp target/release/monaca-server /usr/local/bin/monaca-server \
+ && cp target/release/monaca-provisioner /usr/local/bin/monaca-provisioner
 
 # ---------------------------------------------------------------------------------------------
 # Stage 2: runtime. No toolchain, no sources — one static-ish binary and a CA bundle.
@@ -45,6 +46,7 @@ RUN set -eux; \
     useradd --system --uid 10001 --gid monaca --no-create-home --shell /usr/sbin/nologin monaca
 
 COPY --from=build /usr/local/bin/monaca-server /usr/local/bin/monaca-server
+COPY --from=build /usr/local/bin/monaca-provisioner /usr/local/bin/monaca-provisioner
 
 # MONACA_SERVER_ADDR's dev default is 127.0.0.1:8081 (§2.2), which is unreachable from the
 # gateway container. Inside an image the bind address must be the wildcard; compose sets the

@@ -26,7 +26,7 @@ export interface AuditEvent {
 }
 
 export interface AuditSinkOptions {
-  readonly config: Pick<GatewayConfig, "serverUrl" | "internalSecret" | "mcpDemoTenant" | "mcpDemoOrg">;
+  readonly config: Pick<GatewayConfig, "serverUrl" | "internalSecret">;
   /** Per-request timeout; the guard awaits this inline, so it must be short. */
   readonly timeoutMs?: number;
   readonly onError?: (error: unknown, record: ToolAuditRecord) => void;
@@ -79,7 +79,9 @@ export function createHttpAuditSink(options: AuditSinkOptions): ToolAuditSink {
             accept: "application/json",
             "x-monaca-internal-secret": config.internalSecret,
           },
-          body: JSON.stringify({ tenant: config.mcpDemoTenant, org: config.mcpDemoOrg, event }),
+          // Tenant and org are claims from the already verified token; never use a gateway demo
+          // configuration value to attribute a request from another active tenant.
+          body: JSON.stringify({ tenant: entry.token.tid, org: entry.token.org, event }),
           signal: AbortSignal.timeout(timeoutMs),
         });
       } catch (error) {

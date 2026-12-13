@@ -8,7 +8,7 @@
  * leak one org's search_path into another request.
  */
 import { SQL } from "bun";
-import type { ModuleDb, ModuleDbScope } from "@monaca/kernel";
+import type { ModuleDb, ModuleDbRecord, ModuleDbScope } from "@monaca/kernel";
 import { decodeTypedId } from "./typed-id.ts";
 
 export class ModuleDbError extends Error {
@@ -172,6 +172,41 @@ export function createModuleDb(options: ModuleDbOptions): ModuleDbHandle {
   }
 
   return {
+    async request(request) {
+      const tenant = await tenantFor(request.scope.tenantId);
+      const schema =
+        request.scope.kind === "tenant" ? "tenant" : (await orgFor(tenant, request.scope.orgId)).schema;
+      const pool = tenantPool(tenant.dbName);
+      const table = quoteIdent(request.table);
+      const columns = (request.columns ?? []).map(quoteIdent);
+      const filters = Object.entries(request.filters ?? {});
+      const values = Object.entries(request.values ?? {});
+      return pool.begin(async (tx) => {
+        await tx.unsafe(`SET LOCAL search_path TO ${quoteIdent(schema)}`);
+        const params: unknown[] = [];
+        const where = filters.length === 0
+          ? ""
+          : ` WHERE ${filters.map(([column, value]) => (params.push(value), `${quoteIdent(column)} = $${params.length}`)).join(" AND ")}`;
+        let sql: string;
+        if (request.operation === "select") {
+          sql = `SELECT ${(columns.length === 0 ? "*" : columns.join(", "))} FROM ${table}${where} ORDER BY 1`;
+        } else if (request.operation === "insert") {
+          if (values.length === 0) throw new Error("insert requires values");
+          const names = values.map(([column]) => quoteIdent(column)).join(", ");
+          const placeholders = values.map(([, value]) => (params.push(value), `$${params.length}`)).join(", ");
+          sql = `INSERT INTO ${table} (${names}) VALUES (${placeholders}) RETURNING *`;
+        } else if (request.operation === "update") {
+          if (values.length === 0) throw new Error("update requires values");
+          const assignments = values.map(([column, value]) => (params.push(value), `${quoteIdent(column)} = $${params.length}`)).join(", ");
+          sql = `UPDATE ${table} SET ${assignments}${where} RETURNING *`;
+        } else {
+          sql = `DELETE FROM ${table}${where} RETURNING *`;
+        }
+        const rows = await tx.unsafe<ModuleDbRecord[]>(sql, params);
+        return { rows, count: rows.length };
+      });
+    },
+
     async run<T>(scope: ModuleDbScope, fn: (tx: SQL) => Promise<T>): Promise<T> {
       const tenant = await tenantFor(scope.tenantId);
       const schema =

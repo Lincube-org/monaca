@@ -58,6 +58,21 @@ const CONTROL: &[(i64, &str, &str)] = &[
         "custom tenant hostnames (§5.8)",
         include_str!("../migrations/control_5.sql"),
     ),
+    (
+        6,
+        "shared authentication IP rate-limit buckets (§6.2)",
+        include_str!("../migrations/control_6.sql"),
+    ),
+    (
+        7,
+        "tenant provisioning jobs (§5.3)",
+        include_str!("../migrations/control_7.sql"),
+    ),
+    (
+        8,
+        "shared gateway BFF sessions and login tickets (§9)",
+        include_str!("../migrations/control_8.sql"),
+    ),
 ];
 
 /// The tenant set (§5.6). Applied to each tenant database after `CREATE DATABASE`.
@@ -537,6 +552,11 @@ const TENANT: &[(i64, &str, &str)] = &[
         "MCP Token Vault and OAuth connect state (R3)",
         include_str!("../migrations/tenant_95.sql"),
     ),
+    (
+        96,
+        "agent identity revocation events (R6-04)",
+        include_str!("../migrations/tenant_96.sql"),
+    ),
 ];
 
 /// The org template (§5.7). Applied to a fresh `org_<oshort>` schema and replayed on every
@@ -758,6 +778,18 @@ mod tests {
     }
 
     #[test]
+    fn control_migrations_are_sequential_through_eight() {
+        for (idx, (version, _, _)) in CONTROL.iter().enumerate() {
+            assert_eq!(*version, (idx + 1) as i64);
+        }
+        assert_eq!(CONTROL.last().map(|migration| migration.0), Some(8));
+        assert!(CONTROL[5].2.contains("auth_ip_rate_buckets"));
+        assert!(CONTROL[5].2.contains("PRIMARY KEY (bucket_hash, endpoint, window_start)"));
+        assert!(CONTROL[7].2.contains("gateway_sessions"));
+        assert!(CONTROL[7].2.contains("gateway_login_tickets"));
+    }
+
+    #[test]
     fn the_tenant_set_does_not_create_the_schema() {
         // The migrator creates `tenant`; the file must not, or a future restore into a differently
         // named schema would silently create the wrong one.
@@ -784,11 +816,11 @@ mod tests {
     }
 
     #[test]
-    fn tenant_migrations_are_sequential_through_90() {
+    fn tenant_migrations_are_sequential_through_96() {
         for (idx, (version, _, _)) in TENANT.iter().enumerate() {
             assert_eq!(*version, (idx + 1) as i64);
         }
-        assert_eq!(TENANT.last().map(|t| t.0), Some(95));
+        assert_eq!(TENANT.last().map(|t| t.0), Some(96));
         assert!(TENANT[90].2.contains("password_history"));
         assert!(TENANT[90].2.contains("password_must_change"));
         assert!(TENANT[91].2.contains("client_access_rules"));
@@ -830,5 +862,6 @@ mod tests {
         assert!(TENANT[84].2.contains("audit_checkpoint_keys"));
         assert!(TENANT[85].2.contains("instance_policies"));
         assert!(TENANT[86].2.contains("tls_client_auth"));
+        assert!(TENANT[95].2.contains("agent"));
     }
 }

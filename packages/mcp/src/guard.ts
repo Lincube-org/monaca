@@ -193,7 +193,11 @@ export function resourceGuard(options: ResourceGuardOptions): MiddlewareHandler 
     // before the scope checks so a revoked token cannot even learn which scopes it would have needed.
     if (options.revocations !== undefined) {
       const revoked = options.revocations.isRevoked(
-        token.grantId === undefined ? { jti: token.jti } : { grantId: token.grantId, jti: token.jti },
+        {
+        ...(token.grantId === undefined ? {} : { grantId: token.grantId }),
+        jti: token.jti,
+        ...(token.act === undefined ? {} : { act: token.act }),
+      },
       );
       if (revoked) {
         logger?.debug("mcp guard: token revoked", {

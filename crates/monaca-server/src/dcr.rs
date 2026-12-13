@@ -214,7 +214,7 @@ pub async fn register(
         .await
         .map_err(|_| DcrError::server_error())?;
     if state.config.production || policy.require_initial_access_token {
-        let (admin_tenant, _) = crate::management::authorize_admin_read(&state, &headers)
+        let (admin_tenant, _) = crate::management::authorize_admin_family(&state, &headers, crate::management::ManagementAccess::Read, crate::management::ManagementFamily::Clients)
             .await
             .map_err(|_| {
                 DcrError::invalid_client("production registration requires an initial access token")

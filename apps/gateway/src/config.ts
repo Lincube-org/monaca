@@ -56,6 +56,10 @@ export interface GatewayConfig {
   readonly sessionCookieName: string;
   readonly sessionTtlSecs: number;
   readonly sessionSecureCookie: boolean;
+  /** Shared control-database connection for production BFF sessions (adapter boundary). */
+  readonly gatewayDatabaseUrl: string | undefined;
+  /** Base64url or hex encoding of exactly 32 bytes; never logged or exposed to routes. */
+  readonly gatewaySessionKey: string | undefined;
   readonly internalSecret: string;
   readonly devProxy: boolean;
   readonly jwksRefreshSecs: number;
@@ -105,6 +109,21 @@ export function resolveGatewayConfig(env: EnvLike): GatewayConfig {
   // shape; on plain http://localhost the plain name from the env table is used (§9).
   const sessionCookieName =
     gatewayEnv === "prod" ? "__Host-monaca_session" : raw.getOr("MONACA_SESSION_COOKIE_NAME", "monaca_session");
+  const gatewayDatabaseUrl = raw.get("MONACA_GATEWAY_DATABASE_URL");
+  const gatewaySessionKey = raw.get("MONACA_GATEWAY_SESSION_KEY");
+  if (gatewayEnv === "prod") {
+    if (gatewayDatabaseUrl === undefined) throw new Error("MONACA_GATEWAY_DATABASE_URL: required in prod");
+    let databaseUrl: URL;
+    try { databaseUrl = new URL(gatewayDatabaseUrl); } catch { throw new Error("MONACA_GATEWAY_DATABASE_URL: must be a PostgreSQL URL"); }
+    if (databaseUrl.protocol !== "postgres:" && databaseUrl.protocol !== "postgresql:") {
+      throw new Error("MONACA_GATEWAY_DATABASE_URL: must be a PostgreSQL URL");
+    }
+    if (gatewaySessionKey === undefined) throw new Error("MONACA_GATEWAY_SESSION_KEY: required in prod");
+    const keyBytes = /^[0-9a-fA-F]{64}$/.test(gatewaySessionKey)
+      ? Buffer.from(gatewaySessionKey, "hex")
+      : Buffer.from(gatewaySessionKey, "base64url");
+    if (keyBytes.length !== 32) throw new Error("MONACA_GATEWAY_SESSION_KEY: must encode exactly 32 bytes");
+  }
 
   return {
     raw,
@@ -130,6 +149,8 @@ export function resolveGatewayConfig(env: EnvLike): GatewayConfig {
     sessionCookieName,
     sessionTtlSecs: raw.int("MONACA_SESSION_TTL_SECS", 28_800),
     sessionSecureCookie: gatewayEnv === "prod",
+    gatewayDatabaseUrl,
+    gatewaySessionKey,
     internalSecret: raw.get("MONACA_INTERNAL_SECRET") ?? "",
     devProxy: raw.bool("MONACA_DEV_PROXY", false),
     jwksRefreshSecs: raw.int("MONACA_JWKS_REFRESH_SECS", 300),

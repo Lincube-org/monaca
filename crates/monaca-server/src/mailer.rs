@@ -31,7 +31,9 @@ const BATCH: i64 = 20;
 /// Attempts before a row is abandoned. The payload stays in the outbox for inspection.
 pub(crate) const MAX_ATTEMPTS: i32 = 5;
 
-/// Start the single delivery loop for this process.
+/// Start the delivery loop. The server no longer calls this from `serve`; only the explicit
+/// `delivery-worker` command invokes it. The command is a separate process boundary; the loop
+/// remains here until the shared runtime is moved into a dedicated crate.
 ///
 /// One worker is deliberate: the server is one process in M0, and `SKIP LOCKED` keeps a second
 /// process from claiming the same row if that changes. The task ends with the runtime, so a
@@ -57,7 +59,10 @@ pub fn spawn(state: Arc<AppState>) {
 /// sorts late. Tenants are visited with `MONACA_MAILER_TENANT_CONCURRENCY` workers; a slow
 /// provider occupies one worker, not the tick.
 async fn deliver_pending(state: &Arc<AppState>, cursor: &mut usize) -> usize {
-    let tenants = match state.mailer_store.tenants_with_delivery_connector().await {
+    // The worker's app role is intentionally limited to the tenant registry and tenant data. It
+    // does not need control-plane access to the connector index; inspecting the tenant connector
+    // rows below preserves least privilege and keeps this process runnable without admin grants.
+    let tenants = match state.mailer_store.tenants().await {
         Ok(tenants) => tenants,
         Err(err) => {
             tracing::warn!(%err, "mailer could not list indexed tenants");

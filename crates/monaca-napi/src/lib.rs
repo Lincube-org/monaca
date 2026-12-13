@@ -22,6 +22,35 @@ use std::rc::Rc;
 
 use napi_derive::napi;
 
+/// Canonical policy evaluator shared by Rust and TypeScript. Policies are parsed at construction;
+/// request and evaluation failures remain typed NAPI errors and never become an allow.
+#[napi]
+pub struct Authorizer {
+    policies: String,
+}
+
+#[napi]
+impl Authorizer {
+    #[napi(constructor)]
+    pub fn new(policies: String) -> std::result::Result<Self, NapiError> {
+        monaca_core::validate_policy(&policies).map_err(policy_error)?;
+        Ok(Self { policies })
+    }
+
+    /// Evaluate a JSON-encoded canonical PolicyRequest. Returns exactly `allow` or `deny`.
+    #[napi]
+    pub fn authorize(&self, request_json: String) -> std::result::Result<String, NapiError> {
+        let request: monaca_core::PolicyRequest = serde_json::from_str(&request_json)
+            .map_err(|_| policy_error(monaca_core::PolicyError::MalformedRequest))?;
+        monaca_core::evaluate_policy(&self.policies, &request)
+            .map(|decision| match decision {
+                monaca_core::PolicyDecision::Allow => "allow".to_owned(),
+                monaca_core::PolicyDecision::Deny => "deny".to_owned(),
+            })
+            .map_err(policy_error)
+    }
+}
+
 /// The error type every fallible binding returns. See the module docs for why the status is a
 /// string and not `napi::Status`.
 type NapiError = napi::Error<&'static str>;
@@ -167,6 +196,15 @@ fn token_error(err: monaca_core::TokenError) -> NapiError {
     // `code()` is `&'static str`, which is what makes it usable as a napi status — the status
     // string is what napi writes into the JS error's `code` property.
     napi::Error::<&'static str>::new(err.code(), err.message())
+}
+
+fn policy_error(err: monaca_core::PolicyError) -> NapiError {
+    let code = match &err {
+        monaca_core::PolicyError::MalformedPolicy => "MONACA_POLICY_MALFORMED",
+        monaca_core::PolicyError::MalformedRequest => "MONACA_POLICY_REQUEST_INVALID",
+        monaca_core::PolicyError::Evaluation => "MONACA_POLICY_EVALUATION_FAILED",
+    };
+    code_error(code, err.to_string())
 }
 
 /// Build an error from a literal contract code.

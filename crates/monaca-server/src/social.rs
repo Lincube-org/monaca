@@ -41,7 +41,7 @@ use uuid::Uuid;
 
 use crate::account::signed_in_account;
 use crate::error::{ApiError, kinds};
-use crate::management::{authorize_admin, authorize_admin_read};
+use crate::management::{authorize_admin_family, ManagementAccess, ManagementFamily};
 use crate::schemas::{ConnectorList, ConnectorView};
 use crate::session;
 use crate::state::AppState;
@@ -251,7 +251,7 @@ pub async fn create_connector(
     headers: HeaderMap,
     Json(body): Json<CreateConnectorBody>,
 ) -> Result<Response, ApiError> {
-    let (tenant, admin) = authorize_admin(&state, &headers).await?;
+    let (tenant, admin) = authorize_admin_family(&state, &headers, ManagementAccess::Write, ManagementFamily::Connectors).await?;
     let connector_id = check_connector_id(&body.connector_id)?;
     let provider = check_provider(body.provider.as_deref())?;
     let link_policy = check_link_policy(body.link_policy.as_deref())?;
@@ -348,7 +348,7 @@ pub async fn list_connectors(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
 ) -> Result<Json<ConnectorList>, ApiError> {
-    let (tenant, _) = authorize_admin_read(&state, &headers).await?;
+    let (tenant, _) = authorize_admin_family(&state, &headers, ManagementAccess::Read, ManagementFamily::Connectors).await?;
     let rows = state.store.social_connectors(&tenant).await?;
     let items: Vec<ConnectorView> = rows.iter().map(connector_json).collect();
     Ok(Json(ConnectorList { items, next: None }))
@@ -402,7 +402,7 @@ pub async fn update_connector(
     headers: HeaderMap,
     Json(body): Json<UpdateConnectorBody>,
 ) -> Result<Json<ConnectorView>, ApiError> {
-    let (tenant, admin) = authorize_admin(&state, &headers).await?;
+    let (tenant, admin) = authorize_admin_family(&state, &headers, ManagementAccess::Write, ManagementFamily::Connectors).await?;
     if body.is_empty() {
         return Err(ApiError::problem(
             kinds::INVALID_REQUEST,
@@ -511,7 +511,7 @@ pub async fn delete_connector(
     Path(connector_id): Path<String>,
     headers: HeaderMap,
 ) -> Result<StatusCode, ApiError> {
-    let (tenant, admin) = authorize_admin(&state, &headers).await?;
+    let (tenant, admin) = authorize_admin_family(&state, &headers, ManagementAccess::Write, ManagementFamily::Connectors).await?;
     // The deletion and its record are one transaction.
     let event = AuditEvent {
         id: EventId::new(),
@@ -1381,16 +1381,11 @@ async fn exchange_and_read(
         .map_err(ApiError::internal)?;
     let secret = String::from_utf8(secret).map_err(ApiError::internal)?;
 
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(PROVIDER_TIMEOUT_SECS))
-        .build()
-        .map_err(ApiError::internal)?;
-
     // The China providers each have their own token and userinfo shape; they are read by
     // `china_social` instead of the generic form exchange below.
     if crate::china_social::owns(&connector.provider) {
         return crate::china_social::read_user(
-            &client,
+            state,
             connector,
             &secret,
             code,
@@ -1399,6 +1394,7 @@ async fn exchange_and_read(
         )
         .await;
     }
+    let client = guarded_provider_client(state, &connector.token_url).await?;
 
     let mut form = vec![
         ("grant_type", "authorization_code"),
@@ -1418,8 +1414,8 @@ async fn exchange_and_read(
         // GitHub's API requires a User-Agent and answers JSON only when asked.
         request = request.header(header::USER_AGENT, "monaca");
     }
-    let response = request.send().await.map_err(|err| {
-        tracing::warn!(%err, connector = %connector.connector_id, "provider token endpoint unreachable");
+    let response = request.send().await.map_err(|_| {
+        tracing::warn!(connector = %connector.connector_id, "provider token endpoint unreachable");
         provider_error("the provider's token endpoint could not be reached")
     })?;
     if !response.status().is_success() {
@@ -1430,8 +1426,8 @@ async fn exchange_and_read(
         );
         return Err(provider_error("the provider rejected the code exchange"));
     }
-    let body: Value = response.json().await.map_err(|err| {
-        tracing::warn!(%err, connector = %connector.connector_id, "provider token response is not JSON");
+    let body: Value = response.json().await.map_err(|_| {
+        tracing::warn!(connector = %connector.connector_id, "provider token response is not JSON");
         provider_error("the provider's token response is not usable")
     })?;
     let Some(access_token) = body
@@ -1456,15 +1452,16 @@ async fn exchange_and_read(
         return google_user(&claims);
     }
 
-    let mut userinfo = client
+    let userinfo_client = guarded_provider_client(state, &connector.userinfo_url).await?;
+    let mut userinfo = userinfo_client
         .get(&connector.userinfo_url)
         .bearer_auth(access_token)
         .header(header::ACCEPT, "application/json");
     if connector.provider == "github" {
         userinfo = userinfo.header(header::USER_AGENT, "monaca");
     }
-    let response = userinfo.send().await.map_err(|err| {
-        tracing::warn!(%err, connector = %connector.connector_id, "provider userinfo endpoint unreachable");
+    let response = userinfo.send().await.map_err(|_| {
+        tracing::warn!(connector = %connector.connector_id, "provider userinfo endpoint unreachable");
         provider_error("the provider's userinfo endpoint could not be reached")
     })?;
     if !response.status().is_success() {
@@ -1475,15 +1472,15 @@ async fn exchange_and_read(
         );
         return Err(provider_error("the provider refused the userinfo request"));
     }
-    let document: Value = response.json().await.map_err(|err| {
-        tracing::warn!(%err, connector = %connector.connector_id, "provider userinfo is not JSON");
+    let document: Value = response.json().await.map_err(|_| {
+        tracing::warn!(connector = %connector.connector_id, "provider userinfo is not JSON");
         provider_error("the provider's userinfo document is not usable")
     })?;
 
     match connector.provider.as_str() {
         "github" => {
             let emails_url = github_emails_url(state);
-            github_user(&client, access_token, &document, &emails_url).await
+            github_user(state, access_token, &document, &emails_url).await
         }
         _ => Ok(SocialUser {
             subject: required_subject(&document)?,
@@ -1506,7 +1503,7 @@ async fn exchange_and_read(
 
 /// GitHub's `/user` document plus its separate primary-and-verified email list.
 async fn github_user(
-    client: &reqwest::Client,
+    state: &AppState,
     access_token: &str,
     document: &Value,
     emails_url: &str,
@@ -1526,6 +1523,7 @@ async fn github_user(
         .or_else(|| document.get("login").and_then(Value::as_str))
         .map(str::to_owned);
 
+    let client = guarded_provider_client(state, emails_url).await?;
     let response = client
         .get(emails_url)
         .bearer_auth(access_token)
@@ -1533,8 +1531,8 @@ async fn github_user(
         .header(header::USER_AGENT, "monaca")
         .send()
         .await
-        .map_err(|err| {
-            tracing::warn!(%err, "GitHub email list unreachable");
+        .map_err(|_| {
+            tracing::warn!("GitHub email list unreachable");
             provider_error("GitHub's email list could not be reached")
         })?;
     if !response.status().is_success() {
@@ -1543,8 +1541,8 @@ async fn github_user(
             "GitHub refused the email list; check the user:email scope",
         ));
     }
-    let emails: Value = response.json().await.map_err(|err| {
-        tracing::warn!(%err, "GitHub email list is not JSON");
+    let emails: Value = response.json().await.map_err(|_| {
+        tracing::warn!("GitHub email list is not JSON");
         provider_error("GitHub's email list is not usable")
     })?;
     let verified = emails
@@ -1584,8 +1582,8 @@ async fn google_id_token_claims(
     id_token: &str,
     expected_nonce: &str,
 ) -> Result<Value, ApiError> {
-    let (header, _) = decode_unverified(id_token).map_err(|err| {
-        tracing::warn!(%err, connector = %connector.connector_id, "Google id_token is malformed");
+    let (header, _) = decode_unverified(id_token).map_err(|_| {
+        tracing::warn!(connector = %connector.connector_id, "Google id_token is malformed");
         provider_error("the provider's identity token is not valid")
     })?;
     let kid = header
@@ -1606,8 +1604,8 @@ async fn google_id_token_claims(
         keys = state.google_jwks(true).await?;
     }
 
-    let claims = verify_rs256_jws(id_token, &keys, Some("JWT")).map_err(|err| {
-        tracing::warn!(%err, connector = %connector.connector_id, "Google id_token did not verify");
+    let claims = verify_rs256_jws(id_token, &keys, Some("JWT")).map_err(|_| {
+        tracing::warn!(connector = %connector.connector_id, "Google id_token did not verify");
         provider_error("the provider's identity token is not valid")
     })?;
 
@@ -1682,6 +1680,21 @@ fn required_subject(document: &Value) -> Result<String, ApiError> {
 
 pub(crate) fn provider_error(detail: &str) -> ApiError {
     ApiError::problem(kinds::SOCIAL_PROVIDER_ERROR, detail)
+}
+
+async fn guarded_provider_client(
+    state: &AppState,
+    endpoint: &str,
+) -> Result<reqwest::Client, ApiError> {
+    let guarded = crate::outbound::guard(
+        endpoint,
+        443,
+        state.config.allow_private_outbound,
+    )
+    .await
+    .map_err(|_| provider_error("the provider endpoint was refused"))?;
+    crate::outbound::client(&guarded, Duration::from_secs(PROVIDER_TIMEOUT_SECS))
+        .map_err(|_| provider_error("the provider HTTP client could not be built"))
 }
 
 /// How old an ID token's `iat` may be at the callback.
@@ -1759,14 +1772,14 @@ async fn oidc_signing_keys(
         "{}/.well-known/openid-configuration",
         connector.issuer.trim_end_matches('/')
     );
-    let response = state
-        .http
+    let discovery_client = guarded_provider_client(state, &discovery_url).await?;
+    let response = discovery_client
         .get(&discovery_url)
         .header(header::ACCEPT, "application/json")
         .send()
         .await
-        .map_err(|err| {
-            tracing::warn!(%err, connector = %connector.connector_id, "OIDC discovery unreachable");
+        .map_err(|_| {
+            tracing::warn!(connector = %connector.connector_id, "OIDC discovery unreachable");
             provider_error("the provider's discovery document could not be fetched")
         })?;
     if !response.status().is_success() {
@@ -1779,8 +1792,8 @@ async fn oidc_signing_keys(
             "the provider refused its discovery document",
         ));
     }
-    let document: Value = response.json().await.map_err(|err| {
-        tracing::warn!(%err, connector = %connector.connector_id, "OIDC discovery is not JSON");
+    let document: Value = response.json().await.map_err(|_| {
+        tracing::warn!(connector = %connector.connector_id, "OIDC discovery is not JSON");
         provider_error("the provider's discovery document is not usable")
     })?;
     let discovered_issuer = document
@@ -1838,10 +1851,7 @@ pub(crate) async fn exchange_code(
     expected_nonce: Option<&str>,
 ) -> Result<Value, ApiError> {
     let connector_id = connector.connector_id.as_str();
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(PROVIDER_TIMEOUT_SECS))
-        .build()
-        .map_err(ApiError::internal)?;
+    let client = guarded_provider_client(state, &connector.token_url).await?;
 
     let mut form = vec![
         ("grant_type", "authorization_code"),
@@ -1859,8 +1869,8 @@ pub(crate) async fn exchange_code(
         .form(&form)
         .send()
         .await
-        .map_err(|err| {
-            tracing::warn!(%err, connector = %connector_id, "provider token endpoint unreachable");
+        .map_err(|_| {
+            tracing::warn!(connector = %connector_id, "provider token endpoint unreachable");
             provider_error("the provider's token endpoint could not be reached")
         })?;
     if !response.status().is_success() {
@@ -1871,8 +1881,8 @@ pub(crate) async fn exchange_code(
         );
         return Err(provider_error("the provider rejected the code exchange"));
     }
-    let body: Value = response.json().await.map_err(|err| {
-        tracing::warn!(%err, connector = %connector_id, "provider token response is not JSON");
+    let body: Value = response.json().await.map_err(|_| {
+        tracing::warn!(connector = %connector_id, "provider token response is not JSON");
         provider_error("the provider's token response is not usable")
     })?;
     let Some(token) = body
@@ -1922,14 +1932,15 @@ pub(crate) async fn exchange_code(
         provider_error("the provider's identity token is not for this sign-in")
     })?;
 
-    let response = client
+    let userinfo_client = guarded_provider_client(state, &connector.userinfo_url).await?;
+    let response = userinfo_client
         .get(&connector.userinfo_url)
         .bearer_auth(token)
         .header(header::ACCEPT, "application/json")
         .send()
         .await
-        .map_err(|err| {
-            tracing::warn!(%err, connector = %connector_id, "provider userinfo endpoint unreachable");
+        .map_err(|_| {
+            tracing::warn!(connector = %connector_id, "provider userinfo endpoint unreachable");
             provider_error("the provider's userinfo endpoint could not be reached")
         })?;
     if !response.status().is_success() {
@@ -1940,8 +1951,8 @@ pub(crate) async fn exchange_code(
         );
         return Err(provider_error("the provider refused the userinfo request"));
     }
-    let userinfo: Value = response.json().await.map_err(|err| {
-        tracing::warn!(%err, connector = %connector_id, "provider userinfo is not JSON");
+    let userinfo: Value = response.json().await.map_err(|_| {
+        tracing::warn!(connector = %connector_id, "provider userinfo is not JSON");
         provider_error("the provider's userinfo document is not usable")
     })?;
     // The userinfo document is an assertion about the same subject as the verified ID token; a

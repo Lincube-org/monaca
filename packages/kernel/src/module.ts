@@ -69,6 +69,21 @@ export interface Module extends ModuleDefinition {
   readonly dependsOn: readonly string[];
 }
 
+/** Declarative metadata used by the untrusted worker host; it contains no executable hooks. */
+export interface ModuleManifest {
+  readonly name: string;
+  readonly version: string;
+  readonly entry: string;
+  readonly mountPath: string;
+  readonly rootMetadataPaths?: readonly string[];
+  readonly dependsOn?: readonly string[];
+  readonly toolScopes?: readonly string[];
+  readonly policy?: string;
+  readonly migrations?: readonly ModuleMigration[];
+  readonly tablePrefix: string;
+  readonly allowedEnv?: readonly string[];
+}
+
 const NAME_PATTERN = /^[a-z][a-z0-9-]{0,39}$/;
 const VERSION_PATTERN = /^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.+-]+)?$/;
 

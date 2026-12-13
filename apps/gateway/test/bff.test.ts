@@ -116,13 +116,19 @@ async function signIn(gateway: Gateway): Promise<{ cookie: string; sessionId: st
   expect(login.status).toBe(302);
   const location = login.headers.get("location") ?? "";
   expect(location.startsWith(`${PUBLIC}/t/demo/oauth2/authorize?`)).toBe(true);
+  const authorize = new URL(location);
+  const browserCookie = login.headers.get("set-cookie")?.split(";")[0] ?? "";
+  expect(browserCookie.startsWith("monaca_login=")).toBe(true);
 
-  const ticket = gateway.sessions.createTicket();
   const callback = await gateway.app.request(
-    new Request(`${PUBLIC}/bff/callback?code=the-code&state=${encodeURIComponent(ticket.state)}`),
+    new Request(`${PUBLIC}/bff/callback?code=the-code&state=${encodeURIComponent(authorize.searchParams.get("state") ?? "")}`, {
+      headers: { cookie: browserCookie },
+    }),
   );
   expect(callback.status).toBe(302);
   expect(callback.headers.get("location")).toBe(CONSOLE);
+  expect(callback.headers.get("set-cookie")).toContain("monaca_login=");
+  expect(callback.headers.get("set-cookie")).toContain("Max-Age=0");
   const cookie = callback.headers.get("set-cookie") ?? "";
   expect(cookie.startsWith("monaca_session=")).toBe(true);
   expect(cookie).toContain("HttpOnly");
@@ -132,6 +138,19 @@ async function signIn(gateway: Gateway): Promise<{ cookie: string; sessionId: st
 }
 
 describe("BFF login (contract §9)", () => {
+  test("production constructs shared PostgreSQL sessions and checks readiness on listen", async () => {
+    const gateway = createGateway({
+      env: {
+        MONACA_ENV: "prod",
+        MONACA_GATEWAY_DATABASE_URL: "postgres://gateway:secret@localhost/control",
+        MONACA_GATEWAY_SESSION_KEY: Buffer.alloc(32, 7).toString("base64url"),
+      },
+      jwksSync: false,
+    });
+    expect(gateway.sessions.constructor.name).toBe("PostgresSessionStore");
+    await gateway.close();
+  });
+
   test("/bff/login redirects with PKCE, state, nonce and the management resource", async () => {
     const gateway = makeGateway();
     const res = await gateway.app.request(new Request(`${PUBLIC}/bff/login`));
@@ -149,6 +168,12 @@ describe("BFF login (contract §9)", () => {
     expect(params.get("nonce")).toBeTruthy();
     expect(params.get("resource")).toBe(`${PUBLIC}/v1`);
     expect(params.get("organization")).toBe("acme");
+    const loginCookie = res.headers.get("set-cookie") ?? "";
+    expect(loginCookie).toMatch(/^monaca_login=[A-Za-z0-9_-]+;/);
+    expect(loginCookie).toContain("HttpOnly");
+    expect(loginCookie).toContain("SameSite=Lax");
+    expect(loginCookie).toContain("Max-Age=600");
+    expect(loginCookie).not.toContain("Secure");
   });
 
   test("a bad state is refused 400 and leaves no session", async () => {
@@ -157,6 +182,23 @@ describe("BFF login (contract §9)", () => {
     expect(res.status).toBe(400);
     expect((await res.json() as { monaca_error_code: string }).monaca_error_code).toBe("MONACA_LOGIN_STATE_INVALID");
     expect(gateway.sessions.size).toBe(0);
+    expect(res.headers.get("set-cookie")).toContain("monaca_login=");
+    expect(res.headers.get("set-cookie")).toContain("Max-Age=0");
+  });
+
+  test("missing or wrong browser cookie rejects callback without creating a session", async () => {
+    for (const wrongCookie of [undefined, "monaca_login=attacker"] as const) {
+      const gateway = makeGateway();
+      const login = await gateway.app.request(new Request(`${PUBLIC}/bff/login`));
+      const state = new URL(login.headers.get("location") ?? "").searchParams.get("state");
+      const request = new Request(`${PUBLIC}/bff/callback?code=x&state=${state}`);
+      if (wrongCookie !== undefined) request.headers.set("cookie", wrongCookie);
+      const response = await gateway.app.request(request);
+      expect(response.status).toBe(400);
+      expect((await response.json() as { monaca_error_code: string }).monaca_error_code).toBe("MONACA_LOGIN_STATE_INVALID");
+      expect(response.headers.get("set-cookie")).toContain("Max-Age=0");
+      expect(gateway.sessions.size).toBe(0);
+    }
   });
 
   test("an authorize error redirects to the console without a session", async () => {
@@ -164,12 +206,13 @@ describe("BFF login (contract §9)", () => {
     const res = await gateway.app.request(new Request(`${PUBLIC}/bff/callback?error=access_denied&state=x`));
     expect(res.status).toBe(302);
     expect(res.headers.get("location")).toBe(CONSOLE);
-    expect(res.headers.get("set-cookie")).toBeNull();
+    expect(res.headers.get("set-cookie")).toContain("Max-Age=0");
   });
 
   test("a token-endpoint failure becomes 502", async () => {
     const gateway = makeGateway();
-    const ticket = gateway.sessions.createTicket();
+    const ticketCookie = "test-browser-cookie";
+    const ticket = await gateway.sessions.createTicket(ticketCookie);
     // No stub route for a different tenant, so the exchange 404s.
     const broken = createGateway({
       env: {
@@ -182,15 +225,16 @@ describe("BFF login (contract §9)", () => {
     });
     void broken;
     const res = await gateway.app.request(
-      new Request(`${PUBLIC}/bff/callback?code=c&state=${encodeURIComponent(ticket.state)}`),
+      new Request(`${PUBLIC}/bff/callback?code=c&state=${encodeURIComponent(ticket.state)}`, { headers: { cookie: `monaca_login=${ticketCookie}` } }),
     );
     // The demo tenant exists on the stub, so this succeeds; the 502 path is covered by the
     // tenant mismatch below.
     expect(res.status).toBe(302);
 
-    const brokenTicket = broken.sessions.createTicket();
+    const brokenCookie = "test-broken-browser";
+    const brokenTicket = await broken.sessions.createTicket(brokenCookie);
     const failed = await broken.app.request(
-      new Request(`${PUBLIC}/bff/callback?code=c&state=${encodeURIComponent(brokenTicket.state)}`),
+      new Request(`${PUBLIC}/bff/callback?code=c&state=${encodeURIComponent(brokenTicket.state)}`, { headers: { cookie: `monaca_login=${brokenCookie}` } }),
     );
     expect(failed.status).toBe(502);
     expect((await failed.json() as { monaca_error_code: string }).monaca_error_code).toBe("MONACA_TOKEN_EXCHANGE_FAILED");
@@ -368,7 +412,7 @@ describe("BFF session and API rewrite", () => {
   test("a token inside the 30 s refresh window is refreshed first", async () => {
     const gateway = makeGateway();
     const { cookie, sessionId } = await signIn(gateway);
-    const session = gateway.sessions.get(sessionId);
+    const session = await gateway.sessions.get(sessionId);
     expect(session).toBeDefined();
     session!.tokens = { accessToken: "at-stale", refreshToken: "rt-1", expiresAt: Date.now() + 5_000 };
     seen.length = 0;
@@ -386,12 +430,12 @@ describe("BFF session and API rewrite", () => {
   test("a session with no refresh token cannot slide past expiry → 401", async () => {
     const gateway = makeGateway();
     const { cookie, sessionId } = await signIn(gateway);
-    gateway.sessions.get(sessionId)!.tokens = { accessToken: "at-stale", expiresAt: Date.now() - 1_000 };
+    (await gateway.sessions.get(sessionId))!.tokens = { accessToken: "at-stale", expiresAt: Date.now() - 1_000 };
     const res = await gateway.app.request(new Request(`${PUBLIC}/bff/api/orgs/acme/members`, { headers: { cookie } }));
     expect(res.status).toBe(401);
     expect((await res.json() as { monaca_error_code: string }).monaca_error_code).toBe("MONACA_UNAUTHENTICATED");
     // The dead session is gone.
-    expect(gateway.sessions.get(sessionId)).toBeUndefined();
+    expect(await gateway.sessions.get(sessionId)).toBeUndefined();
   });
 
   test("/bff/logout clears the session, the cookie, and points at the provider", async () => {
@@ -400,7 +444,7 @@ describe("BFF session and API rewrite", () => {
     const res = await gateway.app.request(new Request(`${PUBLIC}/bff/logout`, { method: "POST", headers: { cookie } }));
     expect(res.status).toBe(200);
     expect(res.headers.get("set-cookie")).toContain("Max-Age=0");
-    expect(gateway.sessions.get(sessionId)).toBeUndefined();
+    expect(await gateway.sessions.get(sessionId)).toBeUndefined();
     // Clearing the gateway session leaves the provider's own cookie in place; the browser has to
     // visit end-session or the next /bff/login completes without asking for a password.
     const body = await res.json() as { logout_url: string };

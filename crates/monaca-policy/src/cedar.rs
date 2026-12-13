@@ -17,6 +17,54 @@ use cedar_policy::{
     Authorizer, Context, Decision as CedarDecision, Entities, EntityUid, PolicySet, Request,
 };
 
+use crate::{EntityRef, PolicyDecision, PolicyError, PolicyRequest};
+
+fn entity_uid(entity: &EntityRef) -> Result<EntityUid, PolicyError> {
+    let id = serde_json::to_string(&entity.id).map_err(|_| PolicyError::MalformedRequest)?;
+    format!("{}::{}", entity.entity_type, id)
+        .parse::<EntityUid>()
+        .map_err(|_| PolicyError::MalformedRequest)
+}
+
+/// Validate a policy set before it is installed in an authorizer.
+pub fn validate_policy(policies: &str) -> Result<(), PolicyError> {
+    policies
+        .parse::<PolicySet>()
+        .map(|_| ())
+        .map_err(|_| PolicyError::MalformedPolicy)
+}
+
+/// Evaluate the canonical request. Policy parsing and request conversion are typed failures;
+/// an otherwise valid request with no matching permit is a normal default-deny result.
+pub fn evaluate(policies: &str, request: &PolicyRequest) -> Result<PolicyDecision, PolicyError> {
+    evaluate_with_entities(policies, request, "[]")
+}
+
+/// Evaluate using a caller-provided Cedar entity store while retaining the canonical request shape.
+pub fn evaluate_with_entities(
+    policies: &str,
+    request: &PolicyRequest,
+    entities_json: &str,
+) -> Result<PolicyDecision, PolicyError> {
+    validate_policy(policies)?;
+    let policy_set = policies
+        .parse::<PolicySet>()
+        .map_err(|_| PolicyError::MalformedPolicy)?;
+    let principal = entity_uid(&request.principal)?;
+    let action = entity_uid(&request.action)?;
+    let resource = entity_uid(&request.resource)?;
+    let context = Context::from_json_str(&request.context.to_string(), None)
+        .map_err(|_| PolicyError::MalformedRequest)?;
+    let cedar_request = Request::new(principal, action, resource, context, None)
+        .map_err(|_| PolicyError::MalformedRequest)?;
+    let entities = Entities::from_json_str(entities_json, None).map_err(|_| PolicyError::Evaluation)?;
+    let response = Authorizer::new().is_authorized(&cedar_request, &policy_set, &entities);
+    Ok(match response.decision() {
+        CedarDecision::Allow => PolicyDecision::Allow,
+        CedarDecision::Deny => PolicyDecision::Deny,
+    })
+}
+
 /// One instance-level question.
 #[derive(Debug, Clone)]
 pub struct InstanceRequest {
@@ -45,34 +93,43 @@ pub enum InstanceDecision {
 /// Any input that cannot be turned into a well-formed request is a **deny**, not an error: this
 /// function is on an authorization path, and an authorization path that can panic or propagate is
 /// an outage or a bypass.
+fn canonical_entity(raw: &str) -> Result<EntityRef, PolicyError> {
+    let (entity_type, encoded_id) = raw.split_once("::").ok_or(PolicyError::MalformedRequest)?;
+    let id = serde_json::from_str::<String>(encoded_id).map_err(|_| PolicyError::MalformedRequest)?;
+    Ok(EntityRef { entity_type: entity_type.to_owned(), id })
+}
+
 pub fn evaluate_instance(
     policies: &str,
     request: &InstanceRequest,
     entities: &str,
 ) -> InstanceDecision {
-    let Ok(policy_set) = policies.parse::<PolicySet>() else {
-        return InstanceDecision::Deny { layer: "malformed" };
-    };
-    let Ok(entities) = Entities::from_json_str(entities, None) else {
+    // Preserve the instance endpoint's historical entity input while ensuring it uses the same
+    // canonical request/evaluator as tool policy. Entity relationships remain an instance-only
+    // extension until the canonical entity store is carried by PolicyRequest.
+    if Entities::from_json_str(entities, None).is_err() {
         return InstanceDecision::Deny { layer: "error" };
+    }
+    let canonical = PolicyRequest {
+        principal: match canonical_entity(&request.principal) {
+            Ok(value) => value,
+            Err(_) => return InstanceDecision::Deny { layer: "error" },
+        },
+        action: match canonical_entity(&request.action) {
+            Ok(value) => value,
+            Err(_) => return InstanceDecision::Deny { layer: "error" },
+        },
+        resource: match canonical_entity(&request.resource) {
+            Ok(value) => value,
+            Err(_) => return InstanceDecision::Deny { layer: "error" },
+        },
+        context: serde_json::Value::Object(serde_json::Map::new()),
     };
-    let (Ok(principal), Ok(action), Ok(resource)) = (
-        request.principal.parse::<EntityUid>(),
-        request.action.parse::<EntityUid>(),
-        request.resource.parse::<EntityUid>(),
-    ) else {
-        return InstanceDecision::Deny { layer: "error" };
-    };
-    let Ok(request) = Request::new(principal, action, resource, Context::empty(), None) else {
-        return InstanceDecision::Deny { layer: "error" };
-    };
-    // `is_authorized` returns a `Response`, not a `Decision` — the decision is one field of it.
-    // An empty policy set reaches here too: Cedar denies when no policy permits, which is the
-    // fail-closed answer, so it does not need its own branch.
-    let response = Authorizer::new().is_authorized(&request, &policy_set, &entities);
-    match response.decision() {
-        CedarDecision::Allow => InstanceDecision::Allow,
-        CedarDecision::Deny => InstanceDecision::Deny { layer: "no_match" },
+    match evaluate_with_entities(policies, &canonical, entities) {
+        Ok(PolicyDecision::Allow) => InstanceDecision::Allow,
+        Ok(PolicyDecision::Deny) => InstanceDecision::Deny { layer: "no_match" },
+        Err(PolicyError::MalformedPolicy) => InstanceDecision::Deny { layer: "malformed" },
+        Err(_) => InstanceDecision::Deny { layer: "error" },
     }
 }
 #[cfg(test)]
@@ -89,6 +146,35 @@ mod tests {
 
     const ALLOW_ALL: &str = r#"permit(principal, action, resource);"#;
     const EMPTY: &str = "";
+
+    fn canonical_request() -> PolicyRequest {
+        PolicyRequest {
+            principal: EntityRef { entity_type: "User".into(), id: "alice".into() },
+            action: EntityRef { entity_type: "Action".into(), id: "delete".into() },
+            resource: EntityRef { entity_type: "Note".into(), id: "note_01".into() },
+            context: serde_json::json!({}),
+        }
+    }
+
+    #[test]
+    fn canonical_model_defaults_to_deny_and_matches_instance_model() {
+        assert_eq!(evaluate(EMPTY, &canonical_request()), Ok(PolicyDecision::Deny));
+        assert_eq!(evaluate(ALLOW_ALL, &canonical_request()), Ok(PolicyDecision::Allow));
+        assert_eq!(
+            evaluate_instance(ALLOW_ALL, &request(), "[]"),
+            InstanceDecision::Allow
+        );
+    }
+
+    #[test]
+    fn malformed_policy_and_request_are_typed_failures() {
+        assert_eq!(validate_policy("permit(principal"), Err(PolicyError::MalformedPolicy));
+        let malformed = PolicyRequest {
+            principal: EntityRef { entity_type: "".into(), id: "alice".into() },
+            ..canonical_request()
+        };
+        assert_eq!(evaluate(ALLOW_ALL, &malformed), Err(PolicyError::MalformedRequest));
+    }
 
     #[test]
     fn a_matching_policy_allows() {

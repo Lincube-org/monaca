@@ -711,7 +711,7 @@ pub async fn import_accounts(
     Query(query): Query<ImportQuery>,
     body: Bytes,
 ) -> Result<Response, ApiError> {
-    let (tenant, admin) = crate::management::authorize_admin_full(&state, &headers).await?;
+    let (tenant, admin) = crate::management::authorize_admin_family(&state, &headers, crate::management::ManagementAccess::Full, crate::management::ManagementFamily::Accounts).await?;
     let media = media_type(&headers)?;
     // Only an apply needs a key: a dry run has no effect to duplicate, and reserving a key on a
     // plan would make "dry run, then apply with the same key" fail.
@@ -860,7 +860,7 @@ pub async fn get_import_job(
     headers: HeaderMap,
     Path(job): Path<String>,
 ) -> Result<Json<Value>, ApiError> {
-    let (tenant, _admin) = crate::management::authorize_admin_full(&state, &headers).await?;
+    let (tenant, _admin) = crate::management::authorize_admin_family(&state, &headers, crate::management::ManagementAccess::Full, crate::management::ManagementFamily::Accounts).await?;
     let id = parse_job_id(&job)?;
     let row = state
         .store
@@ -898,7 +898,7 @@ pub async fn export_accounts(
     headers: HeaderMap,
     Query(query): Query<ExportQuery>,
 ) -> Result<Response, ApiError> {
-    let (tenant, admin) = crate::management::authorize_admin_full(&state, &headers).await?;
+    let (tenant, admin) = crate::management::authorize_admin_family(&state, &headers, crate::management::ManagementAccess::Full, crate::management::ManagementFamily::Accounts).await?;
     let format = query
         .format
         .as_deref()

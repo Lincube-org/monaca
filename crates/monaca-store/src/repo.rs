@@ -148,6 +148,9 @@ pub enum DevicePoll {
     Expired,
     /// The code was already redeemed.
     Consumed,
+    /// The approving account no longer exists or is disabled. The row is terminal and cannot be
+    /// redeemed if that account is later reactivated.
+    AccountDisabled,
     /// Approved; the row is now consumed and can mint tokens.
     Approved(DeviceAuthorizationRow),
 }
@@ -193,7 +196,7 @@ pub struct CibaRequestRow {
 pub struct RevocationRow {
     /// Monotonic cursor. A verifier resumes from the highest value it has processed.
     pub seq: i64,
-    /// `grant` | `token`.
+    /// `grant` | `token` | `agent`.
     pub kind: String,
     /// The grant id or token `jti` that was revoked.
     pub target: Uuid,
@@ -2080,6 +2083,26 @@ impl Store {
             sqlx::query(
                 "UPDATE tenant.refresh_tokens SET revoked_at = now()
                  WHERE account_id = $1 AND revoked_at IS NULL",
+            )
+            .bind(account_id.uuid())
+            .execute(&mut *tx)
+            .await?;
+            // Authorization codes are one-shot, but an unconsumed code would otherwise remain
+            // redeemable after the account is reactivated. Delete it as part of the same state
+            // transition rather than relying on the grant path to notice the old state.
+            sqlx::query(
+                "DELETE FROM tenant.auth_codes
+                 WHERE account_id = $1 AND consumed_at IS NULL",
+            )
+            .bind(account_id.uuid())
+            .execute(&mut *tx)
+            .await?;
+            // An approved device authorization is also a bearer credential. Mark both pending
+            // and approved decisions terminal so reactivation cannot resurrect an old approval.
+            sqlx::query(
+                "UPDATE tenant.device_authorizations
+                 SET status = 'denied'
+                 WHERE account_id = $1 AND status IN ('pending', 'approved')",
             )
             .bind(account_id.uuid())
             .execute(&mut *tx)
@@ -6708,6 +6731,22 @@ impl Store {
         }
         match row.status.as_str() {
             "approved" => {
+                let account_state: Option<(String,)> = sqlx::query_as(
+                    "SELECT state FROM tenant.accounts WHERE id = $1 FOR SHARE",
+                )
+                .bind(row.account_id)
+                .fetch_optional(&mut *tx)
+                .await?;
+                if !account_state.as_ref().is_some_and(|(state,)| state == "active") {
+                    sqlx::query(
+                        "UPDATE tenant.device_authorizations SET status = 'denied' WHERE id = $1",
+                    )
+                    .bind(row.id)
+                    .execute(&mut *tx)
+                    .await?;
+                    tx.commit().await?;
+                    return Ok(DevicePoll::AccountDisabled);
+                }
                 sqlx::query(
                     "UPDATE tenant.device_authorizations SET status = 'consumed' WHERE id = $1",
                 )
@@ -8621,9 +8660,20 @@ impl Store {
         let affected = sqlx::query("UPDATE agents SET state = $2 WHERE id = $1")
             .bind(id)
             .bind(state)
-            .execute(conn)
+            .execute(&mut *conn)
             .await?
             .rows_affected();
+        if affected > 0 && state == "disabled" {
+            // Delegated tokens have a fixed five-minute maximum TTL. Publish the agent identity
+            // itself so resource servers can reject every actor-chain token immediately.
+            sqlx::query(
+                "INSERT INTO tenant.revocation_log (kind, target, expires_at)
+                 VALUES ('agent', $1, now() + interval '300 seconds')",
+            )
+            .bind(id)
+            .execute(&mut *conn)
+            .await?;
+        }
         Ok(affected > 0)
     }
 
@@ -9060,6 +9110,71 @@ impl Store {
         .fetch_one(&pool)
         .await?;
         Ok(row)
+    }
+
+    /// Count an authentication request in the control-plane IP bucket.
+    ///
+    /// `bucket_hash` is an HMAC digest computed by the server; this method deliberately accepts
+    /// only the digest and never a raw address. The unique current-key index makes the upsert
+    /// atomic across server instances, while the primary key retains the window start as part of
+    /// the row identity. Expired rows are removed in a small opportunistic batch.
+    pub async fn auth_ip_rate_hit(
+        &self,
+        bucket_hash: &[u8],
+        endpoint: &str,
+        now: OffsetDateTime,
+        limit: u32,
+        window_secs: u32,
+    ) -> Result<Option<u64>, StoreError> {
+        sqlx::query(
+            "WITH expired AS (
+                 SELECT ctid FROM auth_ip_rate_buckets
+                 WHERE expires_at <= $1
+                 LIMIT 256
+             )
+             DELETE FROM auth_ip_rate_buckets
+             WHERE ctid IN (SELECT ctid FROM expired)",
+        )
+        .bind(now)
+        .execute(self.app_control())
+        .await?;
+
+        let (count, expires_at): (i32, OffsetDateTime) = sqlx::query_as(
+            "INSERT INTO auth_ip_rate_buckets
+                 (bucket_hash, endpoint, window_start, count, expires_at)
+             VALUES ($1, $2, $3, 1,
+                     $3 + make_interval(secs => $4::double precision))
+             ON CONFLICT (bucket_hash, endpoint) DO UPDATE SET
+                 count = CASE
+                     WHEN auth_ip_rate_buckets.expires_at <= EXCLUDED.window_start
+                     THEN 1
+                     ELSE auth_ip_rate_buckets.count + 1
+                 END,
+                 window_start = CASE
+                     WHEN auth_ip_rate_buckets.expires_at <= EXCLUDED.window_start
+                     THEN EXCLUDED.window_start
+                     ELSE auth_ip_rate_buckets.window_start
+                 END,
+                 expires_at = CASE
+                     WHEN auth_ip_rate_buckets.expires_at <= EXCLUDED.window_start
+                     THEN EXCLUDED.expires_at
+                     ELSE auth_ip_rate_buckets.expires_at
+                 END
+             RETURNING count, expires_at",
+        )
+        .bind(bucket_hash)
+        .bind(endpoint)
+        .bind(now)
+        .bind(window_secs as i32)
+        .fetch_one(self.app_control())
+        .await?;
+
+        if i64::from(count) <= i64::from(limit) {
+            return Ok(None);
+        }
+        let remaining = expires_at - now;
+        let seconds = remaining.whole_seconds();
+        Ok(Some(seconds.max(1) as u64))
     }
 
     /// The tenant's live fixed-window counters, for the management status view.
@@ -9649,6 +9764,48 @@ impl Store {
         .map_err(|err| unique_conflict(err, "api_key"))
     }
 
+    /// Create a key and append its audit event in the same transaction.
+    pub async fn insert_api_key_audited(
+        &self,
+        tenant: &TenantRow,
+        key_id: &str,
+        secret_hash: &str,
+        name: &str,
+        account_id: Option<AccountId>,
+        scopes: &[String],
+        access: &str,
+        expires_at: Option<OffsetDateTime>,
+        created_by: Uuid,
+        org_id: Option<Uuid>,
+        event: &AuditEvent,
+    ) -> Result<ApiKeyRow, StoreError> {
+        let pool = self.tenant_pool(&tenant.db_name).await?;
+        let mut tx = pool.begin().await?;
+        let row = sqlx::query_as::<_, ApiKeyRow>(
+            "INSERT INTO tenant.api_keys
+               (id, key_id, secret_hash, name, account_id, scopes, access, expires_at, created_by, org_id)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+             RETURNING id, key_id, name, account_id, scopes, access, expires_at, last_used_at,
+                       revoked_at, created_at",
+        )
+        .bind(Uuid::now_v7())
+        .bind(key_id)
+        .bind(secret_hash)
+        .bind(name)
+        .bind(account_id.map(|id| id.uuid()))
+        .bind(scopes)
+        .bind(access)
+        .bind(expires_at)
+        .bind(created_by)
+        .bind(org_id)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(|err| unique_conflict(err, "api_key"))?;
+        self.audit_append(&mut *tx, "tenant", event).await?;
+        tx.commit().await?;
+        Ok(row)
+    }
+
     /// Every key the tenant holds, newest first, revoked ones included so a listing is an audit.
     pub async fn api_keys(&self, tenant: &TenantRow) -> Result<Vec<ApiKeyRow>, StoreError> {
         let pool = self.tenant_pool(&tenant.db_name).await?;
@@ -9723,6 +9880,36 @@ impl Store {
         Ok(())
     }
 
+    /// Replace a live key's secret and append its audit event in the same transaction.
+    pub async fn rotate_api_key_audited(
+        &self,
+        tenant: &TenantRow,
+        key_id: &str,
+        secret_hash: &str,
+        event: &AuditEvent,
+    ) -> Result<Option<ApiKeyRow>, StoreError> {
+        let pool = self.tenant_pool(&tenant.db_name).await?;
+        let mut tx = pool.begin().await?;
+        let row = sqlx::query_as::<_, ApiKeyRow>(
+            "UPDATE tenant.api_keys SET secret_hash = $2
+             WHERE key_id = $1 AND revoked_at IS NULL
+             RETURNING id, key_id, name, account_id, scopes, access, expires_at, last_used_at,
+                       revoked_at, created_at",
+        )
+        .bind(key_id)
+        .bind(secret_hash)
+        .fetch_optional(&mut *tx)
+        .await?;
+        if let Some(row) = row {
+            self.audit_append(&mut *tx, "tenant", event).await?;
+            tx.commit().await?;
+            Ok(Some(row))
+        } else {
+            tx.rollback().await?;
+            Ok(None)
+        }
+    }
+
     /// Replace a live key's secret, keeping its id, name, scopes and audit history.
     ///
     /// Returns `None` when no live key has that id, so a revoked key cannot be rotated back to
@@ -9746,6 +9933,32 @@ impl Store {
         .await?)
     }
 
+    /// Revoke a key and append its audit event in the same transaction.
+    pub async fn revoke_api_key_audited(
+        &self,
+        tenant: &TenantRow,
+        key_id: &str,
+        event: &AuditEvent,
+    ) -> Result<bool, StoreError> {
+        let pool = self.tenant_pool(&tenant.db_name).await?;
+        let mut tx = pool.begin().await?;
+        let affected = sqlx::query(
+            "UPDATE tenant.api_keys SET revoked_at = now()
+             WHERE key_id = $1 AND revoked_at IS NULL",
+        )
+        .bind(key_id)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
+        if affected == 0 {
+            tx.rollback().await?;
+            return Ok(false);
+        }
+        self.audit_append(&mut *tx, "tenant", event).await?;
+        tx.commit().await?;
+        Ok(true)
+    }
+
     /// Revoke a key. Returns whether a live key was revoked, so a second call is a 404 rather than
     /// a silent success.
     pub async fn revoke_api_key(
@@ -9763,6 +9976,31 @@ impl Store {
         .await?
         .rows_affected();
         Ok(affected > 0)
+    }
+
+    /// Remove a revoked key and append its audit event in the same transaction.
+    pub async fn purge_api_key_audited(
+        &self,
+        tenant: &TenantRow,
+        key_id: &str,
+        event: &AuditEvent,
+    ) -> Result<bool, StoreError> {
+        let pool = self.tenant_pool(&tenant.db_name).await?;
+        let mut tx = pool.begin().await?;
+        let affected = sqlx::query(
+            "DELETE FROM tenant.api_keys WHERE key_id = $1 AND revoked_at IS NOT NULL",
+        )
+        .bind(key_id)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
+        if affected == 0 {
+            tx.rollback().await?;
+            return Ok(false);
+        }
+        self.audit_append(&mut *tx, "tenant", event).await?;
+        tx.commit().await?;
+        Ok(true)
     }
 
     /// Whether the address this account publishes carries a verification timestamp.

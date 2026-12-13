@@ -17,6 +17,7 @@
 #   MONACA_CONSOLE_CLIENT_SECRET
 #   MONACA_APP_DB_PASSWORD   password of the monaca_app login role
 #   MONACA_MODULE_DB_PASSWORD  password of the monaca_module login role
+#   MONACA_MCP_DEMO_WORKER_SECRET 32+ character HMAC secret shared only by gateway and mcp-demo worker
 #
 # `MONACA_ENV` defaults to `dev` here. Setting it to `prod` makes remote-deploy.sh preflight these
 # requirements before anything starts, and the server then refuses dev defaults (§2.2):
@@ -40,7 +41,7 @@ services:
     # `docker compose down -v` does not remove.
     image: postgres:18
     restart: unless-stopped
-    # (64 request-path pools × 5) + (128 mailer pools × 1) + control/admin = 455 at the defaults.
+    # (64 request-path pools × 5) + (128 delivery-worker pools × 1) + control/admin = 455 at the defaults.
     # The measured peak at 400 connector tenants is 129 tenant connections, so this is headroom
     # for the worst case, not a claim that every cached pool is open at once.
     command: ["postgres", "-c", "max_connections=500"]
@@ -118,6 +119,7 @@ services:
     env_file: [.env]
     environment:
       MONACA_ENV: ${MONACA_ENV:-dev}
+      MONACA_DELIVERY_WORKER_ENABLED: "1"
       # The image defaults to 0.0.0.0:8081 too; restated because this is the value the
       # gateway's MONACA_SERVER_URL must agree with.
       MONACA_SERVER_ADDR: 0.0.0.0:8081
@@ -149,6 +151,66 @@ services:
       start_period: 20s
     networks: [monaca]
 
+  # Delivery is a separate process from the identity/protocol server. It receives the app DSN,
+  # never the administrative DSN, and claims the shared outbox with SKIP LOCKED.
+  delivery-worker:
+    image: ${MONACA_SERVER_IMAGE:-ghcr.io/lincube-org/monaca-server:latest}
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    env_file: [.env]
+    environment:
+      MONACA_ENV: ${MONACA_ENV:-dev}
+      MONACA_DELIVERY_WORKER_ENABLED: "1"
+      MONACA_CONTROL_DATABASE_URL: postgres://monaca_app:${MONACA_APP_DB_PASSWORD}@postgres:5432/monaca_control
+      MONACA_APP_DB_USER: monaca_app
+      MONACA_APP_DB_PASSWORD: ${MONACA_APP_DB_PASSWORD:?set MONACA_APP_DB_PASSWORD in deploy/.env}
+      MONACA_APP_DATABASE_URL: postgres://monaca_app:${MONACA_APP_DB_PASSWORD}@postgres:5432/monaca_control
+      # No MONACA_ADMIN_DATABASE_URL is supplied to this process. The worker command replaces the
+      # Store compatibility pool URL with MONACA_APP_DATABASE_URL before connecting.
+      MONACA_LOG_FORMAT: json
+    command: ["delivery-worker"]
+    healthcheck:
+      test: ["CMD-SHELL", "test -r /proc/1/cmdline && tr '\\0' ' ' </proc/1/cmdline | grep -q delivery-worker"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    networks: [monaca]
+
+  # Tenant DDL is never performed by the online server. This worker is cluster-scoped; the
+  # bootstrap command creates the `local` cluster row, and the deployment supplies its UUID in
+  # `MONACA_PROVISIONER_CLUSTER_ID` after bootstrap. It receives the control DSN and KEK only;
+  # the per-cluster admin DSN is decrypted from control metadata inside the worker.
+  provisioner:
+    image: ${MONACA_SERVER_IMAGE:-ghcr.io/lincube-org/monaca-server:latest}
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      bootstrap:
+        condition: service_completed_successfully
+    env_file: [.env]
+    environment:
+      MONACA_ENV: ${MONACA_ENV:-dev}
+      MONACA_CONTROL_DATABASE_URL: postgres://monaca:${POSTGRES_PASSWORD}@postgres:5432/monaca_control
+      MONACA_APP_DB_USER: monaca_app
+      MONACA_APP_DB_PASSWORD: ${MONACA_APP_DB_PASSWORD:?set MONACA_APP_DB_PASSWORD in deploy/.env}
+      MONACA_KEK: ${MONACA_KEK:-}
+      MONACA_DEV_KEK: ${MONACA_DEV_KEK:-}
+      MONACA_PROVISIONER_WORKER_ID: ${MONACA_PROVISIONER_WORKER_ID:-provisioner-1}
+      MONACA_PROVISIONER_CLUSTER_ID: ${MONACA_PROVISIONER_CLUSTER_ID:?set MONACA_PROVISIONER_CLUSTER_ID after bootstrap}
+      MONACA_LOG_FORMAT: json
+    entrypoint: ["/usr/local/bin/monaca-provisioner"]
+    healthcheck:
+      test: ["CMD-SHELL", "test -r /proc/1/cmdline && tr '\\0' ' ' </proc/1/cmdline | grep -q monaca-provisioner"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    networks: [monaca]
+
   gateway:
     image: ${MONACA_GATEWAY_IMAGE:-ghcr.io/lincube-org/monaca-gateway:latest}
     restart: unless-stopped
@@ -174,6 +236,8 @@ services:
       # ADR 0019 module data plane: a {database} template; the gateway never gets the admin DSN.
       MONACA_MODULE_DATABASE_URL: postgres://monaca_module:${MONACA_MODULE_DB_PASSWORD:?set MONACA_MODULE_DB_PASSWORD in deploy/.env}@postgres:5432/{database}
       MONACA_CONTROL_DB_NAME: monaca_control
+      MONACA_MODULE_WORKER_URL_MCP_DEMO: http://mcp-demo-worker:8090
+      MONACA_MODULE_WORKER_SECRET_MCP_DEMO: ${MONACA_MCP_DEMO_WORKER_SECRET:?set MONACA_MCP_DEMO_WORKER_SECRET in deploy/.env}
     ports:
       - "${MONACA_GATEWAY_PORT:-8080}:8080"
     healthcheck:
@@ -182,6 +246,34 @@ services:
       timeout: 5s
       retries: 5
       start_period: 15s
+    networks: [monaca]
+
+  # Untrusted module code runs as a separate non-root container. It receives only its worker
+  # HMAC secret, broker endpoint and public resource audience; no gateway/session/internal secret,
+  # database DSN, bearer token or compose env file is exposed here.
+  mcp-demo-worker:
+    image: ${MONACA_GATEWAY_IMAGE:-ghcr.io/lincube-org/monaca-gateway:latest}
+    restart: unless-stopped
+    depends_on:
+      gateway:
+        condition: service_started
+    environment:
+      MONACA_MODULE_WORKER_ADDR: 0.0.0.0:8090
+      MONACA_MODULE_WORKER_SECRET: ${MONACA_MCP_DEMO_WORKER_SECRET:?set MONACA_MCP_DEMO_WORKER_SECRET in deploy/.env}
+      MONACA_MODULE_BROKER_URL: http://gateway:8080/internal/module-broker/mcp-demo
+      MONACA_MODULE_WORKER_AUDIENCE: ${MONACA_PUBLIC_BASE_URL}/mcp/demo
+    command: ["bun", "run", "modules/mcp-demo/src/worker.ts"]
+    expose: ["8090"]
+    user: "1000:1000"
+    read_only: true
+    tmpfs:
+      - /tmp
+    healthcheck:
+      test: ["CMD-SHELL", "bun -e \"const r=await fetch('http://127.0.0.1:8090/healthz');process.exit(r.ok?0:1)\""]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
     networks: [monaca]
 
 volumes:

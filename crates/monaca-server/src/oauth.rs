@@ -645,7 +645,7 @@ async fn introspect_access(
 }
 
 /// Verify the `DPoP` header against a resource request and record its `jti`.
-async fn verify_resource_proof(
+pub(crate) async fn verify_resource_proof(
     state: &Arc<AppState>,
     tenant: &TenantRow,
     headers: &HeaderMap,

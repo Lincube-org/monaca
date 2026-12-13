@@ -96,7 +96,8 @@ async fn deliver_email_http(
     row: &OutboxMailRow,
 ) -> Result<String, String> {
     let body = email_http_body(tenant, connector, row);
-    let mut request = state.http.post(&connector.endpoint).json(&body);
+    let client = guarded_client(state, &connector.endpoint).await?;
+    let mut request = client.post(&connector.endpoint).json(&body);
     if let Some(secret) = secret {
         request = request.bearer_auth(secret);
     }
@@ -104,7 +105,7 @@ async fn deliver_email_http(
         .timeout(DELIVERY_TIMEOUT)
         .send()
         .await
-        .map_err(|err| format!("request failed: {err}"))?;
+        .map_err(|_| "request failed".to_owned())?;
     let status = response.status();
     if !status.is_success() {
         return Err(format!("provider answered {status}"));
@@ -137,7 +138,8 @@ async fn deliver_sms_http(
     row: &OutboxMailRow,
 ) -> Result<String, String> {
     let body = sms_http_body(tenant, connector, row);
-    let mut request = state.http.post(&connector.endpoint).json(&body);
+    let client = guarded_client(state, &connector.endpoint).await?;
+    let mut request = client.post(&connector.endpoint).json(&body);
     if let Some(secret) = secret {
         request = request.bearer_auth(secret);
     }
@@ -145,7 +147,7 @@ async fn deliver_sms_http(
         .timeout(DELIVERY_TIMEOUT)
         .send()
         .await
-        .map_err(|err| format!("request failed: {err}"))?;
+        .map_err(|_| "request failed".to_owned())?;
     let status = response.status();
     if !status.is_success() {
         return Err(format!("provider answered {status}"));
@@ -188,26 +190,38 @@ async fn deliver_twilio(
         "{base}/2010-04-01/Accounts/{}/Messages.json",
         url_encode(sid)
     );
+    let client = guarded_client(state, &url).await?;
     let form = [
         ("To", to),
         ("From", connector.from_address.as_str()),
         ("Body", text),
     ];
-    let response = state
-        .http
+    let response = client
         .post(url.as_str())
         .basic_auth(sid, Some(token))
         .form(&form)
         .timeout(DELIVERY_TIMEOUT)
         .send()
         .await
-        .map_err(|err| format!("Twilio request failed: {err}"))?;
+        .map_err(|_| "Twilio request failed".to_owned())?;
     let status = response.status();
     if !status.is_success() {
-        let detail = response.text().await.unwrap_or_default();
-        return Err(format!("Twilio answered {status}: {detail}"));
+        return Err(format!("Twilio answered {status}"));
     }
     Ok(format!("twilio {status}"))
+}
+
+/// Resolve and pin a tenant-configured HTTP endpoint immediately before sending.
+///
+/// The worker uses the same SSRF/DNS-rebinding guard as every other tenant-controlled outbound
+/// path. Development permits private endpoints for local captures; production never does.
+async fn guarded_client(state: &AppState, raw: &str) -> Result<reqwest::Client, String> {
+    let allow_private = state.config.allow_private_outbound || !state.config.production;
+    let guarded = crate::outbound::guard(raw, 443, allow_private)
+        .await
+        .map_err(|refusal| refusal.detail().to_owned())?;
+    crate::outbound::client(&guarded, DELIVERY_TIMEOUT)
+        .map_err(|err| format!("guarded delivery client: {err}"))
 }
 
 /// Percent-encode the account sid for a path segment. Sids are alphanumeric, but the helper keeps

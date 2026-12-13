@@ -20,28 +20,28 @@ import {
   parseLogLevel,
   type EnvLike,
   type Kernel,
-  type Module,
+  type ModuleManifest,
 } from "@monaca/kernel";
 import { getConnInfo } from "hono/bun";
-import { AUDIT_SINK_TOKEN, REVOCATIONS_TOKEN } from "@monaca/module-mcp-demo";
 import { RevocationLog, streamRevocations, type ToolAuditSink } from "@monaca/mcp";
 import { createHttpAuditSink } from "./audit.ts";
 import { registerBffRoutes } from "./bff.ts";
 import { resolveGatewayConfig, type GatewayConfig } from "./config.ts";
-import { createJwksSyncer, loadNativeVerifier, type JwksSyncer } from "./jwks.ts";
+import { createJwksSyncer, loadNativeVerifier, type ActiveTenant, type JwksSyncer } from "./jwks.ts";
 import { forward } from "./proxy.ts";
-import { SessionStore } from "./sessions.ts";
+import { PostgresSessionStore, SessionStore, type SessionStorage } from "./sessions.ts";
 import { registerStaticRoutes } from "./static.ts";
 import { modules } from "./modules.ts";
 import { createModuleDb, type ModuleDbHandle } from "./module-db.ts";
+import { ModuleHost } from "./module-host.ts";
 
 export interface GatewayOptions {
   /** Environment source; defaults to `process.env`. */
   readonly env?: EnvLike;
   /** Root Hono app; a fresh one is created when omitted. */
   readonly app?: Hono;
-  /** Modules to host. Defaults to `[mcpDemoModule]`. */
-  readonly modules?: readonly Module[];
+  /** Declarative worker manifests. Implementations are never imported by the gateway. */
+  readonly modules?: readonly ModuleManifest[];
   /** Audit sink override (tests); the default POSTs to the server's `/internal/audit`. */
   readonly auditSink?: ToolAuditSink;
   /** Set to `false` to skip the native verifier and the JWKS sync loop (tests). */
@@ -52,7 +52,7 @@ export interface Gateway {
   readonly app: Hono;
   readonly kernel: Kernel;
   readonly config: GatewayConfig;
-  readonly sessions: SessionStore;
+  readonly sessions: SessionStorage;
   /** Boots the kernel, installs the verifier, registers the dev proxy, and starts serving. */
   listen(): Promise<{ hostname: string; port: number }>;
   /** Stops the refresh timer, the sweeper, the server and the kernel, in that order. */
@@ -86,18 +86,65 @@ export function createGateway(options: GatewayOptions = {}): Gateway {
     db: moduleDb,
   });
 
-  // The gateway is the side that knows the internal secret, so it owns the audit sink and
-  // hands it to the module over the registry (§6.3, §9).
-  kernel.registry.provide(AUDIT_SINK_TOKEN, options.auditSink ?? createHttpAuditSink({ config }));
+  const auditSink = options.auditSink ?? createHttpAuditSink({ config });
+  // The guard's local revocation set is owned by the host, not by worker code.
+  const revocationLogs = new Map<string, RevocationLog>();
+  const revocations = {
+    isRevoked(query: { grantId?: string; jti: string }): boolean {
+      for (const log of revocationLogs.values()) if (log.isRevoked(query)) return true;
+      return false;
+    },
+  };
+  const host = new ModuleHost({
+    app,
+    manifests: options.modules ?? modules,
+    config: config.raw,
+    logger,
+    verifier: kernel.verifier,
+    db: moduleDb,
+    auditSink,
+    revocations,
+  });
+  const revocationStreams = new Map<string, { abort: AbortController; loop: Promise<void> }>();
 
-  // The guard's local revocation set. It is provided before boot so the demo module can resolve it
-  // while mounting routes; the stream that fills it starts in `listen()`.
-  const revocations = new RevocationLog();
-  kernel.registry.provide(REVOCATIONS_TOKEN, revocations);
-  let revocationAbort: AbortController | undefined;
-  let revocationLoop: Promise<void> | undefined;
+  function syncRevocationStreams(tenants: readonly ActiveTenant[]): void {
+    if (config.internalSecret === "") return;
+    const active = new Set(tenants.map((tenant) => tenant.issuer));
+    for (const [issuer, stream] of revocationStreams) {
+      if (!active.has(issuer)) {
+        stream.abort.abort();
+        revocationStreams.delete(issuer);
+        revocationLogs.delete(issuer);
+      }
+    }
+    for (const tenant of tenants) {
+      if (revocationStreams.has(tenant.issuer)) continue;
+      const abort = new AbortController();
+      const log = new RevocationLog();
+      revocationLogs.set(tenant.issuer, log);
+      const loop = streamRevocations({
+        url: `${config.serverUrl}/internal/tenants/${encodeURIComponent(tenant.slug)}/revocations`,
+        secret: config.internalSecret,
+        log,
+        signal: abort.signal,
+        onReconnect: (info) => logger.warn("revocation stream reconnecting", {
+          issuer: tenant.issuer,
+          attempt: info.attempt,
+          error: info.error instanceof Error ? info.error.message : undefined,
+        }),
+      }).catch((error: unknown) => {
+        if (!abort.signal.aborted) logger.error("revocation stream stopped", {
+          issuer: tenant.issuer,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      });
+      revocationStreams.set(tenant.issuer, { abort, loop });
+    }
+  }
 
-  const sessions = new SessionStore(config.sessionTtlSecs);
+  const sessions: SessionStorage = config.env === "prod"
+    ? new PostgresSessionStore({ url: config.gatewayDatabaseUrl!, key: config.gatewaySessionKey!, sessionTtlSecs: config.sessionTtlSecs })
+    : new SessionStore(config.sessionTtlSecs);
 
   // Liveness and readiness first, then the BFF; module routes mount during boot; the dev proxy goes last.
   app.get("/healthz", (c) => c.json({ status: "ok", service: "monaca-gateway" }));
@@ -108,8 +155,6 @@ export function createGateway(options: GatewayOptions = {}): Gateway {
     return forward(c.req.raw, new URL("/readyz", config.serverUrl));
   });
   registerBffRoutes(app, { config, sessions, logger });
-
-  for (const module of options.modules ?? modules) kernel.register(module);
 
   let server: ReturnType<typeof Bun.serve> | undefined;
   let syncer: JwksSyncer | undefined;
@@ -123,20 +168,21 @@ export function createGateway(options: GatewayOptions = {}): Gateway {
 
     async listen(): Promise<{ hostname: string; port: number }> {
       if (listening) return { hostname: config.hostname, port: config.port };
+      if (config.env === "prod") await (sessions as PostgresSessionStore).ready();
       await kernel.boot();
+      await host.start();
 
       if (options.jwksSync !== false) {
         const native = await loadNativeVerifier(config.clockSkewSecs, logger);
         if (native !== undefined) {
           syncer = createJwksSyncer({
             serverUrl: config.serverUrl,
-            tenant: config.mcpDemoTenant,
             internalSecret: config.internalSecret,
-            issuer: `${config.publicBaseUrl}/t/${config.mcpDemoTenant}`,
             refreshSecs: config.jwksRefreshSecs,
             verifier: native,
             slot: kernel.verifier,
             logger,
+            onTenantsChanged: syncRevocationStreams,
           });
           // Best effort: a server that is not up yet leaves the guard fail-closed, and the
           // refresh loop keeps retrying until a sync succeeds.
@@ -145,27 +191,8 @@ export function createGateway(options: GatewayOptions = {}): Gateway {
         }
       }
 
-      // Server-pushed revocations are what make a revoked grant stop working before its delegated
-      // token's TTL drains. Without the internal secret the endpoint is unreachable; the guard then
-      // falls back to the TTL, which is the documented degraded mode.
-      if (config.internalSecret !== "" && revocationLoop === undefined) {
-        revocationAbort = new AbortController();
-        revocationLoop = streamRevocations({
-          url: `${config.serverUrl}/internal/tenants/${config.mcpDemoTenant}/revocations`,
-          secret: config.internalSecret,
-          log: revocations,
-          signal: revocationAbort.signal,
-          onReconnect: (info) =>
-            logger.warn("revocation stream reconnecting", {
-              attempt: info.attempt,
-              error: info.error instanceof Error ? info.error.message : undefined,
-            }),
-        }).catch((error: unknown) => {
-          logger.error("revocation stream stopped", {
-            error: error instanceof Error ? error.message : String(error),
-          });
-        });
-      }
+      // Revocation streams are started by the tenant metadata callback above. This keeps one
+      // independent cursor/abort handle per active tenant and removes streams on deactivation.
 
       if (config.devProxy) {
         // The dev proxy is registered last on purpose (§9): the module routes mounted by the
@@ -211,23 +238,24 @@ export function createGateway(options: GatewayOptions = {}): Gateway {
     async close(): Promise<void> {
       syncer?.stop();
       syncer = undefined;
-      revocationAbort?.abort();
-      if (revocationLoop !== undefined) {
-        await revocationLoop.catch(() => undefined);
-      }
-      revocationAbort = undefined;
-      revocationLoop = undefined;
+      const streams = [...revocationStreams.values()];
+      for (const stream of streams) stream.abort.abort();
+      await Promise.all(streams.map((stream) => stream.loop.catch(() => undefined)));
+      revocationStreams.clear();
+      revocationLogs.clear();
       sessions.stopSweep();
       server?.stop(true);
       server = undefined;
       listening = false;
+      await host.stop();
       await kernel.stop();
       await moduleDb?.close();
+      if (sessions instanceof PostgresSessionStore) await sessions.close();
       logger.info("gateway stopped");
     },
   };
 }
 
 export { resolveGatewayConfig, type GatewayConfig } from "./config.ts";
-export { SessionStore } from "./sessions.ts";
+export { PostgresSessionStore, SessionStore, type SessionStorage } from "./sessions.ts";
 export { buildToolAuditEvent, createHttpAuditSink, type AuditEvent } from "./audit.ts";

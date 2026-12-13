@@ -36,7 +36,7 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::error::{ApiError, kinds};
-use crate::management::{authorize_admin, authorize_admin_read, ts};
+use crate::management::{authorize_admin_family, ManagementAccess, ManagementFamily, ts};
 use crate::state::AppState;
 
 /// The longest key, matching the CHECK on tenant.custom_field_definitions.key.
@@ -521,7 +521,7 @@ pub async fn list_definitions(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
 ) -> Result<Json<DefinitionList>, ApiError> {
-    let (tenant, _admin) = authorize_admin_read(&state, &headers).await?;
+    let (tenant, _admin) = authorize_admin_family(&state, &headers, ManagementAccess::Read, ManagementFamily::Accounts).await?;
     let rows = state.store.custom_field_definitions(&tenant).await?;
     Ok(Json(DefinitionList {
         items: rows.iter().map(definition_view).collect(),
@@ -548,7 +548,7 @@ pub async fn create_definition(
     headers: HeaderMap,
     Json(body): Json<CreateDefinitionBody>,
 ) -> Result<Response, ApiError> {
-    let (tenant, admin) = authorize_admin(&state, &headers).await?;
+    let (tenant, admin) = authorize_admin_family(&state, &headers, ManagementAccess::Write, ManagementFamily::Accounts).await?;
     let key = body.key.trim();
     validate_field_key(key)
         .map_err(|message| ApiError::problem(kinds::INVALID_REQUEST, format!("key {message}")))?;
@@ -623,7 +623,7 @@ pub async fn update_definition(
     Path(key): Path<String>,
     Json(body): Json<UpdateDefinitionBody>,
 ) -> Result<Json<DefinitionView>, ApiError> {
-    let (tenant, admin) = authorize_admin(&state, &headers).await?;
+    let (tenant, admin) = authorize_admin_family(&state, &headers, ManagementAccess::Write, ManagementFamily::Accounts).await?;
     let current = state
         .store
         .custom_field_definition(&tenant, &key)
@@ -702,7 +702,7 @@ pub async fn delete_definition(
     headers: HeaderMap,
     Path(key): Path<String>,
 ) -> Result<StatusCode, ApiError> {
-    let (tenant, admin) = authorize_admin(&state, &headers).await?;
+    let (tenant, admin) = authorize_admin_family(&state, &headers, ManagementAccess::Write, ManagementFamily::Accounts).await?;
     let Some(deletion) = state
         .store
         .delete_custom_field_definition(&tenant, &key)
@@ -749,7 +749,7 @@ pub async fn get_account_values(
     headers: HeaderMap,
     Path(id): Path<String>,
 ) -> Result<Json<AccountFieldList>, ApiError> {
-    let (tenant, _admin) = authorize_admin_read(&state, &headers).await?;
+    let (tenant, _admin) = authorize_admin_family(&state, &headers, ManagementAccess::Read, ManagementFamily::Accounts).await?;
     let account = parse_account(&id)?;
     if state.store.account_by_id(&tenant, account).await?.is_none() {
         return Err(ApiError::not_found("account"));
@@ -796,7 +796,7 @@ pub async fn put_account_values(
     Path(id): Path<String>,
     Json(body): Json<SetValuesBody>,
 ) -> Result<Response, ApiError> {
-    let (tenant, admin) = authorize_admin(&state, &headers).await?;
+    let (tenant, admin) = authorize_admin_family(&state, &headers, ManagementAccess::Write, ManagementFamily::Accounts).await?;
     let account = parse_account(&id)?;
     if state.store.account_by_id(&tenant, account).await?.is_none() {
         return Err(ApiError::not_found("account"));

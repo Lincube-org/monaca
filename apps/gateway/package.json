@@ -17,7 +17,6 @@
     "@monaca/core": "workspace:*",
     "@monaca/kernel": "workspace:*",
     "@monaca/mcp": "workspace:*",
-    "@monaca/module-mcp-demo": "workspace:*",
     "hono": "^4.13.13"
   },
   "devDependencies": {

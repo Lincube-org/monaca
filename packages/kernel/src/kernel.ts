@@ -20,6 +20,11 @@ const WELL_KNOWN_PREFIX = "/.well-known/";
 
 /** No data plane configured: a module that asks for storage gets a typed, fail-closed rejection. */
 const failClosedDb: ModuleDb = {
+  request(): Promise<never> {
+    return Promise.reject(
+      new KernelError("MODULE_DB_UNAVAILABLE", "MONACA_MODULE_DATABASE_URL is not configured"),
+    );
+  },
   run<T>(): Promise<T> {
     return Promise.reject(
       new KernelError("MODULE_DB_UNAVAILABLE", "MONACA_MODULE_DATABASE_URL is not configured"),

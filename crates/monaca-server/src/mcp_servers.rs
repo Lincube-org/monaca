@@ -72,7 +72,7 @@ pub async fn list_mcp_servers(
         &state,
         &headers,
         ManagementAccess::Read,
-        ManagementFamily::Agents,
+        ManagementFamily::Mcp,
     )
     .await?;
     let rows = state.store.mcp_servers(&tenant).await?;
@@ -102,7 +102,7 @@ pub async fn create_mcp_server(
         &state,
         &headers,
         ManagementAccess::Write,
-        ManagementFamily::Agents,
+        ManagementFamily::Mcp,
     )
     .await?;
     let new = parse_server(&state, &tenant, &body, None)?;
@@ -142,7 +142,7 @@ pub async fn get_mcp_server(
         &state,
         &headers,
         ManagementAccess::Read,
-        ManagementFamily::Agents,
+        ManagementFamily::Mcp,
     )
     .await?;
     let row = state
@@ -176,7 +176,7 @@ pub async fn update_mcp_server(
         &state,
         &headers,
         ManagementAccess::Write,
-        ManagementFamily::Agents,
+        ManagementFamily::Mcp,
     )
     .await?;
     let existing = state
@@ -215,7 +215,7 @@ pub async fn delete_mcp_server(
         &state,
         &headers,
         ManagementAccess::Write,
-        ManagementFamily::Agents,
+        ManagementFamily::Mcp,
     )
     .await?;
     if !state.store.delete_mcp_server(&tenant, &name).await? {

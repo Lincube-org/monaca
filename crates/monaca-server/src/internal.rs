@@ -12,6 +12,7 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use monaca_audit::AuditEvent;
 use monaca_store::topics;
+use monaca_types::{OrgId, TenantId};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -124,8 +125,28 @@ pub async fn append_audit(
     State(state): State<Arc<AppState>>,
     Json(body): Json<AuditBody>,
 ) -> Result<Response, ApiError> {
-    let tenant = state.tenant(&body.tenant).await?;
-    let org = state.store.org_by_slug(&tenant, &body.org).await?;
+    // Gateway attribution uses the verified token's typed IDs. Keep slug support for older
+    // internal clients, but never trust an arbitrary request tenant over the authenticated caller.
+    let tenant = match TenantId::parse(&body.tenant) {
+        Ok(id) => {
+            let tenant = state.store.tenant_by_id(id.uuid()).await?;
+            if !tenant.is_active() {
+                return Err(ApiError::problem(kinds::NOT_FOUND, "tenant is not active"));
+            }
+            tenant
+        }
+        Err(_) => state.tenant(&body.tenant).await?,
+    };
+    let org = match OrgId::parse(&body.org) {
+        Ok(id) => {
+            let org = state.store.org_by_id(&tenant, id).await?;
+            if org.state != "active" {
+                return Err(ApiError::problem(kinds::NOT_FOUND, "organization is not active"));
+            }
+            org
+        }
+        Err(_) => state.store.org_by_slug(&tenant, &body.org).await?,
+    };
     let ctx = org.ctx(&tenant);
 
     let mut tx = state.store.begin_org(&ctx).await?;
@@ -198,6 +219,20 @@ pub async fn tenant_audit(
         "next": next,
         "head": { "seq": head.seq, "hash": monaca_audit::hash_hex(&head.hash) },
     })))
+}
+
+/// `GET /internal/tenants` — active tenant metadata for trusted gateway verifiers.
+/// Only the public slug and issuer are returned; database names, cluster details and PII stay
+/// behind the control plane boundary.
+pub async fn active_tenants(
+    _auth: InternalAuth,
+    State(state): State<Arc<AppState>>,
+) -> Result<Json<Value>, ApiError> {
+    let tenants = state.store.tenants().await?.into_iter()
+        .filter(|tenant| tenant.is_active())
+        .map(|tenant| json!({ "slug": tenant.slug, "issuer": tenant.issuer }))
+        .collect::<Vec<_>>();
+    Ok(Json(json!({ "tenants": tenants })))
 }
 
 /// `GET /internal/tenants/{slug}/jwks`.

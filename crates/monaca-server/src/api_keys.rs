@@ -364,6 +364,15 @@ fn is_universal_scope(scope: &str) -> bool {
             | "monaca:admin:agents"
             | "monaca:admin:audit"
             | "monaca:admin:api-keys"
+            | "monaca:admin:accounts"
+            | "monaca:admin:connectors"
+            | "monaca:admin:resources"
+            | "monaca:admin:templates"
+            | "monaca:admin:policies"
+            | "monaca:admin:sign-in"
+            | "monaca:admin:usage"
+            | "monaca:admin:workload-trust"
+            | "monaca:admin:mcp"
             // ADR-0007's SCIM scope. It is the provisioning credential's own narrow scope, not a
             // role permission, so an account-owned key may name it without being stale.
             | "scim:users"
@@ -539,22 +548,6 @@ pub async fn create_api_key(
 
     let key_id = generate_key_id();
     let secret = GeneratedSecret::draw();
-    let row = state
-        .store
-        .insert_api_key(
-            &tenant,
-            &key_id,
-            &monaca_crypto::hash_secret(&secret.secret),
-            name,
-            principal.account_id,
-            &body.scopes,
-            access_name(access),
-            expires_at,
-            principal.actor_uuid,
-            org_id,
-        )
-        .await?;
-
     let event = AuditEvent {
         id: EventId::new(),
         at: now,
@@ -568,16 +561,29 @@ pub async fn create_api_key(
         grant_id: None,
         jti: None,
         payload: json!({
-            "key_id": row.key_id,
-            "name": row.name,
-            "scopes": row.scopes,
-            "access": row.access,
-            "expires_at": row.expires_at.map(|value| value.unix_timestamp()),
+            "key_id": key_id,
+            "name": name,
+            "scopes": &body.scopes,
+            "access": access_name(access),
+            "expires_at": expires_at.map(|value| value.unix_timestamp()),
         }),
     };
-    if let Err(err) = state.audit_tenant(&tenant, &event).await {
-        tracing::warn!(%err, "api key created but the audit append failed");
-    }
+    let row = state
+        .store
+        .insert_api_key_audited(
+            &tenant,
+            &key_id,
+            &monaca_crypto::hash_secret(&secret.secret),
+            name,
+            principal.account_id,
+            &body.scopes,
+            access_name(access),
+            expires_at,
+            principal.actor_uuid,
+            org_id,
+            &event,
+        )
+        .await?;
 
     Ok((
         StatusCode::CREATED,
@@ -630,17 +636,6 @@ pub async fn rotate_api_key(
         .ok_or_else(|| ApiError::problem(kinds::NOT_FOUND, "no such API key"))?;
 
     let secret = GeneratedSecret::draw();
-    let Some(row) = state
-        .store
-        .rotate_api_key(&tenant, key_id, &monaca_crypto::hash_secret(&secret.secret))
-        .await?
-    else {
-        return Err(ApiError::problem(
-            kinds::NOT_FOUND,
-            "no such API key, or it was revoked",
-        ));
-    };
-
     let event = AuditEvent {
         id: EventId::new(),
         at: state.now(),
@@ -653,11 +648,23 @@ pub async fn rotate_api_key(
         decision: AuditDecision::Allow,
         grant_id: None,
         jti: None,
-        payload: json!({ "key_id": row.key_id }),
+        payload: json!({ "key_id": key_id }),
     };
-    if let Err(err) = state.audit_tenant(&tenant, &event).await {
-        tracing::warn!(%err, "api key rotated but the audit append failed");
-    }
+    let Some(row) = state
+        .store
+        .rotate_api_key_audited(
+            &tenant,
+            key_id,
+            &monaca_crypto::hash_secret(&secret.secret),
+            &event,
+        )
+        .await?
+    else {
+        return Err(ApiError::problem(
+            kinds::NOT_FOUND,
+            "no such API key, or it was revoked",
+        ));
+    };
 
     Ok(Json(json!({
         "id": resource_id(&row.key_id),
@@ -701,12 +708,6 @@ pub async fn purge_api_key(
     .await?;
     let key_id = parse_resource_id(&raw_id)
         .ok_or_else(|| ApiError::problem(kinds::NOT_FOUND, "no such API key"))?;
-    if !state.store.purge_api_key(&tenant, key_id).await? {
-        return Err(ApiError::problem(
-            kinds::NOT_FOUND,
-            "no such API key, or it is still active",
-        ));
-    }
     let event = AuditEvent {
         id: EventId::new(),
         at: state.now(),
@@ -719,10 +720,17 @@ pub async fn purge_api_key(
         decision: AuditDecision::Allow,
         grant_id: None,
         jti: None,
-        payload: json!({ "key_id": raw_id }),
+        payload: json!({ "key_id": key_id }),
     };
-    if let Err(err) = state.audit_tenant(&tenant, &event).await {
-        tracing::warn!(%err, "could not append api_key.purged audit event");
+    if !state
+        .store
+        .purge_api_key_audited(&tenant, key_id, &event)
+        .await?
+    {
+        return Err(ApiError::problem(
+            kinds::NOT_FOUND,
+            "no such API key, or it is still active",
+        ));
     }
     Ok(StatusCode::NO_CONTENT)
 }
@@ -753,13 +761,6 @@ pub async fn revoke_api_key(
     let key_id = parse_resource_id(&raw_id)
         .ok_or_else(|| ApiError::problem(kinds::NOT_FOUND, "no such API key"))?;
 
-    if !state.store.revoke_api_key(&tenant, key_id).await? {
-        return Err(ApiError::problem(
-            kinds::NOT_FOUND,
-            "no such API key, or it was already revoked",
-        ));
-    }
-
     let event = AuditEvent {
         id: EventId::new(),
         at: state.now(),
@@ -774,8 +775,15 @@ pub async fn revoke_api_key(
         jti: None,
         payload: json!({ "key_id": key_id }),
     };
-    if let Err(err) = state.audit_tenant(&tenant, &event).await {
-        tracing::warn!(%err, "api key revoked but the audit append failed");
+    if !state
+        .store
+        .revoke_api_key_audited(&tenant, key_id, &event)
+        .await?
+    {
+        return Err(ApiError::problem(
+            kinds::NOT_FOUND,
+            "no such API key, or it was already revoked",
+        ));
     }
     Ok(StatusCode::NO_CONTENT)
 }

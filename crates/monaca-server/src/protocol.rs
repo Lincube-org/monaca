@@ -4544,6 +4544,14 @@ async fn authorization_code_grant(
         .account_by_id(&tenant, AccountId::from_uuid(row.account_id))
         .await?
         .ok_or_else(|| ApiError::token(TokenErrorCode::InvalidGrant, "account is gone"))?;
+    if account.state != "active" {
+        // The code has already been consumed; refusing here prevents hooks, signing and every
+        // token side effect for a disabled account.
+        return Err(ApiError::token(
+            TokenErrorCode::InvalidGrant,
+            "the account is disabled",
+        ));
+    }
     // `monaca:admin` is a full-management capability: the tenant-administrator flag grants it,
     // and so does any tenant role whose permissions name it. A request without either gets the
     // other scopes and no `monaca:admin` (RFC 6749 §3.3). The roles are read once and reused for
@@ -4754,6 +4762,12 @@ async fn device_code_grant(
                 "the user denied the authorization",
             ));
         }
+        DevicePoll::AccountDisabled => {
+            return Err(ApiError::token(
+                TokenErrorCode::InvalidGrant,
+                "the approving account is disabled",
+            ));
+        }
         DevicePoll::Expired => {
             return Err(ApiError::token(
                 TokenErrorCode::ExpiredToken,
@@ -4780,6 +4794,12 @@ async fn device_code_grant(
         .account_by_id(&tenant, AccountId::from_uuid(account_id))
         .await?
         .ok_or_else(|| ApiError::token(TokenErrorCode::InvalidGrant, "account is gone"))?;
+    if account.state != "active" {
+        return Err(ApiError::token(
+            TokenErrorCode::InvalidGrant,
+            "the approving account is disabled",
+        ));
+    }
     let org = state
         .store
         .org_by_id(&tenant, OrgId::from_uuid(org_id))
@@ -5283,8 +5303,15 @@ async fn agent_token(
         )
     })?;
     let mut tx = state.store.begin_org(&org_ctx).await?;
+    let agent = state.store.agent(&mut *tx, agent_id).await?;
     let keys = state.store.agent_keys(&mut *tx, agent_id).await?;
     tx.rollback().await?;
+    if !agent.is_some_and(|agent| agent.state == "active") {
+        return Err(ApiError::token(
+            TokenErrorCode::InvalidClient,
+            "the agent is disabled",
+        ));
+    }
     let jwks: Vec<Value> = keys
         .iter()
         .filter(|key| key.revoked_at.is_none())
@@ -5419,6 +5446,24 @@ async fn workload_token(
     if !trust.enabled {
         return Err(invalid("this workload trust relationship is disabled"));
     }
+    // Resolve the owning org and check the agent before fetching or verifying the external
+    // assertion. A disabled machine identity must not consume any assertion work or reach signing.
+    let trusted_agent = AgentId::from_uuid(trust.agent_id);
+    let trusted_org = state
+        .store
+        .org_of_agent(&tenant, trusted_agent)
+        .await?
+        .ok_or_else(|| invalid("the agent this relationship names no longer exists"))?;
+    let mut trusted_tx = state.store.begin_org(&trusted_org.ctx(&tenant)).await?;
+    let trusted_active = state
+        .store
+        .agent(&mut *trusted_tx, trusted_agent)
+        .await?
+        .is_some_and(|agent| agent.state == "active");
+    trusted_tx.rollback().await?;
+    if !trusted_active {
+        return Err(invalid("the agent is disabled"));
+    }
 
     let keys = state
         .jwks_at(&trust.jwks_uri, false)
@@ -5482,8 +5527,14 @@ async fn mint_agent_token(
     let denied = |detail: &str| ApiError::token(TokenErrorCode::InvalidScope, detail.to_owned());
 
     let mut tx = state.store.begin_org(&org_ctx).await?;
+    let agent = state.store.agent(&mut *tx, agent_id).await?;
     let grant = state.store.grant(&mut *tx, grant_id).await?;
-    tx.rollback().await?;
+    if !agent.is_some_and(|agent| agent.state == "active") {
+        return Err(ApiError::token(
+            TokenErrorCode::InvalidClient,
+            "the agent is disabled",
+        ));
+    }
     let grant = grant.ok_or_else(|| denied("grant does not exist"))?;
 
     if grant.agent_id != agent_id.uuid() {
@@ -5569,7 +5620,11 @@ async fn mint_agent_token(
     // A token whose issuance the audit chain does not record must not be handed out. The MCP
     // guard already fails closed on a missing audit row; token minting has to use the same rule,
     // or the forensic chain can be told a token exists while having no record of its creation.
-    state.audit_org(&org_ctx, &event).await?;
+    state
+        .store
+        .audit_append(&mut *tx, &org_ctx.schema_name, &event)
+        .await?;
+    tx.commit().await?;
 
     Ok(Json(json!({
         "access_token": access_token,
@@ -5643,6 +5698,26 @@ async fn token_exchange_grant(
     request: TokenRequest,
     caller_id: String,
 ) -> Result<Response, ApiError> {
+    if let Ok(agent_id) = AgentId::parse(&caller_id) {
+        let org = state
+            .store
+            .org_of_agent(&tenant, agent_id)
+            .await?
+            .ok_or_else(|| ApiError::token(TokenErrorCode::InvalidClient, "unknown agent"))?;
+        let mut tx = state.store.begin_org(&org.ctx(&tenant)).await?;
+        let active = state
+            .store
+            .agent(&mut *tx, agent_id)
+            .await?
+            .is_some_and(|agent| agent.state == "active");
+        tx.rollback().await?;
+        if !active {
+            return Err(ApiError::token(
+                TokenErrorCode::InvalidClient,
+                "the agent is disabled",
+            ));
+        }
+    }
     let raw = request.subject_token.as_deref().ok_or_else(|| {
         ApiError::token(TokenErrorCode::InvalidRequest, "subject_token is required")
     })?;

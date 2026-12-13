@@ -21,7 +21,8 @@ use serde_json::{Value, json};
 
 use crate::delivery::{EMAIL, SMS};
 use crate::error::{ApiError, kinds};
-use crate::management::{authorize_admin, authorize_admin_read, ts};
+use crate::outbound;
+use crate::management::{authorize_admin_family, ManagementAccess, ManagementFamily, ts};
 use crate::state::AppState;
 
 /// A route as an administrator submits it. `secret` omitted keeps the stored one; an empty string
@@ -101,7 +102,7 @@ async fn get_connector(
     headers: &HeaderMap,
     channel: &str,
 ) -> Result<Json<Value>, ApiError> {
-    let (tenant, _) = authorize_admin_read(state, headers).await?;
+    let (tenant, _) = authorize_admin_family(state, headers, ManagementAccess::Read, ManagementFamily::Connectors).await?;
     let row = state.store.delivery_connector(&tenant, channel).await?;
     Ok(Json(connector_json(channel, row.as_ref())))
 }
@@ -112,8 +113,8 @@ async fn update_connector(
     channel: &str,
     body: UpdateConnectorBody,
 ) -> Result<Json<Value>, ApiError> {
-    let (tenant, admin) = authorize_admin(state, headers).await?;
-    let (provider, endpoint, from_address, from_name) = validate_route(state, channel, &body)?;
+    let (tenant, admin) = authorize_admin_family(state, headers, ManagementAccess::Write, ManagementFamily::Connectors).await?;
+    let (provider, endpoint, from_address, from_name) = validate_route(state, channel, &body).await?;
     let secret_enc = seal_secret(state, &tenant, body.secret.as_deref(), &provider)?;
     let set_secret = body.secret.is_some();
     let existing = state.store.delivery_connector(&tenant, channel).await?;
@@ -151,7 +152,7 @@ async fn delete_connector(
     headers: &HeaderMap,
     channel: &str,
 ) -> Result<Response, ApiError> {
-    let (tenant, admin) = authorize_admin(state, headers).await?;
+    let (tenant, admin) = authorize_admin_family(state, headers, ManagementAccess::Write, ManagementFamily::Connectors).await?;
     let deleted = state
         .store
         .delete_delivery_connector(&tenant, channel)
@@ -182,7 +183,7 @@ async fn delete_connector(
 }
 
 /// Validate the route fields for one channel and return them trimmed.
-fn validate_route(
+async fn validate_route(
     state: &AppState,
     channel: &str,
     body: &UpdateConnectorBody,
@@ -211,6 +212,7 @@ fn validate_route(
                     state.config.production,
                 )
                 .map_err(|why| ApiError::problem(kinds::INVALID_REQUEST, why))?;
+                guard_http_endpoint(state, endpoint).await?;
             } else if !matches!(provider, "http" | "smtp") {
                 return Err(ApiError::problem(
                     kinds::INVALID_REQUEST,
@@ -229,6 +231,7 @@ fn validate_route(
                         "endpoint must not embed credentials; use the secret field",
                     ));
                 }
+                guard_http_endpoint(state, endpoint).await?;
             } else {
                 crate::delivery::validate_smtp_endpoint(endpoint)
                     .map_err(|why| ApiError::problem(kinds::INVALID_REQUEST, why))?;
@@ -242,6 +245,7 @@ fn validate_route(
                     state.config.production,
                 )
                 .map_err(|why| ApiError::problem(kinds::INVALID_REQUEST, why))?;
+                guard_http_endpoint(state, endpoint).await?;
             } else if !matches!(provider, "http" | "twilio") {
                 return Err(ApiError::problem(
                     kinds::INVALID_REQUEST,
@@ -260,9 +264,11 @@ fn validate_route(
                         "endpoint must not embed credentials; use the secret field",
                     ));
                 }
+                guard_http_endpoint(state, endpoint).await?;
             } else {
                 crate::delivery::validate_twilio_endpoint(endpoint, state.config.production)
                     .map_err(|why| ApiError::problem(kinds::INVALID_REQUEST, why))?;
+                guard_http_endpoint(state, endpoint).await?;
             }
         }
         _ => return Err(ApiError::internal("unknown delivery channel")),
@@ -314,6 +320,15 @@ fn validate_route(
         from_address.to_owned(),
         from_name,
     ))
+}
+
+/// Resolve and screen a tenant-controlled HTTP endpoint before it is persisted. The error only
+/// names the policy rule, never the resolved address.
+async fn guard_http_endpoint(state: &AppState, endpoint: &str) -> Result<(), ApiError> {
+    outbound::guard(endpoint, 443, state.config.allow_private_outbound)
+        .await
+        .map(|_| ())
+        .map_err(|refusal| ApiError::problem(kinds::INVALID_REQUEST, refusal.detail()))
 }
 
 /// Seal the submitted credential, validating its shape first.

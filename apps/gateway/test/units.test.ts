@@ -4,7 +4,22 @@ import { upstreamHeaders } from "../src/proxy.ts";
 import { pkceChallenge, readCookie, clearSessionCookie, serializeSessionCookie, SessionStore } from "../src/sessions.ts";
 import { encodeTypeIdSuffix, newTypedId, uuidv7 } from "../src/typed-id.ts";
 import { buildToolAuditEvent } from "../src/audit.ts";
+import { parseActiveTenants } from "../src/jwks.ts";
 import type { ToolAuditRecord } from "@monaca/mcp";
+
+describe("multi-tenant verifier metadata", () => {
+  test("maps two active issuers and rejects malformed metadata", () => {
+    expect(parseActiveTenants({ tenants: [
+      { slug: "demo", issuer: "https://id.example/t/demo" },
+      { slug: "other", issuer: "https://id.example/t/other" },
+    ] })).toEqual([
+      { slug: "demo", issuer: "https://id.example/t/demo" },
+      { slug: "other", issuer: "https://id.example/t/other" },
+    ]);
+    expect(() => parseActiveTenants({ tenants: [{ slug: "demo" }] })).toThrow(/malformed/);
+  });
+});
+
 
 describe("resolveGatewayConfig (contract §2.2)", () => {
   test("dev defaults", () => {
@@ -25,7 +40,12 @@ describe("resolveGatewayConfig (contract §2.2)", () => {
   });
 
   test("MONACA_ENV=prod switches to the __Host- cookie and Secure", () => {
-    const config = resolveGatewayConfig({ MONACA_ENV: "prod" });
+    expect(() => resolveGatewayConfig({ MONACA_ENV: "prod" })).toThrow(/MONACA_GATEWAY_DATABASE_URL/);
+    const config = resolveGatewayConfig({
+      MONACA_ENV: "prod",
+      MONACA_GATEWAY_DATABASE_URL: "postgres://gateway:secret@localhost/control",
+      MONACA_GATEWAY_SESSION_KEY: Buffer.alloc(32, 7).toString("base64url"),
+    });
     expect(config.sessionCookieName).toBe("__Host-monaca_session");
     expect(config.sessionSecureCookie).toBe(true);
   });
@@ -40,13 +60,20 @@ describe("resolveGatewayConfig (contract §2.2)", () => {
   // of that refusal crash-looped, because the forwarding hop is the only route to `/t/*`,
   // `/v1/*` and `/.well-known/*` in the deployed topology. See src/config.ts.
   test("MONACA_ENV=prod with MONACA_DEV_PROXY=1 resolves", () => {
-    const config = resolveGatewayConfig({ MONACA_ENV: "prod", MONACA_DEV_PROXY: "1" });
+    const config = resolveGatewayConfig({
+      MONACA_ENV: "prod",
+      MONACA_DEV_PROXY: "1",
+      MONACA_GATEWAY_DATABASE_URL: "postgres://gateway:secret@localhost/control",
+      MONACA_GATEWAY_SESSION_KEY: Buffer.alloc(32, 7).toString("base64url"),
+    });
     expect(config.env).toBe("prod");
     expect(config.devProxy).toBe(true);
   });
 
   test("MONACA_ENV rejects unknown values; booleans and ints are validated", () => {
     expect(() => resolveGatewayConfig({ MONACA_ENV: "staging" })).toThrow(/MONACA_ENV/);
+    expect(() => resolveGatewayConfig({ MONACA_ENV: "prod", MONACA_GATEWAY_DATABASE_URL: "postgres://localhost/control" })).toThrow(/MONACA_GATEWAY_SESSION_KEY/);
+    expect(() => resolveGatewayConfig({ MONACA_ENV: "prod", MONACA_GATEWAY_DATABASE_URL: "postgres://localhost/control", MONACA_GATEWAY_SESSION_KEY: "short" })).toThrow(/32 bytes/);
     expect(resolveGatewayConfig({ MONACA_DEV_PROXY: "1" }).devProxy).toBe(true);
     expect(() => resolveGatewayConfig({ MONACA_SESSION_TTL_SECS: "soon" })).toThrow(/integer/);
   });
@@ -90,11 +117,14 @@ describe("upstreamHeaders (gateway proxy)", () => {
 describe("SessionStore", () => {
   test("tickets are single-use and unknown states are refused", () => {
     const store = new SessionStore(28_800);
-    const ticket = store.createTicket();
-    expect(store.consumeTicket(ticket.state)?.codeVerifier).toBe(ticket.codeVerifier);
-    expect(store.consumeTicket(ticket.state)).toBeUndefined();
-    expect(store.consumeTicket(null)).toBeUndefined();
-    expect(store.consumeTicket("never-issued")).toBeUndefined();
+    const ticket = store.createTicket("browser-one");
+    expect(store.consumeTicket(ticket.state, "browser-one")?.codeVerifier).toBe(ticket.codeVerifier);
+    expect(store.consumeTicket(ticket.state, "browser-one")).toBeUndefined();
+    const bound = store.createTicket("browser-two");
+    expect(store.consumeTicket(bound.state, "attacker-cookie")).toBeUndefined();
+    expect(store.consumeTicket(bound.state, "browser-two")).toBeUndefined();
+    expect(store.consumeTicket(null, "browser-one")).toBeUndefined();
+    expect(store.consumeTicket("never-issued", "browser-one")).toBeUndefined();
   });
 
   test("sessions expire past their TTL; get() evicts, sweep() evicts without a reader", () => {
@@ -200,6 +230,10 @@ describe("buildToolAuditEvent (§8.1)", () => {
     expect(event.grant_id).toBe(token.grantId);
     expect(event.jti).toBe(token.jti);
     expect(event.payload).toEqual({ scope: ["tools:read"], aud: token.aud, required_scopes: ["tools:read"] });
+    expect(JSON.parse(JSON.stringify({ tenant: token.tid, org: token.org }))).toEqual({
+      tenant: "ten_00000000000000000000000001",
+      org: "org_00000000000000000000000001",
+    });
   });
 
   test("a denied call carries the reason; an undelegated token has no grant_id", () => {

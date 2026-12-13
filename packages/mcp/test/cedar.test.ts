@@ -1,10 +1,26 @@
+import { createRequire } from "node:module";
 import { describe, expect, test } from "bun:test";
 import { cedarToolPolicy, CedarToolPolicy } from "../src/cedar.ts";
+
+const require = createRequire(import.meta.url);
+const nativeAvailable = (() => {
+  try {
+    const core: unknown = require("@monaca/core");
+    return (
+      core !== null &&
+      typeof core === "object" &&
+      "Authorizer" in core &&
+      typeof core.Authorizer === "function"
+    );
+  } catch {
+    return false;
+  }
+})();
 
 /** A policy set that permits `list_notes` and refuses everything else, for the default-deny tests. */
 const LIST_ONLY = `permit(principal, action == Action::"list_notes", resource);`;
 
-describe("CedarToolPolicy: the engine decides per tool", () => {
+ describe.if(nativeAvailable)("CedarToolPolicy: the native canonical engine decides per tool", () => {
   test("a permitted tool is allowed", () => {
     const policy = cedarToolPolicy({ policies: LIST_ONLY });
     expect(policy.authorize({ tool: "list_notes", principal: { type: "Agent", id: "agt_1" } })).toBe("allow");
@@ -94,7 +110,7 @@ describe("CedarToolPolicy: the engine decides per tool", () => {
   });
 });
 
-describe("CedarToolPolicy: configuration failures are loud", () => {
+ describe.if(nativeAvailable)("CedarToolPolicy: configuration failures are loud", () => {
   // A policy set that does not parse must stop the deployment, not silently deny everything: the two
   // are indistinguishable from the outside, and only one of them is a mistake.
   test("an unparseable policy set throws at construction", () => {
@@ -146,7 +162,7 @@ describe("CedarToolPolicy: configuration failures are loud", () => {
   });
 });
 
-describe("CedarToolPolicy: two instances do not collide", () => {
+ describe.if(nativeAvailable)("CedarToolPolicy: two instances do not collide", () => {
   // The engine keys preparsed sets by id, so a shared constant id would make one authorizer answer
   // with another's policies — a security bug that would look like flaky behaviour.
   test("two policy sets with different rules answer independently", () => {

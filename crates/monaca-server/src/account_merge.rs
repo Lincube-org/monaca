@@ -18,7 +18,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::error::{ApiError, kinds};
-use crate::management::{authorize_admin, ts};
+use crate::management::{authorize_admin_family, ManagementAccess, ManagementFamily, ts};
 use crate::state::AppState;
 
 /// The body of `POST /v1/accounts/{account}/merge`.
@@ -35,7 +35,7 @@ pub async fn merge_account(
     Path(account): Path<String>,
     Json(body): Json<MergeAccountBody>,
 ) -> Result<Response, ApiError> {
-    let (tenant, admin) = authorize_admin(&state, &headers).await?;
+    let (tenant, admin) = authorize_admin_family(&state, &headers, ManagementAccess::Write, ManagementFamily::Accounts).await?;
     let survivor = AccountId::parse(&account)
         .map_err(|_| ApiError::problem(kinds::INVALID_REQUEST, "invalid survivor account id"))?;
     let absorbed = AccountId::parse(&body.absorbed)

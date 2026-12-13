@@ -18,7 +18,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::error::{ApiError, kinds};
-use crate::management::{AdminPrincipal, authorize_admin, authorize_admin_read, ts};
+use crate::management::{AdminPrincipal, authorize_admin_family, ManagementAccess, ManagementFamily, ts};
 use crate::state::AppState;
 
 /// The body of `POST /v1/workload-trust` (ADR-0009 §1).
@@ -66,7 +66,7 @@ pub async fn create_workload_trust(
     headers: HeaderMap,
     Json(body): Json<CreateWorkloadTrustBody>,
 ) -> Result<Response, ApiError> {
-    let (tenant, _admin) = authorize_admin(&state, &headers).await?;
+    let (tenant, _admin) = authorize_admin_family(&state, &headers, ManagementAccess::Write, ManagementFamily::WorkloadTrust).await?;
     let issuer = body.issuer.trim();
     // An absolute http(s) URL: the administrator chose it, and a local or in-cluster issuer is a
     // legitimate test and staging target. Production issuers are https by policy, not by this check.
@@ -173,7 +173,7 @@ pub async fn delete_workload_trust(
     headers: HeaderMap,
     Path(raw_id): Path<String>,
 ) -> Result<StatusCode, ApiError> {
-    let (tenant, admin) = authorize_admin(&state, &headers).await?;
+    let (tenant, admin) = authorize_admin_family(&state, &headers, ManagementAccess::Write, ManagementFamily::WorkloadTrust).await?;
     let id = Uuid::parse_str(&raw_id)
         .map_err(|_| ApiError::problem(kinds::NOT_FOUND, "no such trust relationship"))?;
     if !state.store.delete_workload_trust(&tenant, id).await? {
@@ -194,7 +194,7 @@ pub async fn list_workload_trust(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
 ) -> Result<Json<Value>, ApiError> {
-    let (tenant, _) = authorize_admin_read(&state, &headers).await?;
+    let (tenant, _) = authorize_admin_family(&state, &headers, ManagementAccess::Read, ManagementFamily::WorkloadTrust).await?;
     let rows = state.store.workload_trusts(&tenant).await?;
     Ok(Json(json!({
         "items": rows.iter().map(trust_json).collect::<Vec<_>>(),

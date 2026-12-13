@@ -32,8 +32,8 @@
 export interface RevocationEvent {
   /** Monotonic `seq`; the reconnect cursor. */
   seq: number;
-  /** `grant` revokes every token minted from that grant; `token` revokes one `jti`. */
-  kind: "grant" | "token";
+  /** `grant` revokes every token minted from that grant; `token` revokes one `jti`; `agent` revokes an actor chain. */
+  kind: "grant" | "token" | "agent";
   /** A typed `grt_…` id for `grant`, a bare UUID for `token`. */
   id: string;
   /** RFC 3339. Past this instant the entry no longer applies to anything. */
@@ -42,10 +42,18 @@ export interface RevocationEvent {
   revoked_at?: string;
 }
 
+/** Actor chain carried by a delegated access token. */
+export interface RevocationActor {
+  readonly sub: string;
+  readonly act?: RevocationActor;
+}
+
 /** What the guard asks the set about one token. */
 export interface RevocationQuery {
   /** The token's `grant_id` claim, when it has one. */
   grantId?: string;
+  /** The token's actor chain; agent revocations match any link. */
+  act?: RevocationActor;
   /** The token's `jti`. */
   jti: string;
 }
@@ -73,7 +81,7 @@ export function parseRevocationEvent(data: string): RevocationEvent | undefined 
   const id = record.id;
   const expiresAt = record.expires_at;
   if (typeof seq !== "number" || !Number.isFinite(seq)) return undefined;
-  if (kind !== "grant" && kind !== "token") return undefined;
+  if (kind !== "grant" && kind !== "token" && kind !== "agent") return undefined;
   if (typeof id !== "string" || id === "") return undefined;
   if (typeof expiresAt !== "string" || expiresAt === "") return undefined;
   const revokedAt = record.revoked_at;
@@ -112,6 +120,8 @@ export interface RevocationLogOptions {
 export class RevocationLog implements RevocationLookup {
   /** `grt_…` → expiry in epoch ms. */
   private readonly grants = new Map<string, number>();
+  /** `agt_…` → expiry in epoch ms. */
+  private readonly agents = new Map<string, number>();
   /** `jti` → expiry in epoch ms. */
   private readonly tokens = new Map<string, number>();
   private lastSeq = 0;
@@ -147,6 +157,7 @@ export class RevocationLog implements RevocationLookup {
     if (event.seq > this.lastSeq) this.lastSeq = event.seq;
     if (expires <= this.clock()) return;
     if (event.kind === "grant") this.grants.set(event.id, expires);
+    else if (event.kind === "agent") this.agents.set(event.id, expires);
     else this.tokens.set(event.id, expires);
   }
 
@@ -166,9 +177,17 @@ export class RevocationLog implements RevocationLookup {
     const now = this.clock();
     const jtiExpiry = this.tokens.get(query.jti);
     if (jtiExpiry !== undefined && jtiExpiry > now) return true;
-    if (query.grantId === undefined) return false;
-    const grantExpiry = this.grants.get(query.grantId);
-    return grantExpiry !== undefined && grantExpiry > now;
+    if (query.grantId !== undefined) {
+      const grantExpiry = this.grants.get(query.grantId);
+      if (grantExpiry !== undefined && grantExpiry > now) return true;
+    }
+    let actor = query.act;
+    while (actor !== undefined) {
+      const agentExpiry = this.agents.get(actor.sub);
+      if (agentExpiry !== undefined && agentExpiry > now) return true;
+      actor = actor.act;
+    }
+    return false;
   }
 
   /**
@@ -184,6 +203,12 @@ export class RevocationLog implements RevocationLookup {
     for (const [grantId, expires] of this.grants) {
       if (expires <= cutoff) {
         this.grants.delete(grantId);
+        removed += 1;
+      }
+    }
+    for (const [agent, expires] of this.agents) {
+      if (expires <= cutoff) {
+        this.agents.delete(agent);
         removed += 1;
       }
     }

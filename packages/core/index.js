@@ -118,5 +118,6 @@ module.exports = chosen;
 // each export; a bare `module.exports = chosen` is opaque to it.
 module.exports.Verifier = chosen.Verifier;
 module.exports.scopeSatisfies = chosen.scopeSatisfies;
+module.exports.Authorizer = chosen.Authorizer;
 module.exports.version = chosen.version;
 module.exports.isWasm = chosen.isWasm;

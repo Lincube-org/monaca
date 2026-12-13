@@ -15,7 +15,7 @@
 
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
-import type { Module, ModuleMigration } from "../packages/kernel/src/module.ts";
+import type { ModuleManifest, ModuleMigration } from "../packages/kernel/src/module.ts";
 
 const ROOT = resolve(import.meta.dir, "..");
 const OUT = resolve(ROOT, "spec/modules.json");
@@ -38,7 +38,7 @@ interface Manifest {
 }
 
 interface LoadedRegistry {
-  readonly modules: readonly Module[];
+  readonly modules: readonly ModuleManifest[];
   readonly moduleTablePrefix: (name: string) => string;
 }
 
@@ -59,7 +59,7 @@ function migration(entry: ModuleMigration): ManifestMigration {
   };
 }
 
-function build(modules: readonly Module[], tablePrefix: (name: string) => string): Manifest {
+function build(modules: readonly ModuleManifest[], tablePrefix: (name: string) => string): Manifest {
   return {
     modules: [...modules]
       .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))

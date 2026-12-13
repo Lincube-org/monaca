@@ -29,7 +29,7 @@ use time::{Duration, format_description::well_known::Rfc3339};
 use uuid::Uuid;
 
 use crate::error::{ApiError, kinds};
-use crate::management::{authorize_admin, authorize_admin_read};
+use crate::management::{authorize_admin_family, ManagementAccess, ManagementFamily};
 use crate::orgs::normalise_domain;
 use crate::social::{check_connector_id, exchange_code, found};
 use crate::state::AppState;
@@ -72,7 +72,7 @@ pub async fn create_sso_connector(
     headers: HeaderMap,
     Json(body): Json<CreateSsoConnectorBody>,
 ) -> Result<Response, ApiError> {
-    let (tenant, admin) = authorize_admin(&state, &headers).await?;
+    let (tenant, admin) = authorize_admin_family(&state, &headers, ManagementAccess::Write, ManagementFamily::Connectors).await?;
     let connector_id = check_connector_id(&body.connector_id)?;
     let display_name = body.display_name.trim();
     if display_name.is_empty() {
@@ -171,7 +171,7 @@ pub async fn list_sso_connectors(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
 ) -> Result<Json<Value>, ApiError> {
-    let (tenant, _) = authorize_admin_read(&state, &headers).await?;
+    let (tenant, _) = authorize_admin_family(&state, &headers, ManagementAccess::Read, ManagementFamily::Connectors).await?;
     let rows = state.store.sso_connectors(&tenant).await?;
     let items: Vec<Value> = rows.iter().map(sso_connector_json).collect();
     Ok(Json(json!({ "items": items, "next": null })))
@@ -183,7 +183,7 @@ pub async fn delete_sso_connector(
     Path(connector_id): Path<String>,
     headers: HeaderMap,
 ) -> Result<StatusCode, ApiError> {
-    let (tenant, admin) = authorize_admin(&state, &headers).await?;
+    let (tenant, admin) = authorize_admin_family(&state, &headers, ManagementAccess::Write, ManagementFamily::Connectors).await?;
     if !state
         .store
         .delete_sso_connector(&tenant, &connector_id)

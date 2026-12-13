@@ -22,6 +22,7 @@ use sha2::{Digest, Sha256};
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
+use crate::outbound;
 use crate::state::AppState;
 
 type HmacSha256 = Hmac<Sha256>;
@@ -410,8 +411,8 @@ async fn aliyun_sms(
         access_key_secret,
     );
 
-    let mut request = state
-        .http
+    let client = guarded_client(state, url.as_str()).await?;
+    let mut request = client
         .post(url.as_str())
         .header(
             reqwest::header::CONTENT_TYPE,
@@ -479,8 +480,8 @@ async fn aliyun_dm(
         access_key_secret,
     );
 
-    let mut request = state
-        .http
+    let client = guarded_client(state, url.as_str()).await?;
+    let mut request = client
         .post(url.as_str())
         .header(
             reqwest::header::CONTENT_TYPE,
@@ -496,6 +497,15 @@ async fn aliyun_dm(
     send_aliyun(request, connector, "SingleSendMail").await
 }
 
+/// Resolve and pin a China provider endpoint with redirects disabled.
+async fn guarded_client(state: &AppState, url: &str) -> Result<reqwest::Client, String> {
+    let guarded = outbound::guard(url, 443, state.config.allow_private_outbound)
+        .await
+        .map_err(|refusal| format!("outbound endpoint refused: {}", refusal.detail()))?;
+    outbound::client(&guarded, std::time::Duration::from_secs(10))
+        .map_err(|_| "could not configure guarded outbound client".to_owned())
+}
+
 async fn send_aliyun(
     request: reqwest::RequestBuilder,
     connector: &DeliveryConnectorRow,
@@ -505,14 +515,11 @@ async fn send_aliyun(
         .timeout(std::time::Duration::from_secs(10))
         .send()
         .await
-        .map_err(|err| format!("{action} request failed: {err}"))?;
+        .map_err(|_| format!("{action} request failed"))?;
     let status = response.status();
     let text = response.text().await.unwrap_or_default();
     if !status.is_success() {
-        return Err(format!(
-            "{action} answered {status} for connector {}: {text}",
-            connector.channel
-        ));
+        return Err(format!("{action} answered {status}"));
     }
     // Aliyun answers 200 with a `Code` that is not `OK` for some rejections.
     if let Ok(document) = serde_json::from_str::<Value>(&text)
@@ -614,8 +621,8 @@ async fn send_tencent(
 
     // No `mut`: `timeout` consumes the builder, so nothing is reassigned. The two sibling senders
     // above do need it — they fold extra headers back into the builder in a loop.
-    let request = state
-        .http
+    let client = guarded_client(state, url.as_str()).await?;
+    let request = client
         .post(url.as_str())
         .header(
             reqwest::header::CONTENT_TYPE,
@@ -630,14 +637,11 @@ async fn send_tencent(
         .timeout(std::time::Duration::from_secs(10))
         .send()
         .await
-        .map_err(|err| format!("{action} request failed: {err}"))?;
+        .map_err(|_| format!("{action} request failed"))?;
     let status = response.status();
     let text = response.text().await.unwrap_or_default();
     if !status.is_success() {
-        return Err(format!(
-            "{action} answered {status} for connector {}: {text}",
-            connector.channel
-        ));
+        return Err(format!("{action} answered {status}"));
     }
     if let Ok(document) = serde_json::from_str::<Value>(&text)
         && let Some(error) = document

@@ -133,7 +133,7 @@ pub async fn fetch(url: &str) -> Result<ClientMetadata, Refusal> {
     let client = crate::outbound::client(&guarded, std::time::Duration::from_secs(5))
         .map_err(|_| Refusal::Malformed)?;
     let response = client
-        .get(url)
+        .get(guarded.url.clone())
         .send()
         .await
         .map_err(|_| Refusal::Malformed)?;

@@ -11,8 +11,7 @@
 use std::sync::Arc;
 
 use monaca_audit::{AuditActor, AuditActorType, AuditDecision, AuditEvent, AuditSubject};
-use monaca_crypto::hash_password;
-use monaca_types::{AccountId, EventId, OrgId, TypedId};
+use monaca_types::{EventId, TypedId};
 use serde_json::json;
 
 use crate::cli::{TenantArgs, TenantCommand, TenantCreateArgs, TenantDemoteArgs, TenantStateArgs};
@@ -84,105 +83,10 @@ async fn create(args: TenantCreateArgs) -> anyhow::Result<()> {
         );
     }
 
-    let cluster_id = crate::bootstrap::ensure_local_cluster(&state).await?;
-    let tenant = store
-        .provision_tenant(&args.slug, &state.config.public_base_url, cluster_id)
+    let cluster_id = store.cluster_id_by_name("local").await?;
+    let (tenant, job) = store
+        .enqueue_tenant_provisioning(&args.slug, &state.config.public_base_url, cluster_id)
         .await?;
-
-    let org = match store
-        .orgs(&tenant)
-        .await?
-        .into_iter()
-        .find(|org| org.slug == "acme")
-    {
-        Some(org) => org,
-        None => {
-            store
-                .provision_org(&tenant, "acme", OrgId::new(), true)
-                .await?
-        }
-    };
-
-    let (account, _created) = match store.account_by_email(&tenant, &args.admin_email).await? {
-        Some((account, _)) => (account, false),
-        None => {
-            let phc = hash_password(args.admin_password.clone(), state.argon).await?;
-            let account = store
-                .create_account(
-                    &tenant,
-                    AccountId::new(),
-                    &args.admin_email,
-                    "Tenant Admin",
-                    Some(&phc),
-                    true,
-                    None,
-                    None,
-                    None,
-                )
-                .await?;
-            (account, true)
-        }
-    };
-
-    let ctx = org.ctx(&tenant);
-    let mut tx = store.begin_org(&ctx).await?;
-    store
-        .org_member_add(&mut *tx, account.account_id(), "owner")
-        .await?;
-    tx.commit().await?;
-
-    let admin_phc = hash_password(args.admin_client_secret.clone(), state.argon).await?;
-    store
-        .create_client(
-            &tenant,
-            &args.admin_client_id,
-            "Tenant Admin",
-            "confidential",
-            Some(&admin_phc),
-            "client_secret_basic",
-            None,
-            &["monaca:admin".into()],
-            &[],
-            &[],
-        )
-        .await?;
-
-    store
-        .create_client(
-            &tenant,
-            &args.login_client_id,
-            "Tenant Login",
-            "public",
-            None,
-            "none",
-            None,
-            &[
-                "openid".into(),
-                "profile".into(),
-                "email".into(),
-                "offline_access".into(),
-            ],
-            std::slice::from_ref(&args.login_redirect_uri),
-            std::slice::from_ref(&args.login_redirect_uri),
-        )
-        .await?;
-
-    state
-        .signing_key(&tenant)
-        .await
-        .map_err(|err| anyhow::anyhow!("provisioning the tenant signing key: {err}"))?;
-
-    if state.config.app_db_password.is_empty() {
-        tracing::warn!(
-            "MONACA_APP_DB_PASSWORD is empty; the new tenant has no app-role grants. Run bootstrap \
-             before serving it."
-        );
-    } else {
-        store
-            .provision_app_role(&state.config.app_db_user, &state.config.app_db_password)
-            .await?;
-    }
-
     println!(
         "{}",
         serde_json::to_string_pretty(&json!({
@@ -191,9 +95,13 @@ async fn create(args: TenantCreateArgs) -> anyhow::Result<()> {
                 "slug": tenant.slug,
                 "db_name": tenant.db_name,
                 "issuer": tenant.issuer,
-                "state": tenant.state,
+                "state": "provisioning",
             },
-            "org": org.slug,
+            "provisioning": {
+                "job_id": job.id,
+                "status": job.status,
+                "message": "DDL is pending a provisioner worker; tenant is not yet serving",
+            },
             "admin_email": args.admin_email,
             "admin_client_id": args.admin_client_id,
             "login_client_id": args.login_client_id,

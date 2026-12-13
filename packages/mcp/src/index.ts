@@ -27,6 +27,8 @@ export {
   cedarToolPolicy,
   CedarToolPolicy,
   type CedarToolPolicyOptions,
+  type PolicyEntity,
+  type PolicyRequest,
   type ToolPolicyAuthorizer,
   type ToolPolicyDecision,
   type ToolPolicyQuery,

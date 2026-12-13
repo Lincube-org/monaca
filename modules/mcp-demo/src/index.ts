@@ -128,11 +128,15 @@ async function handleMcpRequest(c: Context, ctx: ModuleContext): Promise<Respons
       return { content: [{ type: "text", text: "token has no tenant/org scope" }], isError: true };
     }
     try {
-      const notes = await ctx.db.run(scope, (tx) =>
-        tx.unsafe<{ id: string; title: string }[]>(
-          "SELECT id, title FROM mod_mcp_demo_notes ORDER BY created_at, id",
-        ),
-      );
+      if (ctx.db.request === undefined) throw new Error("structured module database unavailable");
+      const result = await ctx.db.request({
+        module: MCP_DEMO_MODULE_NAME,
+        scope,
+        operation: "select",
+        table: "mod_mcp_demo_notes",
+        columns: ["id", "title"],
+      });
+      const notes = result.rows;
       return { content: [{ type: "text", text: JSON.stringify({ notes }) }] };
     } catch (error) {
       ctx.logger.error("list_notes failed", {
@@ -154,12 +158,15 @@ async function handleMcpRequest(c: Context, ctx: ModuleContext): Promise<Respons
         return { content: [{ type: "text", text: "token has no tenant/org scope" }], isError: true };
       }
       try {
-        const rows = await ctx.db.run(scope, (tx) =>
-          tx.unsafe<{ id: string }[]>(
-            "DELETE FROM mod_mcp_demo_notes WHERE id = $1::uuid RETURNING id",
-            [id],
-          ),
-        );
+        if (ctx.db.request === undefined) throw new Error("structured module database unavailable");
+        const result = await ctx.db.request({
+          module: MCP_DEMO_MODULE_NAME,
+          scope,
+          operation: "delete",
+          table: "mod_mcp_demo_notes",
+          filters: { id },
+        });
+        const rows = result.rows;
         if (rows.length === 0) {
           return { content: [{ type: "text", text: `no such note: ${id}` }], isError: true };
         }

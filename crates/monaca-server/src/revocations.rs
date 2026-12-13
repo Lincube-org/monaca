@@ -67,7 +67,7 @@ pub struct StreamQuery {
 /// `GET /internal/tenants/{slug}/revocations` — R6-04.
 ///
 /// Returns `text/event-stream`. Each event is `event: revoke` with
-/// `data: {"seq":N,"kind":"grant","id":"grt_…","expires_at":"…"}` and `id: N`.
+/// data: {"seq":N,"kind":"grant|token|agent","id":"…","expires_at":"…"}` and `id: N`.
 pub async fn stream_revocations(
     _auth: InternalAuth,
     State(state): State<Arc<AppState>>,
@@ -126,6 +126,7 @@ pub async fn stream_revocations(
                     // The wire id is the typed string the rest of the system uses, so a verifier can
                     // match it against the `grant_id` claim without re-encoding a UUID.
                     "grant" => GrantId::from_uuid(row.target).to_typed_string(),
+                    "agent" => monaca_types::AgentId::from_uuid(row.target).to_typed_string(),
                     _ => row.target.to_string(),
                 };
                 let event = Event::default()

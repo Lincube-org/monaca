@@ -179,4 +179,37 @@ mod tests {
         let refusal = guard("file:///etc/passwd", 443, false).await.err();
         assert_eq!(refusal, Some(OutboundRefusal::NotHttp));
     }
+
+    #[tokio::test]
+    async fn guarded_client_does_not_follow_redirects() {
+        use tokio::io::AsyncWriteExt;
+
+        let listener = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
+            .await
+            .expect("bind local test server");
+        let address = listener.local_addr().expect("listener address");
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.expect("accept request");
+            stream
+                .write_all(
+                    b"HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:1/private\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                )
+                .await
+                .expect("write redirect");
+        });
+        let guarded = Guarded {
+            url: Url::parse(&format!("http://outbound-test.invalid:{}/", address.port()))
+                .expect("test URL"),
+            host: "outbound-test.invalid".to_owned(),
+            addresses: vec![address],
+        };
+        let response = client(&guarded, std::time::Duration::from_secs(2))
+            .expect("build pinned client")
+            .get(guarded.url.clone())
+            .send()
+            .await
+            .expect("receive redirect without following it");
+        assert_eq!(response.status(), reqwest::StatusCode::FOUND);
+        server.await.expect("server task");
+    }
 }

@@ -1,37 +1,17 @@
-/**
- * JWKS sync into the native verifier (contract §9: "JWKS sync"; §4.2: the native module does
- * no I/O — keys are pushed in by TypeScript and cache invalidation is TypeScript's job).
- *
- * The gateway pulls `GET /internal/tenants/{slug}/jwks` from the server (authenticated with
- * `X-Monaca-Internal-Secret`, §6.3), pushes the document into the native `Verifier` with
- * `setKeys`, and installs that verifier into the kernel's slot — but only after a successful
- * sync. Until then the slot holds a fail-closed "unavailable" verifier, so the MCP guard
- * answers 503 rather than letting anything through unverified.
- *
- * When the machine has no native binary (no `bun run fetch:native` yet), the loader throws
- * `MONACA_CORE_BINARY_MISSING` and the gateway stays fail-closed on purpose.
- */
+/** Tenant-scoped JWKS registry for the native verifier. */
 import type { Logger, VerifierSlot } from "@monaca/kernel";
 import type { VerifiedToken, VerifyExpectations } from "@monaca/mcp";
 
-/** The slice of `@monaca/core`'s `Verifier` the gateway uses (contract §4.2). */
 export interface CoreVerifier {
   setKeys(issuer: string, jwksJson: string): void;
   verifyAccessToken(token: string, expect: VerifyExpectations): VerifiedToken;
 }
+interface CoreModule { Verifier?: new (options?: { clockSkewSecs?: number }) => CoreVerifier; }
 
-/** Shape of the `@monaca/core` module the gateway dynamically imports. */
-interface CoreModule {
-  Verifier?: new (options?: { clockSkewSecs?: number }) => CoreVerifier;
-}
-
-/**
- * Loads the native binding, or returns `undefined` when it is absent. Any other failure
- * (a genuinely broken binary) is re-thrown: silently degrading would hide it.
- */
 export async function loadNativeVerifier(clockSkewSecs: number, logger: Logger): Promise<CoreVerifier | undefined> {
   let core: CoreModule;
   try {
+    // The native package is an optional platform binding and intentionally loads at runtime.
     core = (await import("@monaca/core")) as CoreModule;
   } catch (error) {
     const code = (error as { code?: unknown } | null)?.code;
@@ -48,73 +28,138 @@ export async function loadNativeVerifier(clockSkewSecs: number, logger: Logger):
   return new core.Verifier({ clockSkewSecs });
 }
 
+export interface ActiveTenant { readonly slug: string; readonly issuer: string; }
 export interface JwksSyncerOptions {
   readonly serverUrl: string;
-  readonly tenant: string;
   readonly internalSecret: string;
-  /** The tenant issuer the keys belong to, e.g. `http://localhost:8080/t/demo`. */
-  readonly issuer: string;
   readonly refreshSecs: number;
   readonly verifier: CoreVerifier;
   readonly slot: VerifierSlot;
   readonly logger: Logger;
+  readonly onTenantsChanged?: (tenants: readonly ActiveTenant[]) => void;
 }
-
 export interface JwksSyncer {
-  /** One sync attempt. Returns whether the slot now holds the native verifier. */
   syncOnce(): Promise<boolean>;
-  /** Starts the periodic refresh (idempotent). */
   start(): void;
   stop(): void;
+  readonly issuers: ReadonlySet<string>;
+}
+
+/** Selects a key set from the token issuer, but leaves signature/claim validation to native code. */
+class RegistryVerifier implements CoreVerifier {
+  private readonly known = new Set<string>();
+  constructor(private readonly native: CoreVerifier) {}
+  setKnownIssuers(issuers: Iterable<string>): void {
+    this.known.clear();
+    for (const issuer of issuers) this.known.add(issuer);
+  }
+  setKeys(issuer: string, jwksJson: string): void { this.native.setKeys(issuer, jwksJson); }
+  verifyAccessToken(token: string, expect: VerifyExpectations): VerifiedToken {
+    const issuer = readIssuer(token);
+    if (issuer === undefined || !this.known.has(issuer)) {
+      const error = new Error("token issuer is not an active tenant");
+      (error as { code?: string }).code = "MONACA_TOKEN_ISSUER_UNKNOWN";
+      throw error;
+    }
+    return this.native.verifyAccessToken(token, { ...expect, issuer });
+  }
+}
+
+function readIssuer(token: string): string | undefined {
+  try {
+    const part = token.split(".")[1];
+    if (part === undefined) return undefined;
+    const value = JSON.parse(new TextDecoder().decode(base64UrlDecode(part))) as { iss?: unknown };
+    return typeof value.iss === "string" && value.iss !== "" ? value.iss : undefined;
+  } catch { return undefined; }
+}
+function base64UrlDecode(value: string): Uint8Array {
+  const padded = value.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((value.length + 3) % 4);
+  const binary = atob(padded);
+  return Uint8Array.from(binary, (char) => char.charCodeAt(0));
+}
+
+export function parseActiveTenants(value: unknown): ActiveTenant[] {
+  let rows: unknown;
+  if (Array.isArray(value)) rows = value;
+  else if (typeof value === "object" && value !== null && "tenants" in value) rows = value.tenants;
+  if (!Array.isArray(rows)) throw new Error("active tenant metadata is malformed");
+  return rows.map((row) => {
+    if (typeof row !== "object" || row === null) throw new Error("active tenant metadata is malformed");
+    const record = row as Record<string, unknown>;
+    const slug = record.slug;
+    const issuer = record.issuer;
+    if (typeof slug !== "string" || slug === "" || typeof issuer !== "string" || issuer === "") {
+      throw new Error("active tenant metadata is malformed");
+    }
+    return { slug, issuer };
+  });
 }
 
 export function createJwksSyncer(options: JwksSyncerOptions): JwksSyncer {
-  const { serverUrl, tenant, internalSecret, issuer, refreshSecs, verifier, slot, logger } = options;
+  const { serverUrl, internalSecret, refreshSecs, verifier, slot, logger, onTenantsChanged } = options;
+  const registry = new RegistryVerifier(verifier);
+  const statuses = new Map<string, { tenant: ActiveTenant; loaded: boolean }>();
   let installed = false;
   let timer: ReturnType<typeof setInterval> | undefined;
 
+  async function load(tenant: ActiveTenant): Promise<void> {
+    try {
+      const response = await fetch(`${serverUrl}/internal/tenants/${encodeURIComponent(tenant.slug)}/jwks`, {
+        headers: { accept: "application/json", "x-monaca-internal-secret": internalSecret },
+        signal: AbortSignal.timeout(10_000),
+      });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const body = await response.json() as { keys?: unknown };
+      verifier.setKeys(tenant.issuer, JSON.stringify(body.keys === undefined ? body : { keys: body.keys }));
+      statuses.set(tenant.issuer, { tenant, loaded: true });
+      logger.info("tenant jwks loaded", { issuer: tenant.issuer, keys: Array.isArray(body.keys) ? body.keys.length : 0 });
+    } catch (error) {
+      if (!statuses.get(tenant.issuer)?.loaded) statuses.set(tenant.issuer, { tenant, loaded: false });
+      logger.warn("jwks sync error", { issuer: tenant.issuer, error: error instanceof Error ? error.message : String(error) });
+    }
+  }
+
   async function syncOnce(): Promise<boolean> {
     try {
-      const response = await fetch(`${serverUrl}/internal/tenants/${encodeURIComponent(tenant)}/jwks`, {
+      const response = await fetch(`${serverUrl}/internal/tenants`, {
         headers: { accept: "application/json", "x-monaca-internal-secret": internalSecret },
         signal: AbortSignal.timeout(10_000),
       });
       if (!response.ok) {
-        logger.warn("jwks sync failed", { status: response.status });
+        logger.warn("active tenant metadata sync failed", { status: response.status });
         return installed;
       }
-      const jwksJson = await response.text();
-      verifier.setKeys(issuer, jwksJson);
-      if (!installed) {
-        slot.set(verifier);
-        installed = true;
-        logger.info("native verifier installed", { issuer, keys: countKeys(jwksJson) });
+      const tenants = parseActiveTenants(await response.json());
+      const active = new Set(tenants.map((tenant) => tenant.issuer));
+      for (const [issuer] of statuses) {
+        if (!active.has(issuer)) {
+          verifier.setKeys(issuer, JSON.stringify({ keys: [] }));
+          statuses.delete(issuer);
+        }
       }
+      for (const tenant of tenants) await load(tenant);
+      registry.setKnownIssuers([...statuses].filter(([, status]) => status.loaded).map(([issuer]) => issuer));
+      if (!installed && [...statuses.values()].some((status) => status.loaded)) {
+        slot.set(registry);
+        installed = true;
+        logger.info("native verifier installed", { issuers: [...statuses.keys()] });
+      }
+      onTenantsChanged?.(tenants);
       return installed;
     } catch (error) {
-      // A failed refresh keeps the previously installed keys — they stay valid until rotation.
-      logger.warn("jwks sync error", { error: error instanceof Error ? error.message : String(error) });
+      logger.warn("active tenant metadata sync error", { error: error instanceof Error ? error.message : String(error) });
       return installed;
     }
   }
 
   return {
     syncOnce,
-    start(): void {
-      timer ??= setInterval(() => void syncOnce(), Math.max(1, refreshSecs) * 1000).unref();
-    },
+    get issuers(): ReadonlySet<string> { return new Set([...statuses].filter(([, status]) => status.loaded).map(([issuer]) => issuer)); },
+    start(): void { timer ??= setInterval(() => void syncOnce(), Math.max(1, refreshSecs) * 1000).unref(); },
     stop(): void {
       if (timer !== undefined) clearInterval(timer);
       timer = undefined;
     },
   };
-}
-
-function countKeys(jwksJson: string): number {
-  try {
-    const parsed = JSON.parse(jwksJson) as { keys?: unknown };
-    return Array.isArray(parsed.keys) ? parsed.keys.length : 0;
-  } catch {
-    return 0;
-  }
 }

@@ -431,6 +431,7 @@ async fn setup_db_env(
         control_url,
         admin_url,
         allow_control_db_user: true,
+        allow_admin_pool: true,
         ..monaca_store::StoreConfig::default()
     };
     let store = monaca_store::Store::connect(store_cfg)
