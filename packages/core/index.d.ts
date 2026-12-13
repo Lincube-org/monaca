@@ -9,6 +9,16 @@
  */
 export declare const __napiBindingTarget: 'native' | 'wasm32-wasi' | 'wasm32-wasip1'
 
+/**
+ * Canonical policy evaluator shared by Rust and TypeScript. Policies are parsed at construction;
+ * request and evaluation failures remain typed NAPI errors and never become an allow.
+ */
+export declare class Authorizer {
+  constructor(policies: string)
+  /** Evaluate a JSON-encoded canonical PolicyRequest. Returns exactly `allow` or `deny`. */
+  authorize(requestJson: string): string
+}
+
 /** In-process verifier. No I/O: keys are pushed in from TypeScript via `setKeys`. */
 export declare class Verifier {
   /** Build a verifier. `opts.clockSkewSecs` defaults to the contract's 60 seconds. */
