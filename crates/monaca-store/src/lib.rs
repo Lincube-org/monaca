@@ -626,6 +626,36 @@ impl Store {
     /// schema of at least one active tenant. A deployment that skipped the app-role provisioning
     /// therefore fails at startup rather than serving until the first request.
     pub async fn verify_tenant_pool_role(&self) -> Result<(), StoreError> {
+        let Some(app_url) = self.config.app_url.as_deref() else {
+            return if self.config.allow_control_db_user {
+                Ok(())
+            } else {
+                Err(StoreError::TenantPoolsNotConfigured)
+            };
+        };
+        let options = PgConnectOptions::from_str(app_url)
+            .map_err(|err| StoreError::TenantPoolRole(format!("the DSN is invalid: {err}")))?;
+        let user = options.get_username();
+        let attrs: Option<(bool, bool)> =
+            sqlx::query_as("SELECT rolsuper, rolinherit FROM pg_roles WHERE rolname = $1")
+                .bind(user)
+                .fetch_optional(&self.admin)
+                .await?;
+        let (superuser, inherit) = attrs.ok_or_else(|| {
+            StoreError::TenantPoolRole(format!(
+                "role `{user}` does not exist; MONACA_APP_DATABASE_URL must name a least-privilege login provisioned by bootstrap"
+            ))
+        })?;
+        if superuser {
+            return Err(StoreError::TenantPoolRole(format!(
+                "role `{user}` is a superuser; MONACA_APP_DATABASE_URL must name a least-privilege login, not the control or admin DSN"
+            )));
+        }
+        if inherit {
+            return Err(StoreError::TenantPoolRole(format!(
+                "role `{user}` inherits privileges; MONACA_APP_DATABASE_URL must be NOINHERIT so org grants only apply inside SET LOCAL ROLE"
+            )));
+        }
         if self.config.allow_control_db_user {
             return Ok(());
         }
