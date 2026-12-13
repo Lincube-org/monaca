@@ -294,7 +294,7 @@ impl Store {
         sqlx::query(q(statement)).execute(self.admin()).await?;
 
         let control: String = sqlx::query_scalar("SELECT current_database()")
-            .fetch_one(self.admin())
+            .fetch_one(self.control())
             .await?;
         for statement in [
             format!(
@@ -304,7 +304,7 @@ impl Store {
             format!("GRANT USAGE ON SCHEMA public TO {role}"),
             format!("GRANT SELECT (id, slug, db_name, state) ON public.tenants TO {role}"),
         ] {
-            sqlx::query(q(statement)).execute(self.admin()).await?;
+            sqlx::query(q(statement)).execute(self.control()).await?;
         }
 
         for tenant in self.tenants().await? {

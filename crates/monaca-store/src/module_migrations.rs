@@ -190,7 +190,7 @@ mod tests {
 
     #[test]
     fn the_committed_manifest_parses_and_validates() {
-        assert!(matches!(&*MANIFEST, Ok(_)), "{:?}", &*MANIFEST);
+        assert!(MANIFEST.is_ok(), "{:?}", &*MANIFEST);
     }
 
     #[test]
