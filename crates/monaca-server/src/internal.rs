@@ -12,7 +12,7 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use monaca_audit::AuditEvent;
 use monaca_store::topics;
-use monaca_types::{OrgId, TenantId};
+use monaca_types::{OrgId, TenantId, TypedId};
 use serde::Deserialize;
 use serde_json::{Value, json};
 

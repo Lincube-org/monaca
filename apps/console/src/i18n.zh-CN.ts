@@ -37,6 +37,7 @@ export const zhCN = {
     section: "租户",
     collapse: "收起侧边栏",
     expand: "展开侧边栏",
+    mcpServers: "MCP 服务器",
     more: "更多",
   },
   view: {

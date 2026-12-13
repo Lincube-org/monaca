@@ -259,7 +259,9 @@ async fn forward(
     if matches!(&payload, Value::Array(items) if items.iter().any(|item| !item.is_object())) {
         return Err(ApiError::problem(kinds::INVALID_REQUEST, "the JSON-RPC batch contains an invalid item"));
     }
-    let evaluated = normalize_tool_calls(&payload, &server.tool_scopes)
+    let empty_scopes = serde_json::Map::new();
+    let tool_scopes = server.tool_scopes.as_object().unwrap_or(&empty_scopes);
+    let evaluated = normalize_tool_calls(&payload, tool_scopes)
         .into_iter()
         .map(|mut call| {
             if call.denial.is_none() {
