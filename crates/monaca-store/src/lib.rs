@@ -430,7 +430,10 @@ impl Store {
             .database(&control_database);
         let app_control = pool_options(config.tenant_pool_size.max(2))
             .connect_with(app_options)
-            .await?;
+            .await
+            .map_err(|err| {
+                StoreError::Database(format!("MONACA_APP_DATABASE_URL login failed: {err}"))
+            })?;
         let mut config = config;
         let admin = if config.allow_admin_pool {
             pool_options(2).connect(&config.admin_url).await?
