@@ -7236,6 +7236,8 @@ export interface components {
             created_at: string;
             /** @description Application CSS, or `null`. */
             custom_css?: string | null;
+            /** @description OAuth grants enabled for the client. */
+            grant_types: string[];
             /** @description The `cli_…` row id. */
             id: string;
             /** @description Whether the consent screen is mandatory. */
@@ -7339,6 +7341,7 @@ export interface components {
              *     silently had none.
              */
             custom_css?: string | null;
+            grant_types?: string[] | null;
             /** @description A third-party application must show the consent screen. */
             is_third_party?: boolean;
             /** @description `public` (no secret, PKCE only) or `confidential` (`client_secret_basic`). */
@@ -7506,6 +7509,8 @@ export interface components {
             created_at: string;
             /** @description Application CSS, or `null`. */
             custom_css?: string | null;
+            /** @description OAuth grants enabled for the client. */
+            grant_types: string[];
             /** @description The `cli_…` row id. */
             id: string;
             /** @description Whether the consent screen is mandatory. */
@@ -8078,6 +8083,8 @@ export interface components {
             cors_allowed_origins?: string[] | null;
             /** @description Application CSS for the hosted page; an empty string clears it. */
             custom_css?: string | null;
+            /** @description Replacement OAuth grant types. */
+            grant_types?: string[] | null;
             /**
              * @description RFC 7517 key set for `private_key_jwt` and signed request objects (R1-07). An empty
              *     `{"keys":[]}` clears the registration; absent leaves it alone.

@@ -844,11 +844,11 @@ mod tests {
     }
 
     #[test]
-    fn tenant_migrations_are_sequential_through_96() {
+    fn tenant_migrations_are_sequential_through_97() {
         for (idx, (version, _, _)) in TENANT.iter().enumerate() {
             assert_eq!(*version, (idx + 1) as i64);
         }
-        assert_eq!(TENANT.last().map(|t| t.0), Some(96));
+        assert_eq!(TENANT.last().map(|t| t.0), Some(97));
         assert!(TENANT[90].2.contains("password_history"));
         assert!(TENANT[90].2.contains("password_must_change"));
         assert!(TENANT[91].2.contains("client_access_rules"));

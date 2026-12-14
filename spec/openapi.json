@@ -7087,6 +7087,7 @@
           "kind",
           "token_auth_method",
           "scopes",
+          "grant_types",
           "redirect_uris",
           "post_logout_redirect_uris",
           "cors_allowed_origins",
@@ -7122,6 +7123,13 @@
               "null"
             ],
             "description": "Application CSS, or `null`."
+          },
+          "grant_types": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "OAuth grants enabled for the client."
           },
           "id": {
             "type": "string",
@@ -7361,6 +7369,15 @@
               "null"
             ],
             "description": "Application CSS for the hosted page.\n\nSettable at creation, not only by a follow-up PATCH: an application that ships with its own\nlook is the normal case, and forcing two round trips meant a client created for its styling\nsilently had none."
+          },
+          "grant_types": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            }
           },
           "is_third_party": {
             "type": "boolean",
@@ -7755,6 +7772,7 @@
           "kind",
           "token_auth_method",
           "scopes",
+          "grant_types",
           "redirect_uris",
           "post_logout_redirect_uris",
           "cors_allowed_origins",
@@ -7797,6 +7815,13 @@
               "null"
             ],
             "description": "Application CSS, or `null`."
+          },
+          "grant_types": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "OAuth grants enabled for the client."
           },
           "id": {
             "type": "string",
@@ -9186,6 +9211,16 @@
               "null"
             ],
             "description": "Application CSS for the hosted page; an empty string clears it."
+          },
+          "grant_types": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "Replacement OAuth grant types."
           },
           "jwks": {
             "description": "RFC 7517 key set for `private_key_jwt` and signed request objects (R1-07). An empty\n`{\"keys\":[]}` clears the registration; absent leaves it alone."
