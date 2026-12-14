@@ -1,0 +1,27 @@
+[package]
+name = "monaca-provisioner"
+description = "Cluster-scoped tenant provisioning worker for Monaca."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "monaca-provisioner"
+path = "src/main.rs"
+
+[dependencies]
+monaca-store = { workspace = true }
+monaca-crypto = { workspace = true }
+monaca-types = { workspace = true }
+tokio = { workspace = true }
+anyhow = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+uuid = { workspace = true }
+
+[lints]
+workspace = true

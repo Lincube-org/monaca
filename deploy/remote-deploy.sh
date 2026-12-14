@@ -66,6 +66,47 @@ export MONACA_SERVER_IMAGE MONACA_GATEWAY_IMAGE
 target_env="$(env_value MONACA_ENV)"
 target_env="${target_env:-dev}"
 
+missing_runtime_secrets=""
+for name in \
+  MONACA_MODULE_SIGNING_KEY_MCP_DEMO \
+  MONACA_MODULE_PUBLIC_KEY_MCP_DEMO \
+  MONACA_GATEWAY_DB_PASSWORD \
+  MONACA_GATEWAY_SESSION_KEY
+do
+  if [ -z "$(env_value "$name")" ]; then
+    missing_runtime_secrets="$missing_runtime_secrets $name"
+  fi
+done
+if [ -n "$missing_runtime_secrets" ]; then
+  echo "remote-deploy: required gateway/module secrets are missing:$missing_runtime_secrets" >&2
+  echo "  Set them in .env; see deploy/README.md for key formats and setup." >&2
+  exit 1
+fi
+
+gateway_session_key="$(env_value MONACA_GATEWAY_SESSION_KEY)"
+case "$gateway_session_key" in
+  *[!0-9a-fA-F]*)
+    echo "remote-deploy: MONACA_GATEWAY_SESSION_KEY must be 64 hex characters (32 bytes)." >&2
+    exit 1
+    ;;
+esac
+if [ "${#gateway_session_key}" -ne 64 ]; then
+  echo "remote-deploy: MONACA_GATEWAY_SESSION_KEY must be 64 hex characters (32 bytes)." >&2
+  exit 1
+fi
+
+gateway_db_password="$(env_value MONACA_GATEWAY_DB_PASSWORD)"
+case "$gateway_db_password" in
+  *[!0-9a-fA-F]*)
+    echo "remote-deploy: MONACA_GATEWAY_DB_PASSWORD must be 64 hex characters (32 bytes)." >&2
+    exit 1
+    ;;
+esac
+if [ "${#gateway_db_password}" -ne 64 ]; then
+  echo "remote-deploy: MONACA_GATEWAY_DB_PASSWORD must be 64 hex characters (32 bytes)." >&2
+  exit 1
+fi
+
 # Fail here, not inside a container that has already rolled the version forward. The server
 # repeats these checks at startup (§2.2); doing them first keeps a bad deploy from touching the
 # database at all.
@@ -80,7 +121,8 @@ case "$target_env" in
       MONACA_BOOTSTRAP_ADMIN_CLIENT_SECRET \
       MONACA_CONSOLE_CLIENT_SECRET \
       MONACA_APP_DB_PASSWORD \
-      MONACA_MODULE_DB_PASSWORD
+      MONACA_MODULE_DB_PASSWORD \
+      MONACA_GATEWAY_DB_PASSWORD
     do
       if [ -z "$(env_value "$name")" ]; then
         missing="$missing $name"
@@ -114,7 +156,9 @@ case "$target_env" in
       "MONACA_BOOTSTRAP_ADMIN_CLIENT_SECRET=dev-admin-client-secret" \
       "MONACA_CONSOLE_CLIENT_SECRET=dev-console-client-secret" \
       "MONACA_APP_DB_PASSWORD=monaca_app_dev" \
-      "MONACA_MODULE_DB_PASSWORD=monaca_module_dev"
+      "MONACA_MODULE_DB_PASSWORD=monaca_module_dev" \
+      "MONACA_GATEWAY_DB_PASSWORD=monaca_gateway_dev" \
+      "MONACA_GATEWAY_SESSION_KEY=1111111111111111111111111111111111111111111111111111111111111111"
     do
       name="${pair%%=*}"
       dev_default="${pair#*=}"

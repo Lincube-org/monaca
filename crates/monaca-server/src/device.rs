@@ -89,6 +89,16 @@ pub async fn device_authorization(
         &state.config.token_endpoint(&tenant.slug),
     )
     .await?;
+    if !client
+        .grant_types
+        .iter()
+        .any(|grant| grant == monaca_oidc::GrantType::DeviceCode.as_str())
+    {
+        return Err(ApiError::token(
+            monaca_oidc::TokenErrorCode::UnauthorizedClient,
+            "this client is not registered for the device authorization grant",
+        ));
+    }
 
     let requested = form
         .scope

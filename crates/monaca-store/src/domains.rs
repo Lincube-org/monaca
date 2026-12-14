@@ -69,6 +69,8 @@ pub struct DomainRouteRow {
     pub tenant_slug: String,
     /// `tenants.short`.
     pub tenant_short: String,
+    /// Cluster that owns the tenant database.
+    pub tenant_cluster_id: Uuid,
     /// `mt_<short>`.
     pub tenant_db_name: String,
     /// The canonical issuer; custom hosts never change it.
@@ -84,6 +86,7 @@ impl DomainRouteRow {
             id: self.tenant_id,
             slug: self.tenant_slug.clone(),
             short: self.tenant_short.clone(),
+            cluster_id: self.tenant_cluster_id,
             db_name: self.tenant_db_name.clone(),
             issuer: self.tenant_issuer.clone(),
             state: self.tenant_state.clone(),
@@ -325,7 +328,7 @@ impl Store {
         Ok(sqlx::query_as::<_, DomainRouteRow>(
             "SELECT d.host, d.state AS domain_state,
                     t.id AS tenant_id, t.slug AS tenant_slug, t.short AS tenant_short,
-                    t.db_name AS tenant_db_name, t.issuer AS tenant_issuer,
+                    t.cluster_id AS tenant_cluster_id, t.db_name AS tenant_db_name, t.issuer AS tenant_issuer,
                     t.state AS tenant_state
              FROM tenant_domains d JOIN tenants t ON t.id = d.tenant_id
              WHERE d.state IN ('verified','active')

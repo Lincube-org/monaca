@@ -120,6 +120,7 @@ pub async fn run(state: &Arc<AppState>) -> anyhow::Result<()> {
                 // (§6.1 scope grants).
                 "tools:read".into(),
             ],
+             &["authorization_code".into(), "refresh_token".into()],
             &console_redirects,
             &console_redirects,
         )
@@ -136,6 +137,7 @@ pub async fn run(state: &Arc<AppState>) -> anyhow::Result<()> {
             "client_secret_basic",
             None,
             &["monaca:admin".into()],
+             &["client_credentials".into()],
             &[],
             &[],
         )
@@ -178,6 +180,12 @@ pub(crate) async fn ensure_local_cluster(state: &Arc<AppState>) -> anyhow::Resul
 
 /// Apply the control and tenant migration sets — `monaca-server migrate`.
 pub async fn migrate(store: &Store, config: &Config) -> anyhow::Result<()> {
+    if config.production && config.gateway_db_password.is_empty() {
+        anyhow::bail!(
+            "MONACA_GATEWAY_DB_PASSWORD is required for production migrations and role provisioning"
+        );
+    }
+
     let report = monaca_store::apply_control(store.control()).await?;
     tracing::info!(applied = ?report.applied, skipped = report.skipped, "control migrations");
 
@@ -237,6 +245,17 @@ pub async fn migrate(store: &Store, config: &Config) -> anyhow::Result<()> {
             .provision_module_role(&config.module_db_user, &config.module_db_password)
             .await?;
         tracing::info!(role = %config.module_db_user, "module data-plane role provisioned");
+    }
+
+    if config.gateway_db_password.is_empty() {
+        tracing::warn!(
+            "MONACA_GATEWAY_DB_PASSWORD is empty; gateway session role was not provisioned"
+        );
+    } else {
+        store
+            .provision_gateway_role(&config.gateway_db_user, &config.gateway_db_password)
+            .await?;
+        tracing::info!(role = %config.gateway_db_user, "gateway session role provisioned");
     }
     Ok(())
 }

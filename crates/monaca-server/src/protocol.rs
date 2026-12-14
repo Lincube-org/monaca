@@ -316,6 +316,17 @@ pub async fn authorize(
 
     // From here on every failure is a redirect: the redirect URI is known to be safe.
     let state_value = params.state.clone().unwrap_or_default();
+    if !client
+        .grant_types
+        .iter()
+        .any(|grant| grant == GrantType::AuthorizationCode.as_str())
+    {
+        return Ok(redirect_error(
+            redirect_uri,
+            "unauthorized_client",
+            &state_value,
+        ));
+    }
     let request = match params.validate() {
         Ok(request) => request,
         Err(err) => return Ok(redirect_error(redirect_uri, err.code(), &state_value)),
@@ -476,7 +487,12 @@ pub async fn authorize(
                             )
                             .await
                             .map_err(ApiError::Interaction)?;
-                        return Ok(found(&sign_in_location(&state, &tenant, &interaction)));
+                        return Ok(with_interaction_cookie(
+                            found(&sign_in_location(&state, &tenant, &interaction)),
+                            &tenant,
+                            &interaction,
+                            &state,
+                        ));
                     }
                 }
 
@@ -579,8 +595,8 @@ pub async fn authorize(
     let consent_required = request.requires_consent(client.is_third_party);
     let interaction = build_interaction(&state, &tenant, &client, &request, &org, consent_required);
     let location = sign_in_location(&state, &tenant, &interaction);
-    state.put_interaction(&tenant, interaction).await?;
-    Ok(found(&location))
+    state.put_interaction(&tenant, interaction.clone()).await?;
+    Ok(with_interaction_cookie(found(&location), &tenant, &interaction, &state))
 }
 
 /// Capture the authorize request as an interaction the auth-ui can resolve.
@@ -672,12 +688,15 @@ fn sign_in_location(state: &AppState, tenant: &TenantRow, interaction: &Interact
 pub async fn interaction_details(
     State(state): State<Arc<AppState>>,
     Path((tenant_slug, iid)): Path<(String, String)>,
+    headers: HeaderMap,
 ) -> Result<Json<Value>, ApiError> {
     let tenant = state.tenant(&tenant_slug).await?;
     let (interaction, signed_in) = state
         .peek_interaction_state(&tenant, &iid)
         .await
         .map_err(ApiError::Interaction)?;
+    let browser_bound = session::interaction_id(&headers).as_deref() == Some(iid.as_str());
+    let signed_in = signed_in.filter(|_| browser_bound);
     let pending = state
         .mfa_pending(&tenant, &iid)
         .await
@@ -702,28 +721,28 @@ pub async fn interaction_details(
         };
         body["consent_scopes"] = json!(scopes);
     }
-    body["mfa_required"] = json!(pending.is_some());
+    body["mfa_required"] = json!(browser_bound && pending.is_some());
     // R2: a reload must resume a forced password change, not fall back to the sign-in form.
     let password_change = state
         .password_change_pending(&tenant, &iid)
         .await
         .map_err(ApiError::Interaction)?;
-    body["password_change_required"] = json!(password_change.is_some());
+    body["password_change_required"] = json!(browser_bound && password_change.is_some());
     // A mandatory policy parks the flow on an enrollment step instead; the page needs to know
     // which of the two it is rendering.
     let enrollment = state
         .mfa_enrollment_pending(&tenant, &iid)
         .await
         .map_err(ApiError::Interaction)?;
-    body["mfa_enrollment_required"] = json!(enrollment.is_some());
+    body["mfa_enrollment_required"] = json!(browser_bound && enrollment.is_some());
     // A reload resumes the second-factor step, so the page needs to know which factor forms to offer
     // without asking the account endpoint (which the browser may not be signed in to yet).
     let factors = match pending {
-        Some(account_id) => {
+        Some(account_id) if browser_bound => {
             let tenant = state.tenant(&interaction.tenant).await?;
             mfa_factors(&state, &tenant, account_id).await?
         }
-        None => Vec::new(),
+        _ => Vec::new(),
     };
     body["mfa_factors"] = json!(factors);
     Ok(Json(body))
@@ -2331,6 +2350,7 @@ pub async fn sign_up(
     headers: HeaderMap,
     Json(body): Json<SignUpBody>,
 ) -> Result<Response, ApiError> {
+    require_interaction_cookie(&state, &headers, &iid)?;
     state
         .enforce_ip_rate_limit(client_ip.0, "interaction")
         .await?;
@@ -2445,6 +2465,7 @@ pub async fn sign_up_verify(
     headers: HeaderMap,
     Json(body): Json<SignUpVerifyBody>,
 ) -> Result<Response, ApiError> {
+    require_interaction_cookie(&state, &headers, &iid)?;
     let (interaction, tenant) = interaction_and_tenant(&state, &tenant_slug, &iid).await?;
     let experience = state.store.sign_in_experience(&tenant).await?;
     if !experience.sign_up_enabled {
@@ -2508,8 +2529,10 @@ pub async fn sign_in_code(
     State(state): State<Arc<AppState>>,
     Path((tenant_slug, iid)): Path<(String, String)>,
     client_ip: ClientIp,
+    headers: HeaderMap,
     Json(body): Json<EmailBody>,
 ) -> Result<Json<Value>, ApiError> {
+    require_interaction_cookie(&state, &headers, &iid)?;
     state
         .enforce_ip_rate_limit(client_ip.0, "interaction")
         .await?;
@@ -2548,6 +2571,7 @@ pub async fn sign_in_code_verify(
     headers: HeaderMap,
     Json(body): Json<CodeVerifyBody>,
 ) -> Result<Response, ApiError> {
+    require_interaction_cookie(&state, &headers, &iid)?;
     state
         .enforce_ip_rate_limit(client_ip.0, "interaction")
         .await?;
@@ -2590,8 +2614,10 @@ pub async fn sign_in_link(
     State(state): State<Arc<AppState>>,
     Path((tenant_slug, iid)): Path<(String, String)>,
     client_ip: ClientIp,
+    headers: HeaderMap,
     Json(body): Json<EmailBody>,
 ) -> Result<Json<Value>, ApiError> {
+    require_interaction_cookie(&state, &headers, &iid)?;
     state
         .enforce_ip_rate_limit(client_ip.0, "interaction")
         .await?;
@@ -2720,6 +2746,7 @@ pub async fn sign_in_link_verify(
     headers: HeaderMap,
     Query(query): Query<LinkTokenQuery>,
 ) -> Result<Response, ApiError> {
+    require_interaction_cookie(&state, &headers, &iid)?;
     // The token is checked before the interaction: a replay must answer 401 like any other dead
     // link, not disclose that the interaction was already consumed.
     let tenant = state.tenant(&tenant_slug).await?;
@@ -2796,8 +2823,10 @@ pub async fn sign_in_link_verify(
 pub async fn password_forgot(
     State(state): State<Arc<AppState>>,
     Path((tenant_slug, iid)): Path<(String, String)>,
+    headers: HeaderMap,
     Json(body): Json<EmailBody>,
 ) -> Result<Json<Value>, ApiError> {
+    require_interaction_cookie(&state, &headers, &iid)?;
     let (_interaction, tenant) = interaction_and_tenant(&state, &tenant_slug, &iid).await?;
     let experience = state.store.sign_in_experience(&tenant).await?;
     if !experience.password_sign_in_enabled {
@@ -2832,6 +2861,7 @@ pub async fn password_reset(
     headers: HeaderMap,
     Json(body): Json<PasswordResetBody>,
 ) -> Result<Response, ApiError> {
+    require_interaction_cookie(&state, &headers, &iid)?;
     let (interaction, tenant) = interaction_and_tenant(&state, &tenant_slug, &iid).await?;
     let experience = state.store.sign_in_experience(&tenant).await?;
     if !experience.password_sign_in_enabled {
@@ -2903,6 +2933,7 @@ pub async fn interaction_change_password(
     headers: HeaderMap,
     Json(body): Json<InteractionPasswordChangeBody>,
 ) -> Result<Response, ApiError> {
+    require_interaction_cookie(&state, &headers, &iid)?;
     let (interaction, tenant) = interaction_and_tenant(&state, &tenant_slug, &iid).await?;
     let conflict = || {
         ApiError::problem(
@@ -3052,6 +3083,7 @@ pub async fn mfa_verify(
     headers: HeaderMap,
     Json(body): Json<MfaVerifyBody>,
 ) -> Result<Response, ApiError> {
+    require_interaction_cookie(&state, &headers, &iid)?;
     state
         .enforce_ip_rate_limit(client_ip.0, "interaction")
         .await?;
@@ -3161,7 +3193,9 @@ pub struct MfaEnrollmentBody {
 pub async fn mfa_enroll_start(
     State(state): State<Arc<AppState>>,
     Path((tenant_slug, iid)): Path<(String, String)>,
+    headers: HeaderMap,
 ) -> Result<Json<Value>, ApiError> {
+    require_interaction_cookie(&state, &headers, &iid)?;
     let (_interaction, tenant) = interaction_and_tenant(&state, &tenant_slug, &iid).await?;
     let Some(account_id) = state
         .mfa_enrollment_pending(&tenant, &iid)
@@ -3221,6 +3255,7 @@ pub async fn mfa_enroll_verify(
     headers: HeaderMap,
     Json(body): Json<MfaEnrollmentBody>,
 ) -> Result<Response, ApiError> {
+    require_interaction_cookie(&state, &headers, &iid)?;
     let (interaction, tenant) = interaction_and_tenant(&state, &tenant_slug, &iid).await?;
     let Some(account_id) = state
         .mfa_enrollment_pending(&tenant, &iid)
@@ -3422,7 +3457,9 @@ async fn record_passkey_counter(
 pub async fn passkey_sign_in_options(
     State(state): State<Arc<AppState>>,
     Path((tenant_slug, iid)): Path<(String, String)>,
+    headers: HeaderMap,
 ) -> Result<Json<Value>, ApiError> {
+    require_interaction_cookie(&state, &headers, &iid)?;
     let (_, tenant) = passkey_sign_in_interaction(&state, &tenant_slug, &iid).await?;
     let rp = crate::passkey::relying_party(&state.config)?;
     let challenge = generate_challenge();
@@ -3553,7 +3590,9 @@ pub async fn passkey_sign_in_verify(
 pub async fn mfa_passkey_options(
     State(state): State<Arc<AppState>>,
     Path((tenant_slug, iid)): Path<(String, String)>,
+    headers: HeaderMap,
 ) -> Result<Json<Value>, ApiError> {
+    require_interaction_cookie(&state, &headers, &iid)?;
     let (_, tenant) = interaction_and_tenant(&state, &tenant_slug, &iid).await?;
     let Some(account_id) = state
         .mfa_pending(&tenant, &iid)
@@ -3606,6 +3645,7 @@ pub async fn mfa_passkey_verify(
     headers: HeaderMap,
     Json(body): Json<crate::passkey::CeremonyBody>,
 ) -> Result<Response, ApiError> {
+    require_interaction_cookie(&state, &headers, &iid)?;
     state
         .enforce_ip_rate_limit(client_ip.0, "interaction")
         .await?;
@@ -3745,6 +3785,25 @@ fn with_session_cookie(
     response
 }
 
+fn with_interaction_cookie(
+    mut response: Response,
+    tenant: &TenantRow,
+    interaction: &Interaction,
+    state: &AppState,
+) -> Response {
+    let ttl = state.config.interaction_ttl.as_secs();
+    let value = session::set_interaction_cookie(
+        &tenant.slug,
+        &interaction.interaction_id.to_string(),
+        ttl,
+        session::secure_origin(&state.config),
+    );
+    if let Ok(value) = HeaderValue::from_str(&value) {
+        response.headers_mut().append(header::SET_COOKIE, value);
+    }
+    response
+}
+
 /// The consent body.
 #[derive(Debug, Deserialize)]
 pub struct ConsentBody {
@@ -3760,12 +3819,44 @@ pub struct ConsentBody {
     pub allowed_scopes: Option<Vec<String>>,
 }
 
+/// Bind post-authentication interaction steps to the browser that started authorization.
+pub(crate) fn require_interaction_cookie(
+    state: &AppState,
+    headers: &HeaderMap,
+    iid: &str,
+) -> Result<(), ApiError> {
+    if !state.config.production {
+        return Ok(());
+    }
+    if session::interaction_id(headers).as_deref() != Some(iid) {
+        return Err(ApiError::problem(
+            kinds::UNAUTHORIZED,
+            "this interaction is bound to another browser",
+        ));
+    }
+
+    if let Some(origin) = headers.get(header::ORIGIN).and_then(|value| value.to_str().ok()) {
+        let expected_origin = reqwest::Url::parse(&state.config.auth_ui_url)
+            .ok()
+            .map(|url| url.origin().ascii_serialization());
+        if expected_origin.as_deref() != Some(origin) {
+            return Err(ApiError::problem(
+                kinds::UNAUTHORIZED,
+                "the interaction must be completed from the hosted sign-in origin",
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// `POST /t/{tenant}/interaction/{iid}/consent` — the second half of the login/consent challenge.
 pub async fn consent(
     State(state): State<Arc<AppState>>,
     Path((tenant_slug, iid)): Path<(String, String)>,
+    headers: HeaderMap,
     Json(body): Json<ConsentBody>,
 ) -> Result<Response, ApiError> {
+    require_interaction_cookie(&state, &headers, &iid)?;
     let tenant = state.tenant(&tenant_slug).await?;
     if body.decision != "allow" && body.decision != "deny" {
         return Err(ApiError::problem(
@@ -4143,7 +4234,9 @@ async fn issue_code(
 pub async fn abort(
     State(state): State<Arc<AppState>>,
     Path((tenant_slug, iid)): Path<(String, String)>,
+    headers: HeaderMap,
 ) -> Result<Json<Value>, ApiError> {
+    require_interaction_cookie(&state, &headers, &iid)?;
     let tenant = state.tenant(&tenant_slug).await?;
     let interaction = state
         .consume_interaction(&tenant, &iid)
@@ -4404,6 +4497,33 @@ pub async fn token(
         .await?
         .ok_or_else(|| ApiError::token(TokenErrorCode::InvalidClient, "unknown client"))?;
 
+    if !client.grant_types.iter().any(|grant| grant == request.grant_type.as_str()) {
+        return Err(ApiError::token(
+            TokenErrorCode::UnauthorizedClient,
+            "this client is not registered for the requested grant type",
+        ));
+    }
+
+    if client.client_id.starts_with("https://")
+        && request.grant_type != GrantType::AuthorizationCode
+        && request.grant_type != GrantType::RefreshToken
+    {
+        return Err(ApiError::token(
+            TokenErrorCode::UnauthorizedClient,
+            "client-metadata documents are limited to authorization_code and refresh_token",
+        ));
+    }
+    if matches!(
+        &request.grant_type,
+        GrantType::ClientCredentials | GrantType::TokenExchange
+    ) && (client.kind != "confidential" || client.token_auth_method == "none")
+    {
+        return Err(ApiError::token(
+            TokenErrorCode::UnauthorizedClient,
+            "this grant requires an authenticated confidential client",
+        ));
+    }
+
     // `client_secret_basic` carries the secret in the `Authorization` header, so anything sent in
     // the body is only a fallback for `client_secret_post`.
     let secret = basic
@@ -4544,6 +4664,14 @@ async fn authorization_code_grant(
         .account_by_id(&tenant, AccountId::from_uuid(row.account_id))
         .await?
         .ok_or_else(|| ApiError::token(TokenErrorCode::InvalidGrant, "account is gone"))?;
+    if account.state != "active" {
+        // The code has already been consumed; refusing here prevents hooks, signing and every
+        // token side effect for a disabled account.
+        return Err(ApiError::token(
+            TokenErrorCode::InvalidGrant,
+            "the account is disabled",
+        ));
+    }
     // `monaca:admin` is a full-management capability: the tenant-administrator flag grants it,
     // and so does any tenant role whose permissions name it. A request without either gets the
     // other scopes and no `monaca:admin` (RFC 6749 §3.3). The roles are read once and reused for
@@ -4678,7 +4806,12 @@ async fn authorization_code_grant(
         None
     };
 
-    let refresh_token = if row.scope.iter().any(|scope| scope == "offline_access") {
+    let refresh_token = if client
+        .grant_types
+        .iter()
+        .any(|grant| grant == GrantType::RefreshToken.as_str())
+        && row.scope.iter().any(|scope| scope == "offline_access")
+    {
         Some(
             issue_refresh(
                 Arc::clone(&state),
@@ -4754,6 +4887,12 @@ async fn device_code_grant(
                 "the user denied the authorization",
             ));
         }
+        DevicePoll::AccountDisabled => {
+            return Err(ApiError::token(
+                TokenErrorCode::InvalidGrant,
+                "the approving account is disabled",
+            ));
+        }
         DevicePoll::Expired => {
             return Err(ApiError::token(
                 TokenErrorCode::ExpiredToken,
@@ -4780,6 +4919,12 @@ async fn device_code_grant(
         .account_by_id(&tenant, AccountId::from_uuid(account_id))
         .await?
         .ok_or_else(|| ApiError::token(TokenErrorCode::InvalidGrant, "account is gone"))?;
+    if account.state != "active" {
+        return Err(ApiError::token(
+            TokenErrorCode::InvalidGrant,
+            "the approving account is disabled",
+        ));
+    }
     let org = state
         .store
         .org_by_id(&tenant, OrgId::from_uuid(org_id))
@@ -4879,7 +5024,12 @@ async fn device_code_grant(
         None
     };
 
-    let refresh_token = if row.scope.iter().any(|scope| scope == "offline_access") {
+    let refresh_token = if client
+        .grant_types
+        .iter()
+        .any(|grant| grant == GrantType::RefreshToken.as_str())
+        && row.scope.iter().any(|scope| scope == "offline_access")
+    {
         Some(
             issue_refresh(
                 Arc::clone(&state),
@@ -5028,22 +5178,28 @@ async fn refresh_grant(
         .or_else(|| dpop.as_ref().map(|proof| proof.jkt.clone()));
 
     let family = row.family_id.unwrap_or(row.id);
-    state.store.revoke_refresh_token(&tenant, row.id).await?;
-    let refresh_token = issue_refresh(
-        Arc::clone(&state),
+    let Some(refresh_token) = issue_rotated_refresh(
+        &state,
         tenant.clone(),
+        row.id,
         client.id,
         row.account_id,
         row.org_id,
-        scope.clone(),
+        &scope,
         row.resource.clone(),
-        Some(row.id),
         family,
         jkt.clone(),
         row.session_id,
         row.auth_time,
     )
-    .await?;
+    .await?
+    else {
+        state.store.revoke_refresh_family(&tenant, family).await?;
+        return Err(ApiError::token(
+            TokenErrorCode::InvalidGrant,
+            "refresh token was already used",
+        ));
+    };
 
     let org = state
         .store
@@ -5189,6 +5345,12 @@ async fn client_credentials_grant(
     _endpoint: &str,
     dpop: Option<DpopProof>,
 ) -> Result<Response, ApiError> {
+    if client.kind != "confidential" || client.token_auth_method == "none" {
+        return Err(ApiError::token(
+            TokenErrorCode::UnauthorizedClient,
+            "client_credentials requires an authenticated confidential client",
+        ));
+    }
     let requested = request.scope.clone().unwrap_or_default();
     if !requested.is_empty() && !scope_subset(&requested, &client.scopes) {
         return Err(ApiError::token(
@@ -5201,6 +5363,16 @@ async fn client_credentials_grant(
     } else {
         requested
     };
+    if scope
+        .iter()
+        .any(|scope| crate::clients::is_privileged_management_scope(scope))
+        && client.client_id != crate::management::MONACA_ADMIN_CLIENT_ID
+    {
+        return Err(ApiError::token(
+            TokenErrorCode::UnauthorizedClient,
+            "only the seeded automation client may request management scopes",
+        ));
+    }
 
     let org = state.org(&tenant, None).await?;
     // The management API's audience is the one every automation token needs; anything else must
@@ -5283,8 +5455,15 @@ async fn agent_token(
         )
     })?;
     let mut tx = state.store.begin_org(&org_ctx).await?;
+    let agent = state.store.agent(&mut *tx, agent_id).await?;
     let keys = state.store.agent_keys(&mut *tx, agent_id).await?;
     tx.rollback().await?;
+    if !agent.is_some_and(|agent| agent.state == "active") {
+        return Err(ApiError::token(
+            TokenErrorCode::InvalidClient,
+            "the agent is disabled",
+        ));
+    }
     let jwks: Vec<Value> = keys
         .iter()
         .filter(|key| key.revoked_at.is_none())
@@ -5419,6 +5598,24 @@ async fn workload_token(
     if !trust.enabled {
         return Err(invalid("this workload trust relationship is disabled"));
     }
+    // Resolve the owning org and check the agent before fetching or verifying the external
+    // assertion. A disabled machine identity must not consume any assertion work or reach signing.
+    let trusted_agent = AgentId::from_uuid(trust.agent_id);
+    let trusted_org = state
+        .store
+        .org_of_agent(&tenant, trusted_agent)
+        .await?
+        .ok_or_else(|| invalid("the agent this relationship names no longer exists"))?;
+    let mut trusted_tx = state.store.begin_org(&trusted_org.ctx(&tenant)).await?;
+    let trusted_active = state
+        .store
+        .agent(&mut *trusted_tx, trusted_agent)
+        .await?
+        .is_some_and(|agent| agent.state == "active");
+    trusted_tx.rollback().await?;
+    if !trusted_active {
+        return Err(invalid("the agent is disabled"));
+    }
 
     let keys = state
         .jwks_at(&trust.jwks_uri, false)
@@ -5482,8 +5679,14 @@ async fn mint_agent_token(
     let denied = |detail: &str| ApiError::token(TokenErrorCode::InvalidScope, detail.to_owned());
 
     let mut tx = state.store.begin_org(&org_ctx).await?;
+    let agent = state.store.agent(&mut *tx, agent_id).await?;
     let grant = state.store.grant(&mut *tx, grant_id).await?;
-    tx.rollback().await?;
+    if !agent.is_some_and(|agent| agent.state == "active") {
+        return Err(ApiError::token(
+            TokenErrorCode::InvalidClient,
+            "the agent is disabled",
+        ));
+    }
     let grant = grant.ok_or_else(|| denied("grant does not exist"))?;
 
     if grant.agent_id != agent_id.uuid() {
@@ -5569,7 +5772,11 @@ async fn mint_agent_token(
     // A token whose issuance the audit chain does not record must not be handed out. The MCP
     // guard already fails closed on a missing audit row; token minting has to use the same rule,
     // or the forensic chain can be told a token exists while having no record of its creation.
-    state.audit_org(&org_ctx, &event).await?;
+    state
+        .store
+        .audit_append(&mut *tx, &org_ctx.schema_name, &event)
+        .await?;
+    tx.commit().await?;
 
     Ok(Json(json!({
         "access_token": access_token,
@@ -5643,6 +5850,26 @@ async fn token_exchange_grant(
     request: TokenRequest,
     caller_id: String,
 ) -> Result<Response, ApiError> {
+    if let Ok(agent_id) = AgentId::parse(&caller_id) {
+        let org = state
+            .store
+            .org_of_agent(&tenant, agent_id)
+            .await?
+            .ok_or_else(|| ApiError::token(TokenErrorCode::InvalidClient, "unknown agent"))?;
+        let mut tx = state.store.begin_org(&org.ctx(&tenant)).await?;
+        let active = state
+            .store
+            .agent(&mut *tx, agent_id)
+            .await?
+            .is_some_and(|agent| agent.state == "active");
+        tx.rollback().await?;
+        if !active {
+            return Err(ApiError::token(
+                TokenErrorCode::InvalidClient,
+                "the agent is disabled",
+            ));
+        }
+    }
     let raw = request.subject_token.as_deref().ok_or_else(|| {
         ApiError::token(TokenErrorCode::InvalidRequest, "subject_token is required")
     })?;
@@ -6153,6 +6380,50 @@ async fn issue_refresh(
         )
         .await?;
     Ok(token)
+}
+
+async fn issue_rotated_refresh(
+    state: &Arc<AppState>,
+    tenant: TenantRow,
+    current_id: Uuid,
+    client_row_id: Uuid,
+    account_id: Uuid,
+    org_id: Uuid,
+    scope: &[String],
+    resource: Option<String>,
+    family_id: Uuid,
+    dpop_jkt: Option<String>,
+    session_id: Option<Uuid>,
+    auth_time: OffsetDateTime,
+) -> Result<Option<String>, ApiError> {
+    let token = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
+    let hash = sha256_hex(&token);
+    let refresh_ttl_secs = (state
+        .store
+        .sign_in_experience(&tenant)
+        .await?
+        .refresh_token_ttl_secs
+        .max(60) as u64)
+        .min(state.config.refresh_token_ttl.as_secs());
+    let consumed = state
+        .store
+        .rotate_refresh_token(
+            &tenant,
+            current_id,
+            &hash,
+            client_row_id,
+            account_id,
+            org_id,
+            scope,
+            resource.as_deref(),
+            family_id,
+            dpop_jkt.as_deref(),
+            session_id,
+            auth_time,
+            state.now() + Duration::seconds(refresh_ttl_secs as i64),
+        )
+        .await?;
+    Ok(consumed.then_some(token))
 }
 
 /// Extract an unverified client/agent id (`sub`, falling back to `iss`) from a JWT client

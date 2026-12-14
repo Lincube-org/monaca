@@ -214,11 +214,16 @@ pub async fn register(
         .await
         .map_err(|_| DcrError::server_error())?;
     if state.config.production || policy.require_initial_access_token {
-        let (admin_tenant, _) = crate::management::authorize_admin_read(&state, &headers)
-            .await
-            .map_err(|_| {
-                DcrError::invalid_client("production registration requires an initial access token")
-            })?;
+        let (admin_tenant, _) = crate::management::authorize_admin_family(
+            &state,
+            &headers,
+            crate::management::ManagementAccess::Read,
+            crate::management::ManagementFamily::Clients,
+        )
+        .await
+        .map_err(|_| {
+            DcrError::invalid_client("production registration requires an initial access token")
+        })?;
         if admin_tenant.id != tenant.id {
             return Err(DcrError::invalid_client(
                 "the initial access token belongs to another tenant",
@@ -248,6 +253,7 @@ pub async fn register(
             secret_phc.as_deref(),
             validated.token_auth_method,
             &validated.scopes,
+            &validated.grant_types,
             &validated.redirect_uris,
             &validated.post_logout_redirect_uris,
             &[],
@@ -426,7 +432,10 @@ fn validate(body: &RegisterRequest) -> Result<ValidatedRegistration, DcrError> {
         .split_whitespace()
         .map(str::to_owned)
         .collect();
-    if scopes.iter().any(|scope| scope == "monaca:admin") {
+    if scopes
+        .iter()
+        .any(|scope| crate::clients::is_privileged_management_scope(scope))
+    {
         return Err(DcrError::invalid_client_metadata(
             "monaca:admin cannot be granted through self-service registration",
         ));
@@ -577,8 +586,10 @@ mod tests {
 
     #[test]
     fn privileged_scope_is_refused() {
-        let mut body = valid_body();
-        body.scope = Some("openid monaca:admin".into());
-        assert!(validate(&body).is_err());
+        for scope in ["openid monaca:admin", "openid monaca:admin:clients"] {
+            let mut body = valid_body();
+            body.scope = Some(scope.into());
+            assert!(validate(&body).is_err());
+        }
     }
 }

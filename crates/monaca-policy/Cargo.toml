@@ -10,6 +10,8 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
 thiserror = { workspace = true }
 # Optional, so the M0 surface keeps building without Cedar's dependency tree. Enabling the
 # `cedar` feature is what pulls it in.

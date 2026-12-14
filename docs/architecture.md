@@ -1,9 +1,8 @@
-<!-- 本文档是 monaca 已批准的 M0–M4 架构计划（approved architecture），逐字复制自 approved plan，仅在顶部增加本说明行。 -->
+<!-- 本文档保留 monaca 最初批准的 M0–M4 架构计划。它记录目标与历史方案，不是当前实现清单。 -->
 
 # Monaca — 面向 AI Agent 时代的全栈 IAM：架构与首期计划（已批准：M0–M4）
 
-> 状态：**已批准（approved）**。本文档是 monaca 的架构权威来源（authoritative plan），覆盖里程碑 **M0–M4**。
-> 逐字复制自已批准的架构计划，不在此处修改内容；如需变更请走 docs/adr/ 并同步更新本文档。
+> 状态：**历史批准的计划**。本文档记录最初 M0–M4 方案，其中“空仓库”“无 remote”以及部分未实现内容不再反映当前代码。当前已实现边界以 [README](../README.md)、[ADR-0001](adr/0001-rust-bun-security-boundary.md)、[ADR-0019](adr/0019-one-product-three-surfaces.md) 和 [requirements](requirements.md) 为准。新架构决策仍通过 `docs/adr/` 记录。
 
 ---
 

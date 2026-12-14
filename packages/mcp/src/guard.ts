@@ -78,6 +78,8 @@ export interface ResourceGuardOptions {
    * rather than a silently-permissive default.
    */
   readonly toolPolicies?: ToolPolicyAuthorizer;
+  /** Reject requests containing more than this many tool calls before forwarding. */
+  readonly maxToolCalls?: number;
 }
 
 /** `MONACA_VERIFIER_UNAVAILABLE` says nothing about the token; everything else is a rejection. */
@@ -104,6 +106,7 @@ interface ToolCall {
   readonly id: unknown;
   /** `undefined` when `params.name` is missing or not a string — treated as an unknown tool. */
   readonly name: string | undefined;
+  readonly arguments: unknown;
 }
 
 /** Collects every `tools/call` from a single message or a batch (MCP batches are legacy but legal). */
@@ -114,7 +117,7 @@ export function findToolCalls(body: unknown): ToolCall[] {
     if (!isRecord(message) || message.method !== "tools/call") continue;
     const params = isRecord(message.params) ? message.params : undefined;
     const name = params?.name;
-    calls.push({ id: message.id, name: typeof name === "string" ? name : undefined });
+    calls.push({ id: message.id, name: typeof name === "string" ? name : undefined, arguments: params?.arguments });
   }
   return calls;
 }
@@ -193,7 +196,11 @@ export function resourceGuard(options: ResourceGuardOptions): MiddlewareHandler 
     // before the scope checks so a revoked token cannot even learn which scopes it would have needed.
     if (options.revocations !== undefined) {
       const revoked = options.revocations.isRevoked(
-        token.grantId === undefined ? { jti: token.jti } : { grantId: token.grantId, jti: token.jti },
+        {
+        ...(token.grantId === undefined ? {} : { grantId: token.grantId }),
+        jti: token.jti,
+        ...(token.act === undefined ? {} : { act: token.act }),
+      },
       );
       if (revoked) {
         logger?.debug("mcp guard: token revoked", {
@@ -228,11 +235,46 @@ export function resourceGuard(options: ResourceGuardOptions): MiddlewareHandler 
     // the answer a caller can act on ("you need `tools:write`"); a caller that fails it never
     // reaches the policy engine and so never learns what the finer rule would have said. Policy is
     // asked only for calls that cleared scope, and only when one is configured.
+    const auditUnavailable = (tool: string, error: unknown): Response => {
+      logger?.error("mcp guard: audit write failed", { tool, error });
+      return problemResponse({
+        code: "MONACA_AUDIT_UNAVAILABLE",
+        status: 503,
+        title: "Audit unavailable",
+        detail: "The tool call could not be audited and was not executed.",
+        instance: c.req.path,
+      });
+    };
+
     type Outcome = "allow" | "unknown_tool" | "insufficient_scope" | "policy_denied";
+    const calls = findToolCalls(body);
+    if (options.maxToolCalls !== undefined && calls.length > options.maxToolCalls) {
+      for (const call of calls) {
+        try {
+          await auditSink.record({
+            action: "tool.denied",
+            decision: "deny",
+            tool: call.name ?? "",
+            requiredScopes: Object.hasOwn(scopeMap, call.name ?? "") ? scopeMap[call.name ?? ""] ?? [] : [],
+            reason: "invalid_request",
+            token,
+          });
+        } catch (error) {
+          return auditUnavailable(call.name ?? "", error);
+        }
+      }
+      return problemResponse({
+        code: "MONACA_MCP_REQUEST_INVALID",
+        status: 400,
+        title: "Invalid MCP request",
+        detail: `This resource accepts at most ${options.maxToolCalls} tool call per request.`,
+        instance: c.req.path,
+      });
+    }
     const verdicts: { tool: string; required: readonly string[] | undefined; outcome: Outcome }[] = [];
-    for (const call of findToolCalls(body)) {
+    for (const call of calls) {
       const tool = call.name ?? "";
-      const required = scopeMap[tool];
+      const required = Object.hasOwn(scopeMap, tool) ? scopeMap[tool] : undefined;
       if (required === undefined) {
         verdicts.push({ tool, required, outcome: "unknown_tool" });
         continue;
@@ -270,17 +312,6 @@ export function resourceGuard(options: ResourceGuardOptions): MiddlewareHandler 
       verdicts.push({ tool, required, outcome: "allow" });
     }
     const denied = verdicts.filter((verdict) => verdict.outcome !== "allow");
-
-    const auditUnavailable = (tool: string, error: unknown): Response => {
-      logger?.error("mcp guard: audit write failed", { tool, error });
-      return problemResponse({
-        code: "MONACA_AUDIT_UNAVAILABLE",
-        status: 503,
-        title: "Audit unavailable",
-        detail: "The tool call could not be audited and was not executed.",
-        instance: c.req.path,
-      });
-    };
 
     if (denied.length > 0) {
       for (const verdict of denied) {

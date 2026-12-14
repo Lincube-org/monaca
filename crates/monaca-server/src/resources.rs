@@ -19,7 +19,7 @@ use serde_json::{Value, json};
 
 use crate::clients::normalise_scopes;
 use crate::error::{ApiError, kinds};
-use crate::management::{authorize_admin, authorize_admin_read, ts};
+use crate::management::{ManagementAccess, ManagementFamily, authorize_admin_family, ts};
 use crate::state::AppState;
 
 /// The body of `POST /v1/resources`.
@@ -49,7 +49,13 @@ pub async fn create_resource(
     headers: HeaderMap,
     Json(body): Json<CreateResourceBody>,
 ) -> Result<Response, ApiError> {
-    let (tenant, admin) = authorize_admin(&state, &headers).await?;
+    let (tenant, admin) = authorize_admin_family(
+        &state,
+        &headers,
+        ManagementAccess::Write,
+        ManagementFamily::Resources,
+    )
+    .await?;
     let name = body.name.trim();
     if name.is_empty() || name.len() > 80 {
         return Err(ApiError::problem(
@@ -106,7 +112,13 @@ pub async fn list_resources(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
 ) -> Result<Json<Value>, ApiError> {
-    let (tenant, _) = authorize_admin_read(&state, &headers).await?;
+    let (tenant, _) = authorize_admin_family(
+        &state,
+        &headers,
+        ManagementAccess::Read,
+        ManagementFamily::Resources,
+    )
+    .await?;
     let rows = state.store.api_resources(&tenant).await?;
     let items: Vec<Value> = rows.iter().map(resource_json).collect();
     Ok(Json(json!({ "items": items, "next": null })))
@@ -129,7 +141,13 @@ pub async fn get_resource(
     headers: HeaderMap,
     Path(resource): Path<String>,
 ) -> Result<Json<Value>, ApiError> {
-    let (tenant, _) = authorize_admin_read(&state, &headers).await?;
+    let (tenant, _) = authorize_admin_family(
+        &state,
+        &headers,
+        ManagementAccess::Read,
+        ManagementFamily::Resources,
+    )
+    .await?;
     let row = load_resource(&state, &tenant, &resource).await?;
     Ok(Json(resource_json(&row)))
 }
@@ -154,7 +172,13 @@ pub async fn update_resource(
     Path(resource): Path<String>,
     Json(body): Json<UpdateResourceBody>,
 ) -> Result<Json<Value>, ApiError> {
-    let (tenant, admin) = authorize_admin(&state, &headers).await?;
+    let (tenant, admin) = authorize_admin_family(
+        &state,
+        &headers,
+        ManagementAccess::Write,
+        ManagementFamily::Resources,
+    )
+    .await?;
     if body.name.is_none() && body.scopes.is_none() {
         return Err(ApiError::problem(
             kinds::INVALID_REQUEST,
@@ -208,7 +232,13 @@ pub async fn delete_resource(
     headers: HeaderMap,
     Path(resource): Path<String>,
 ) -> Result<StatusCode, ApiError> {
-    let (tenant, admin) = authorize_admin(&state, &headers).await?;
+    let (tenant, admin) = authorize_admin_family(
+        &state,
+        &headers,
+        ManagementAccess::Write,
+        ManagementFamily::Resources,
+    )
+    .await?;
     let row = load_resource(&state, &tenant, &resource).await?;
     if !state.store.delete_api_resource(&tenant, row.id).await? {
         return Err(ApiError::not_found("resource"));

@@ -13,6 +13,10 @@ pub const COOKIE_NAME: &str = "monaca_session";
 /// The remembered-browser cookie's name (§6.1 `mfa`).
 pub const DEVICE_COOKIE_NAME: &str = "monaca_mfa_device";
 
+/// The browser binding for one authorize interaction. Its narrow Path means a cookie from one
+/// flow is never sent to another interaction endpoint.
+pub const INTERACTION_COOKIE_NAME: &str = "monaca_interaction";
+
 /// The `Set-Cookie` value that establishes a session.
 pub fn set_cookie(session_id: Uuid, ttl_secs: u64, secure: bool) -> String {
     format!(
@@ -44,6 +48,18 @@ pub fn clear_device_cookie(secure: bool, tenant: &str) -> String {
 pub fn clear_cookie(secure: bool) -> String {
     format!(
         "{COOKIE_NAME}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0{}",
+        if secure { "; Secure" } else { "" }
+    )
+}
+
+pub fn set_interaction_cookie(
+    tenant: &str,
+    interaction: &str,
+    ttl_secs: u64,
+    secure: bool,
+) -> String {
+    format!(
+        "{INTERACTION_COOKIE_NAME}={interaction}; Path=/t/{tenant}/interaction/{interaction}; HttpOnly; SameSite=Lax; Max-Age={ttl_secs}{}",
         if secure { "; Secure" } else { "" }
     )
 }
@@ -87,6 +103,15 @@ pub fn trusted_device_token(headers: &HeaderMap) -> Option<String> {
         }
     }
     None
+}
+
+/// The interaction id bound to the browser's current interaction cookie.
+pub fn interaction_id(headers: &HeaderMap) -> Option<String> {
+    let raw = headers.get(header::COOKIE)?.to_str().ok()?;
+    raw.split(';').find_map(|pair| {
+        let (name, value) = pair.trim().split_once('=')?;
+        (name == INTERACTION_COOKIE_NAME && !value.is_empty()).then(|| value.to_owned())
+    })
 }
 
 #[cfg(test)]

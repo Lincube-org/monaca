@@ -1195,12 +1195,6 @@ fn schemes_value() -> serde_json::Value {
             "scheme": "bearer",
             "description": "A management API key (`monaca_sk_…`), sent as `Authorization: Bearer`.",
         },
-        "adminSession": {
-            "type": "apiKey",
-            "in": "cookie",
-            "name": "monaca_admin_session",
-            "description": "The console's `__Host`-prefixed admin session cookie.",
-        },
         "ssoSession": {
             "type": "apiKey",
             "in": "cookie",
@@ -1258,7 +1252,7 @@ const RESPONSE_SCHEMAS: &[(&str, &str, &str)] = &[
 /// data plane, `/t/{tenant}/account` is the end user's own session.
 fn operation_security(path: &str) -> serde_json::Value {
     if path.starts_with("/v1/") {
-        return serde_json::json!([{ "adminBearer": [] }, { "adminSession": [] }]);
+        return serde_json::json!([{ "adminBearer": [] }]);
     }
     if path.contains("/scim/v2/") {
         return serde_json::json!([{ "adminBearer": [] }]);
@@ -2196,6 +2190,10 @@ pub fn internal_routes(production: bool) -> Router<Arc<AppState>> {
         .route(
             "/internal/audit",
             post(crate::internal::append_audit).get(crate::internal::tenant_audit),
+        )
+        .route(
+            "/internal/tenants",
+            get(crate::internal::active_tenants),
         )
         .route(
             "/internal/tenants/{slug}/jwks",

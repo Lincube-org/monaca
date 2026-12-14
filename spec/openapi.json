@@ -973,9 +973,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       },
@@ -1013,9 +1010,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       }
@@ -1059,9 +1053,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       }
@@ -1130,9 +1121,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       }
@@ -1176,9 +1164,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       }
@@ -1219,9 +1204,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       },
@@ -1274,9 +1256,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       },
@@ -1290,9 +1269,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       }
@@ -1354,9 +1330,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       },
@@ -1427,9 +1400,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       }
@@ -1470,9 +1440,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       },
@@ -1511,9 +1478,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       }
@@ -1556,9 +1520,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       }
@@ -1585,9 +1546,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       },
@@ -1626,9 +1584,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       }
@@ -1669,9 +1624,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       },
@@ -1703,9 +1655,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       }
@@ -1747,9 +1696,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       }
@@ -1776,9 +1722,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       },
@@ -1819,9 +1762,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       }
@@ -1862,9 +1802,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       },
@@ -1916,9 +1853,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       },
@@ -1932,9 +1866,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       }
@@ -1978,9 +1909,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       }
@@ -2007,9 +1935,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       },
@@ -2050,9 +1975,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       }
@@ -2106,9 +2028,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       },
@@ -2122,9 +2041,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       }
@@ -2167,9 +2083,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       },
@@ -2228,9 +2141,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       }
@@ -2282,9 +2192,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       },
@@ -2355,9 +2262,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       }
@@ -2377,9 +2281,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       },
@@ -2413,9 +2314,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       }
@@ -2449,9 +2347,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       },
@@ -2499,9 +2394,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       }
@@ -2526,9 +2418,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       },
@@ -2575,9 +2464,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       }
@@ -2620,9 +2506,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       },
@@ -2655,9 +2538,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       },
@@ -2722,9 +2602,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       }
@@ -2751,9 +2628,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       },
@@ -2799,9 +2673,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       }
@@ -2842,9 +2713,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       },
@@ -2876,9 +2744,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       },
@@ -2928,9 +2793,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       }
@@ -2960,9 +2822,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       }
@@ -2989,9 +2848,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       },
@@ -3032,9 +2888,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       }
@@ -3075,9 +2928,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       },
@@ -3129,9 +2979,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       }
@@ -3168,9 +3015,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       },
@@ -3215,9 +3059,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       }
@@ -3255,9 +3096,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       }
@@ -3302,9 +3140,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       }
@@ -3351,9 +3186,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       },
@@ -3397,9 +3229,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       }
@@ -3445,9 +3274,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       },
@@ -3491,9 +3317,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       }
@@ -3521,9 +3344,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       },
@@ -3562,9 +3382,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       }
@@ -3591,9 +3408,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       },
@@ -3607,9 +3421,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       }
@@ -3650,9 +3461,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       },
@@ -3704,9 +3512,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       },
@@ -3720,9 +3525,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       }
@@ -3749,9 +3551,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       },
@@ -3789,9 +3588,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       }
@@ -3844,9 +3640,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       },
@@ -3860,9 +3653,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       }
@@ -3889,9 +3679,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       }
@@ -3937,9 +3724,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       }
@@ -3976,9 +3760,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       }
@@ -4022,9 +3803,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       }
@@ -4051,9 +3829,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       },
@@ -4094,9 +3869,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       }
@@ -4123,9 +3895,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       },
@@ -4166,9 +3935,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       }
@@ -4209,9 +3975,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       },
@@ -4225,9 +3988,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       }
@@ -4268,9 +4028,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       }
@@ -4314,9 +4071,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       }
@@ -4357,9 +4111,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       }
@@ -4400,9 +4151,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       }
@@ -4446,9 +4194,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       }
@@ -5560,9 +5305,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       }
@@ -5578,9 +5320,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       },
@@ -5594,9 +5333,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       }
@@ -5612,9 +5348,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       }
@@ -5630,9 +5363,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       }
@@ -5834,9 +5564,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       }
@@ -5852,9 +5579,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       }
@@ -5870,9 +5594,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       },
@@ -5886,9 +5607,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       }
@@ -5904,9 +5622,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       },
@@ -5920,9 +5635,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       }
@@ -5938,9 +5650,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       },
@@ -5954,9 +5663,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       }
@@ -5972,9 +5678,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       },
@@ -5988,9 +5691,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       }
@@ -6006,9 +5706,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       }
@@ -6024,9 +5721,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       },
@@ -6040,9 +5734,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       }
@@ -6058,9 +5749,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       }
@@ -6087,9 +5775,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       },
@@ -6103,9 +5788,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       }
@@ -6121,9 +5803,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       },
@@ -6137,9 +5816,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       }
@@ -6155,9 +5831,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       },
@@ -6171,9 +5844,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       }
@@ -6189,9 +5859,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       }
@@ -6207,9 +5874,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       },
@@ -6223,9 +5887,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       }
@@ -6241,9 +5902,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       },
@@ -6257,9 +5915,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       }
@@ -6275,9 +5930,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       }
@@ -6293,9 +5945,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       }
@@ -6311,9 +5960,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       },
@@ -6327,9 +5973,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       }
@@ -6345,9 +5988,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       }
@@ -6363,9 +6003,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       }
@@ -6381,9 +6018,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       }
@@ -6399,9 +6033,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       }
@@ -6417,9 +6048,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       }
@@ -6435,9 +6063,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       }
@@ -6453,9 +6078,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       }
@@ -6471,9 +6093,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       }
@@ -6489,9 +6108,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       },
@@ -6505,9 +6121,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       }
@@ -6523,9 +6136,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       }
@@ -6541,9 +6151,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       },
@@ -6557,9 +6164,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       }
@@ -6575,9 +6179,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       }
@@ -6600,9 +6201,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       },
@@ -6623,9 +6221,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       }
@@ -6641,9 +6236,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       },
@@ -6664,9 +6256,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       }
@@ -6682,9 +6271,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       },
@@ -6698,9 +6284,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       }
@@ -6716,9 +6299,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       }
@@ -6734,9 +6314,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       },
@@ -6750,9 +6327,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       }
@@ -6768,9 +6342,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       },
@@ -6784,9 +6355,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       },
@@ -6800,9 +6368,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       }
@@ -6818,9 +6383,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       },
@@ -6834,9 +6396,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       },
@@ -6850,9 +6409,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       }
@@ -6868,9 +6424,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       }
@@ -6886,9 +6439,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       },
@@ -6902,9 +6452,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       }
@@ -6920,9 +6467,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       }
@@ -6960,9 +6504,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       },
@@ -6976,9 +6517,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       }
@@ -6994,9 +6532,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       }
@@ -7012,9 +6547,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       }
@@ -7030,9 +6562,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       }
@@ -7048,9 +6577,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       }
@@ -7066,9 +6592,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       }
@@ -7084,9 +6607,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       }
@@ -7102,9 +6622,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       },
@@ -7118,9 +6635,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       }
@@ -7136,9 +6650,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       },
@@ -7152,9 +6663,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       }
@@ -7170,9 +6678,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       }
@@ -7188,9 +6693,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       },
@@ -7204,9 +6706,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       }
@@ -7222,9 +6721,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       }
@@ -7240,9 +6736,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       }
@@ -7258,9 +6751,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       }
@@ -7276,9 +6766,6 @@
         "security": [
           {
             "adminBearer": []
-          },
-          {
-            "adminSession": []
           }
         ]
       }
@@ -10239,12 +9726,6 @@
         "type": "http",
         "scheme": "bearer",
         "description": "A management API key (`monaca_sk_…`), sent as `Authorization: Bearer`."
-      },
-      "adminSession": {
-        "type": "apiKey",
-        "in": "cookie",
-        "name": "monaca_admin_session",
-        "description": "The console's `__Host`-prefixed admin session cookie."
       },
       "ssoSession": {
         "type": "apiKey",

@@ -127,6 +127,18 @@ pub async fn backchannel_authorize(
         &state.config.token_endpoint(&tenant.slug),
     )
     .await?;
+    if !client
+        .grant_types
+        .iter()
+        .any(|grant| grant == monaca_oidc::GrantType::Ciba.as_str())
+        || client.kind != "confidential"
+        || client.token_auth_method == "none"
+    {
+        return Err(ApiError::token(
+            monaca_oidc::TokenErrorCode::UnauthorizedClient,
+            "this client is not registered for the CIBA grant",
+        ));
+    }
 
     // The hint names the human. Without it the request has no named approver, which is the one thing
     // that keeps the approval meaningful, so it is required rather than defaulted to "anyone".

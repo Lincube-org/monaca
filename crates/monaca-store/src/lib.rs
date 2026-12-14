@@ -38,6 +38,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
+use monaca_crypto::KeyProvider;
 use monaca_types::{OrgCtx, OrgId, TenantId};
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use sqlx::{PgPool, Postgres, Transaction};
@@ -55,7 +56,7 @@ pub use mcp::{
 };
 pub use migrate::{MigrationReport, apply_control, apply_tenant};
 pub use module_migrations::{ModuleMigrationReport, ModuleScope, apply_module_migrations};
-pub use provision::{OrgRow, TenantRow};
+pub use provision::{OrgRow, ProvisionJobRow, TenantRow};
 pub use repo::{
     AccountLivenessRow, AccountPasswordStateRow, AccountRow, AgentKeyRow, AgentRow, ApiKeyRow,
     ApiKeySecretRow, ApiResourceRow, AuditFilter, AuditRow, AuthCodeRow, AuthorizedAppRow,
@@ -146,6 +147,13 @@ pub enum StoreError {
          unless MONACA_ALLOW_SUPERUSER_TENANT_POOLS=1 is set explicitly"
     )]
     TenantPoolsNotConfigured,
+    /// The cluster DSN cannot be decrypted because no platform key is configured.
+    #[error("cluster app DSN cannot be resolved: platform KEK is unavailable or invalid")]
+    ClusterDsnKeyUnavailable,
+    /// Cluster metadata is absent, invalid, or could not be decrypted; no global DSN fallback is allowed.
+    #[error("cluster app DSN metadata for `{0}` is unavailable or cannot be decrypted")]
+    ClusterAppDsnUnavailable(uuid::Uuid),
+
     /// The app login named by `MONACA_APP_DATABASE_URL` cannot be used for tenant pools.
     #[error("MONACA_APP_DATABASE_URL: {0}")]
     TenantPoolRole(String),
@@ -226,6 +234,8 @@ pub struct StoreConfig {
     /// tenant pools when no app DSN is configured. Administrative subcommands set this internally
     /// because migrations, bootstrap and rewrap need the owner connection.
     pub allow_control_db_user: bool,
+    /// Whether this process may open `admin_url`; only offline commands and the Provisioner set this.
+    pub allow_admin_pool: bool,
 }
 
 impl Default for StoreConfig {
@@ -243,6 +253,7 @@ impl Default for StoreConfig {
             org_role_enforcement: true,
             app_url: None,
             allow_control_db_user: false,
+            allow_admin_pool: false,
         }
     }
 }
@@ -269,6 +280,7 @@ impl StoreConfig {
             org_role_enforcement: env_bool("MONACA_ORG_ROLE_ENFORCEMENT", true),
             app_url: env_string("MONACA_APP_DATABASE_URL"),
             allow_control_db_user: env_bool("MONACA_ALLOW_SUPERUSER_TENANT_POOLS", false),
+            allow_admin_pool: false,
         }
     }
 
@@ -280,6 +292,7 @@ impl StoreConfig {
     pub fn with_control_tenant_pools(mut self) -> Self {
         self.app_url = None;
         self.allow_control_db_user = true;
+        self.allow_admin_pool = true;
         self
     }
 }
@@ -297,6 +310,30 @@ fn env_bool(name: &str, default: bool) -> bool {
         Some(value) => !matches!(value.as_str(), "0" | "false" | "no" | "off"),
         None => default,
     }
+}
+
+fn platform_keys_from_env() -> Option<Vec<[u8; 32]>> {
+    let production = matches!(
+        env_string("MONACA_ENV").as_deref(),
+        Some("prod" | "production")
+    );
+    let current = if production {
+        env_string("MONACA_KEK")?
+    } else {
+        env_string("MONACA_KEK")
+            .or_else(|| env_string("MONACA_DEV_KEK"))
+            .unwrap_or_else(|| "11".repeat(32))
+    };
+    let provider = monaca_crypto::EnvKeyProvider::from_hex_with_previous(
+        &current,
+        env_string("MONACA_KEK_PREVIOUS").as_deref(),
+    )
+    .ok()?;
+    let mut keys = vec![*provider.platform_kek()];
+    if let Some(previous) = provider.previous_platform_kek() {
+        keys.push(previous);
+    }
+    Some(keys)
 }
 
 /// Tenant-pool cache counters. Read by the server's `/metrics` handler (§6.4); never a source of
@@ -347,6 +384,9 @@ struct CachedPool {
 /// The database handle: one control-plane pool, one provisioning pool, one pool per tenant.
 pub struct Store {
     control: PgPool,
+    /// Control database connection using the least-privilege app login. Authentication IP
+    /// counters use this pool; all other control operations retain the owner pool above.
+    app_control: PgPool,
     admin: PgPool,
     config: StoreConfig,
     /// Connections this cache may open per tenant pool. The request path and the mailer keep
@@ -355,6 +395,8 @@ pub struct Store {
     /// LRU cap for this store's tenant-pool cache.
     tenant_pool_cache: usize,
     tenants: Mutex<HashMap<String, CachedPool>>,
+    /// Platform keys used only to open control-plane cluster app DSNs.
+    platform_keys: Option<Vec<[u8; 32]>>,
     pool_tick: AtomicU64,
     stats: PoolStats,
 }
@@ -372,15 +414,43 @@ impl Store {
         let control = pool_options(config.tenant_pool_size.max(2))
             .connect(&config.control_url)
             .await?;
-        let admin = pool_options(2).connect(&config.admin_url).await?;
+        let control_options = PgConnectOptions::from_str(&config.control_url)
+            .map_err(|err| StoreError::Database(format!("control URL: {err}")))?;
+        let control_database = control_options
+            .get_database()
+            .ok_or_else(|| StoreError::Database("control URL has no database".to_owned()))?
+            .to_owned();
+        let app_base = match config.app_url.as_deref() {
+            Some(url) => url,
+            None if config.allow_control_db_user => &config.control_url,
+            None => return Err(StoreError::TenantPoolsNotConfigured),
+        };
+        let app_options = PgConnectOptions::from_str(app_base)
+            .map_err(|err| StoreError::Database(format!("app control URL: {err}")))?
+            .database(&control_database);
+        let app_control = pool_options(config.tenant_pool_size.max(2))
+            .connect_with(app_options)
+            .await
+            .map_err(|err| {
+                StoreError::Database(format!("MONACA_APP_DATABASE_URL login failed: {err}"))
+            })?;
+        let mut config = config;
+        let admin = if config.allow_admin_pool {
+            pool_options(2).connect(&config.admin_url).await?
+        } else {
+            config.admin_url = config.control_url.clone();
+            control.clone()
+        };
 
         Ok(Self {
             control,
+            app_control,
             admin,
             tenant_pool_size: config.tenant_pool_size,
             tenant_pool_cache: config.tenant_pool_cache,
             config,
             tenants: Mutex::new(HashMap::new()),
+            platform_keys: platform_keys_from_env(),
             pool_tick: AtomicU64::new(0),
             stats: PoolStats::default(),
         })
@@ -389,12 +459,14 @@ impl Store {
     /// Build a store around pre-constructed pools without connecting eagerly.
     pub fn from_pools(control: PgPool, admin: PgPool, config: StoreConfig) -> Self {
         Self {
+            app_control: control.clone(),
             control,
             admin,
             tenant_pool_size: config.tenant_pool_size.max(1),
             tenant_pool_cache: config.tenant_pool_cache.max(1),
             config,
             tenants: Mutex::new(HashMap::new()),
+            platform_keys: platform_keys_from_env(),
             pool_tick: AtomicU64::new(0),
             stats: PoolStats::default(),
         }
@@ -408,19 +480,76 @@ impl Store {
     pub fn separate_tenant_cache(&self, pool_size: u32, cache: usize) -> Store {
         Store {
             control: self.control.clone(),
+            app_control: self.app_control.clone(),
             admin: self.admin.clone(),
             config: self.config.clone(),
             tenant_pool_size: pool_size.max(1),
             tenant_pool_cache: cache.max(1),
             tenants: Mutex::new(HashMap::new()),
+            platform_keys: self.platform_keys.clone(),
             pool_tick: AtomicU64::new(0),
             stats: PoolStats::default(),
         }
     }
 
+    /// Encrypted admin connection metadata. This method is intended for the provisioner only.
+    pub async fn cluster_admin_dsn_enc(
+        &self,
+        cluster_id: uuid::Uuid,
+    ) -> Result<Vec<u8>, StoreError> {
+        sqlx::query_scalar("SELECT admin_dsn_enc FROM clusters WHERE id = $1")
+            .bind(cluster_id)
+            .fetch_optional(&self.control)
+            .await?
+            .ok_or_else(|| {
+                StoreError::Database(format!("cluster `{cluster_id}` has no admin DSN metadata"))
+            })
+    }
+
+    /// Encrypted app connection metadata for a tenant's cluster. Admin DSNs are deliberately
+    /// not returned by this request-path API.
+    pub async fn cluster_app_dsn_enc(&self, cluster_id: uuid::Uuid) -> Result<Vec<u8>, StoreError> {
+        sqlx::query_scalar("SELECT app_dsn_enc FROM clusters WHERE id = $1")
+            .bind(cluster_id)
+            .fetch_optional(&self.control)
+            .await?
+            .ok_or_else(|| {
+                StoreError::Database(format!("cluster `{cluster_id}` has no app DSN metadata"))
+            })
+    }
+
+    /// Locate a preconfigured cluster without exposing its admin DSN.
+    pub async fn cluster_id_by_name(&self, name: &str) -> Result<uuid::Uuid, StoreError> {
+        sqlx::query_scalar("SELECT id FROM clusters WHERE name = $1")
+            .bind(name)
+            .fetch_optional(&self.control)
+            .await?
+            .ok_or_else(|| StoreError::Database(format!("cluster `{name}` is not registered")))
+    }
+
+    /// Current create-job state for a tenant, if one has been requested.
+    pub async fn tenant_provision_job(
+        &self,
+        tenant_id: uuid::Uuid,
+    ) -> Result<Option<ProvisionJobRow>, StoreError> {
+        Ok(sqlx::query_as::<_, ProvisionJobRow>(
+            "SELECT id, tenant_id, cluster_id, kind, status, attempts, last_error
+             FROM provision_jobs WHERE tenant_id=$1 AND kind='tenant.create'
+             ORDER BY created_at DESC LIMIT 1",
+        )
+        .bind(tenant_id)
+        .fetch_optional(&self.control)
+        .await?)
+    }
+
     /// The control-plane pool.
     pub fn control(&self) -> &PgPool {
         &self.control
+    }
+
+    /// The least-privilege app-role connection to the control database.
+    pub(crate) fn app_control(&self) -> &PgPool {
+        &self.app_control
     }
 
     /// Tenant-pool cache counters for `/metrics` (§6.4).
@@ -442,15 +571,38 @@ impl Store {
     /// so a retry is a new attempt rather than a burst of concurrent ones.
     pub async fn tenant_pool(&self, db_name: &str) -> Result<PgPool, StoreError> {
         validate_database_name(db_name)?;
-        let base = match self.config.app_url.as_deref() {
-            Some(app) => app.to_owned(),
-            None if self.config.allow_control_db_user => self.config.control_url.clone(),
-            None => return Err(StoreError::TenantPoolsNotConfigured),
+        if !self.config.allow_control_db_user && self.config.app_url.is_none() {
+            return Err(StoreError::TenantPoolsNotConfigured);
+        }
+        let (cache_key, base) = if self.config.allow_control_db_user {
+            (db_name.to_owned(), self.config.control_url.clone())
+        } else {
+            let cluster_id: Option<uuid::Uuid> =
+                sqlx::query_scalar("SELECT cluster_id FROM tenants WHERE db_name = $1")
+                    .bind(db_name)
+                    .fetch_optional(&self.control)
+                    .await?;
+            let cluster_id =
+                cluster_id.ok_or_else(|| StoreError::UnknownTenant(db_name.to_owned()))?;
+            let sealed = self
+                .cluster_app_dsn_enc(cluster_id)
+                .await
+                .map_err(|_| StoreError::ClusterAppDsnUnavailable(cluster_id))?;
+            let keys = self
+                .platform_keys
+                .as_deref()
+                .ok_or(StoreError::ClusterDsnKeyUnavailable)?;
+            let opened = monaca_crypto::open_any(keys, &sealed)
+                .map_err(|_| StoreError::ClusterAppDsnUnavailable(cluster_id))?;
+            let base = String::from_utf8(opened)
+                .map_err(|_| StoreError::ClusterAppDsnUnavailable(cluster_id))?;
+            (format!("{cluster_id}/{db_name}"), base)
         };
-        self.cached_pool(db_name, || async move {
+        let pool_db = db_name.to_owned();
+        self.cached_pool(&cache_key, || async move {
             let options = PgConnectOptions::from_str(&base)
                 .map_err(|err| StoreError::Database(format!("tenant pool URL: {err}")))?
-                .database(db_name);
+                .database(&pool_db);
             let connect_started = Instant::now();
             let connected = PgPoolOptions::new()
                 .max_connections(self.tenant_pool_size)
@@ -513,45 +665,59 @@ impl Store {
                 .await?;
         let (superuser, inherit) = attrs.ok_or_else(|| {
             StoreError::TenantPoolRole(format!(
-                "role `{user}` does not exist; run `monaca-server bootstrap` with \
-                 MONACA_APP_DB_PASSWORD before starting the server"
+                "role `{user}` does not exist; MONACA_APP_DATABASE_URL must name a least-privilege login provisioned by bootstrap"
             ))
         })?;
         if superuser {
             return Err(StoreError::TenantPoolRole(format!(
-                "role `{user}` is a superuser; MONACA_APP_DATABASE_URL must name a least-privilege \
-                 login, not the control or admin DSN"
+                "role `{user}` is a superuser; MONACA_APP_DATABASE_URL must name a least-privilege login, not the control or admin DSN"
             )));
         }
         if inherit {
             return Err(StoreError::TenantPoolRole(format!(
-                "role `{user}` inherits privileges; it must be NOINHERIT so org grants only apply \
-                 inside `SET LOCAL ROLE`"
+                "role `{user}` inherits privileges; MONACA_APP_DATABASE_URL must be NOINHERIT so org grants only apply inside SET LOCAL ROLE"
             )));
         }
-
-        let Some(tenant) = self
+        if self.config.allow_control_db_user {
+            return Ok(());
+        }
+        for tenant in self
             .tenants()
             .await?
             .into_iter()
-            .find(|tenant| tenant.is_active())
-        else {
-            return Ok(());
-        };
-        let pool = self.tenant_pool(&tenant.db_name).await.map_err(|err| {
-            StoreError::TenantPoolRole(format!(
-                "tenant `{}` cannot be opened by `{user}`: {err}",
-                tenant.slug
-            ))
-        })?;
-        if let Err(err) = sqlx::query("SELECT 1 FROM tenant.accounts LIMIT 0")
-            .execute(&pool)
-            .await
+            .filter(TenantRow::is_active)
         {
-            return Err(StoreError::TenantPoolRole(format!(
-                "tenant `{}` has no app-role grants: {err}",
-                tenant.slug
-            )));
+            let pool = self.tenant_pool(&tenant.db_name).await.map_err(|err| {
+                StoreError::TenantPoolRole(format!(
+                    "tenant `{}` pool cannot be opened: {err}",
+                    tenant.slug
+                ))
+            })?;
+            let attrs: Option<(String, bool, bool)> = sqlx::query_as(
+                "SELECT r.rolname, r.rolsuper, r.rolinherit FROM pg_roles r WHERE r.rolname=current_user",
+            )
+            .fetch_optional(&pool)
+            .await?;
+            let Some((user, superuser, inherit)) = attrs else {
+                return Err(StoreError::TenantPoolRole(format!(
+                    "tenant `{}` app login is not visible in pg_roles",
+                    tenant.slug
+                )));
+            };
+            if superuser || inherit {
+                return Err(StoreError::TenantPoolRole(format!(
+                    "cluster app login `{user}` must be non-superuser and NOINHERIT"
+                )));
+            }
+            if let Err(err) = sqlx::query("SELECT 1 FROM tenant.accounts LIMIT 0")
+                .execute(&pool)
+                .await
+            {
+                return Err(StoreError::TenantPoolRole(format!(
+                    "tenant `{}` has no app-role grants: {err}",
+                    tenant.slug
+                )));
+            }
         }
         Ok(())
     }
@@ -671,7 +837,7 @@ impl Store {
     /// The tenant row for an id.
     pub async fn tenant_by_id(&self, id: uuid::Uuid) -> Result<TenantRow, StoreError> {
         sqlx::query_as::<_, TenantRow>(
-            "SELECT id, slug, short, db_name, issuer, state FROM tenants WHERE id = $1",
+            "SELECT id, slug, short, cluster_id, db_name, issuer, state FROM tenants WHERE id = $1",
         )
         .bind(id)
         .fetch_optional(&self.control)
@@ -761,7 +927,7 @@ impl Store {
     /// The tenant row for a slug.
     pub async fn tenant_by_slug(&self, slug: &str) -> Result<TenantRow, StoreError> {
         sqlx::query_as::<_, TenantRow>(
-            "SELECT id, slug, short, db_name, issuer, state FROM tenants WHERE slug = $1",
+            "SELECT id, slug, short, cluster_id, db_name, issuer, state FROM tenants WHERE slug = $1",
         )
         .bind(slug)
         .fetch_optional(&self.control)
@@ -772,7 +938,7 @@ impl Store {
     /// Every registered tenant, ordered by slug.
     pub async fn tenants(&self) -> Result<Vec<TenantRow>, StoreError> {
         Ok(sqlx::query_as::<_, TenantRow>(
-            "SELECT id, slug, short, db_name, issuer, state FROM tenants ORDER BY slug",
+            "SELECT id, slug, short, cluster_id, db_name, issuer, state FROM tenants ORDER BY slug",
         )
         .fetch_all(&self.control)
         .await?)
@@ -785,7 +951,7 @@ impl Store {
     /// have no connector.
     pub async fn tenants_with_delivery_connector(&self) -> Result<Vec<TenantRow>, StoreError> {
         Ok(sqlx::query_as::<_, TenantRow>(
-            "SELECT t.id, t.slug, t.short, t.db_name, t.issuer, t.state
+            "SELECT t.id, t.slug, t.short, t.cluster_id, t.db_name, t.issuer, t.state
              FROM tenants t
              JOIN tenant_delivery_connectors c ON c.tenant_id = t.id
              WHERE t.state = 'active'
@@ -1014,6 +1180,7 @@ mod tests {
         };
         Store {
             control: pool(),
+            app_control: pool(),
             admin: pool(),
             config: StoreConfig {
                 tenant_pool_cache,
@@ -1022,6 +1189,7 @@ mod tests {
             tenant_pool_size: 5,
             tenant_pool_cache,
             tenants: Mutex::new(HashMap::new()),
+            platform_keys: None,
             pool_tick: AtomicU64::new(0),
             stats: PoolStats::default(),
         }

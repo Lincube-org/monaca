@@ -39,7 +39,7 @@ export interface TokenVerifier {
 /** Tool name -> scopes the caller must hold. An empty list means "any authenticated caller". */
 export type ToolScopeMap = Readonly<Record<string, readonly string[]>>;
 
-export type ToolDenialReason = "insufficient_scope" | "unknown_tool" | "policy_denied";
+export type ToolDenialReason = "insufficient_scope" | "unknown_tool" | "policy_denied" | "invalid_request";
 
 /** What the guard tells the audit sink about one `tools/call`. */
 export interface ToolAuditRecord {

@@ -1,5 +1,9 @@
 //! The MCP data plane — R3.
 //!
+//! This Rust proxy is the explicit MCP fallback until a separately runnable MCP worker is
+//! deployed. It remains the complete authorization path; no unauthenticated duplicate data plane
+//! is enabled.
+//!
 //! `ANY /t/{tenant}/mcp/{server}[/{*path}]` is a governed reverse proxy in front of an external MCP
 //! server. It does four things, in this order, and refuses rather than guesses at every step:
 //!
@@ -28,7 +32,7 @@ use axum::http::{HeaderMap, Method, StatusCode};
 use axum::response::Response;
 use monaca_audit::{AuditActor, AuditActorType, AuditDecision, AuditEvent, AuditSubject};
 use monaca_store::{McpServerRow, McpUpstreamTokenWrite, TenantRow};
-use monaca_types::{AccountId, AgentId, EventId, OrgId, TypedId};
+use monaca_types::{AccountId, AgentId, EventId, GrantId, OrgId, TypedId};
 use serde_json::{Value, json};
 use time::Duration;
 use uuid::Uuid;
@@ -103,6 +107,111 @@ pub async fn proxy_path(
     .await
 }
 
+fn mcp_audience(public_base_url: &str, tenant_slug: &str, server_name: &str) -> String {
+    format!(
+        "{}/t/{tenant_slug}/mcp/{server_name}",
+        public_base_url.trim_end_matches('/')
+    )
+}
+
+/// The public URL used for DPoP `htu`; unlike the upstream URL it is stable and client-facing.
+fn mcp_request_url(
+    public_base_url: &str,
+    tenant_slug: &str,
+    server_name: &str,
+    rest: &str,
+    query: &RawQuery,
+) -> String {
+    let mut url = mcp_audience(public_base_url, tenant_slug, server_name);
+    if !rest.is_empty() {
+        url.push('/');
+        url.push_str(rest.trim_start_matches('/'));
+    }
+    if let Some(query) = query.0.as_deref().filter(|query| !query.is_empty()) {
+        url.push('?');
+        url.push_str(query);
+    }
+    url
+}
+
+#[derive(Debug, Clone)]
+struct ToolCall {
+    name: String,
+    required_scopes: Vec<String>,
+    denial: Option<ToolDenial>,
+}
+
+#[derive(Debug, Clone)]
+struct ToolDenial {
+    reason: &'static str,
+    missing: Option<String>,
+}
+
+/// Normalize a JSON-RPC object or batch into the tool calls that need policy checks.
+/// Non-tool objects remain absent from the collection and are forwarded unchanged.
+fn normalize_tool_calls(
+    payload: &Value,
+    tool_scopes: &serde_json::Map<String, Value>,
+) -> Vec<ToolCall> {
+    let items = match payload {
+        Value::Object(_) => std::slice::from_ref(payload),
+        Value::Array(items) => items.as_slice(),
+        _ => &[],
+    };
+    items
+        .iter()
+        .filter_map(|item| {
+            let object = item.as_object()?;
+            if object.get("jsonrpc").and_then(Value::as_str) != Some("2.0")
+                || object.get("method").and_then(Value::as_str) != Some("tools/call")
+            {
+                return None;
+            }
+            let name = object
+                .get("params")
+                .and_then(|params| params.get("name"))
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_owned();
+            let Some(scopes) = tool_scopes.get(&name).and_then(Value::as_array) else {
+                return Some(ToolCall {
+                    name,
+                    required_scopes: Vec::new(),
+                    denial: Some(ToolDenial {
+                        reason: "unknown_tool",
+                        missing: None,
+                    }),
+                });
+            };
+            let required_scopes = scopes
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect();
+            Some(ToolCall {
+                name,
+                required_scopes,
+                denial: None,
+            })
+        })
+        .collect()
+}
+
+fn authorization_scheme(value: &str) -> Option<(&str, &str)> {
+    let (scheme, token) = value.split_once(char::is_whitespace)?;
+    let token = token.trim();
+    if token.is_empty() {
+        return None;
+    }
+    if scheme.eq_ignore_ascii_case("bearer") {
+        Some(("Bearer", token))
+    } else if scheme.eq_ignore_ascii_case("dpop") {
+        Some(("DPoP", token))
+    } else {
+        None
+    }
+}
+
 async fn forward(
     state: &Arc<AppState>,
     tenant_slug: &str,
@@ -113,8 +222,9 @@ async fn forward(
     query: RawQuery,
     body: &Bytes,
 ) -> Result<Response, ApiError> {
+    // Resolve the resource before authentication. The resource URL is the audience boundary, not
+    // the mutable upstream name, and is needed by both JWT and DPoP verification.
     let tenant = state.tenant(tenant_slug).await?;
-    let caller = authenticate(state, &tenant, headers).await?;
     let server = state
         .store
         .mcp_server_by_name(&tenant, server_name)
@@ -126,63 +236,143 @@ async fn forward(
             "this MCP server is disabled",
         ));
     }
+    let expected_audience = mcp_audience(&state.config.public_base_url, &tenant.slug, &server.name);
+    let public_url = mcp_request_url(
+        &state.config.public_base_url,
+        &tenant.slug,
+        &server.name,
+        rest,
+        &query,
+    );
+    let caller = authenticate(
+        state,
+        &tenant,
+        method,
+        &public_url,
+        &expected_audience,
+        headers,
+    )
+    .await?;
 
-    // --- 2. which tool, and may this token call it -------------------------------------------
-    let payload: Option<Value> = serde_json::from_slice(body).ok();
-    let call = payload.as_ref().and_then(tool_call);
-    let required_scopes = match &call {
-        Some(tool) => match server.tool_scopes.get(tool).and_then(Value::as_array) {
-            Some(scopes) => scopes
-                .iter()
-                .filter_map(Value::as_str)
-                .map(str::to_owned)
-                .collect::<Vec<_>>(),
-            None => {
-                audit_tool(
-                    state,
-                    &tenant,
-                    &caller,
-                    &server,
-                    "tool.denied",
-                    json!({ "server": server.name, "tool": tool, "reason": "unknown_tool" }),
-                )
-                .await;
+    let payload = if body.iter().all(u8::is_ascii_whitespace) {
+        // Streamable HTTP GET/notification probes may have no JSON body; leave those non-tool
+        // requests to the upstream protocol handler rather than turning an absent body into a
+        // proxy-level parse failure.
+        Value::Null
+    } else {
+        match serde_json::from_slice::<Value>(body) {
+            Ok(value) => value,
+            Err(_) if body.iter().find(|byte| !byte.is_ascii_whitespace()) == Some(&b'[') => {
                 return Err(ApiError::problem(
-                    kinds::TOOL_UNKNOWN,
-                    format!("`{tool}` is not a tool this server exposes"),
+                    kinds::INVALID_REQUEST,
+                    "the JSON-RPC batch is malformed",
                 ));
             }
-        },
-        // A method that names no tool (`initialize`, `tools/list`) carries no tool scope; the
-        // token's own scopes travel in the identity token instead.
-        None => Vec::new(),
+            Err(_) => {
+                return Err(ApiError::problem(
+                    kinds::INVALID_REQUEST,
+                    "the JSON-RPC body is malformed",
+                ));
+            }
+        }
     };
-    if let Some(missing) = required_scopes
-        .iter()
-        .find(|scope| !caller.scopes.iter().any(|held| held == *scope))
-    {
-        let tool = call.clone().unwrap_or_default();
-        audit_tool(
-            state,
-            &tenant,
-            &caller,
-            &server,
-            "tool.denied",
-            json!({
-                "server": server.name,
-                "tool": tool,
-                "reason": "insufficient_scope",
-                "missing": missing,
-            }),
-        )
-        .await;
+    if matches!(&payload, Value::Array(items) if items.is_empty()) {
         return Err(ApiError::problem(
-            kinds::INSUFFICIENT_SCOPE,
-            format!("this tool requires `{missing}`"),
+            kinds::INVALID_REQUEST,
+            "the JSON-RPC batch is empty",
+        ));
+    }
+    if matches!(&payload, Value::Array(items) if items.iter().any(|item| !item.is_object())) {
+        return Err(ApiError::problem(
+            kinds::INVALID_REQUEST,
+            "the JSON-RPC batch contains an invalid item",
+        ));
+    }
+    let empty_scopes = serde_json::Map::new();
+    let tool_scopes = server.tool_scopes.as_object().unwrap_or(&empty_scopes);
+    let evaluated = normalize_tool_calls(&payload, tool_scopes)
+        .into_iter()
+        .map(|mut call| {
+            if call.denial.is_none() {
+                call.denial = call
+                    .required_scopes
+                    .iter()
+                    .find(|scope| !caller.scopes.iter().any(|held| held == *scope))
+                    .map(|missing| ToolDenial {
+                        reason: "insufficient_scope",
+                        missing: Some(missing.clone()),
+                    });
+            }
+            call
+        })
+        .collect::<Vec<_>>();
+    let denied = evaluated
+        .iter()
+        .filter_map(|call| call.denial.as_ref().map(|denial| (call, denial)))
+        .collect::<Vec<_>>();
+    if !denied.is_empty() {
+        for (call, denial) in denied {
+            audit_tool(
+                state,
+                &tenant,
+                &caller,
+                &server,
+                "tool.denied",
+                json!({
+                    "server": server.name,
+                    "tool": call.name,
+                    "reason": denial.reason,
+                    "missing": denial.missing,
+                    "aud": expected_audience,
+                }),
+            )
+            .await;
+        }
+        let (kind, detail) = evaluated
+            .iter()
+            .find_map(|call| {
+                call.denial
+                    .as_ref()
+                    .map(|denial| (denial.reason, denial.missing.clone()))
+            })
+            .unwrap_or(("unknown_tool", None));
+        return Err(ApiError::problem(
+            if kind == "insufficient_scope" {
+                kinds::INSUFFICIENT_SCOPE
+            } else {
+                kinds::TOOL_UNKNOWN
+            },
+            detail.map_or_else(
+                || "this tool is not exposed by the server".to_owned(),
+                |missing| format!("this tool requires `{missing}`"),
+            ),
         ));
     }
 
-    // --- 3. the upstream credential -----------------------------------------------------------
+    let invoked = evaluated;
+    // `tool.invoked` is a precondition for every upstream call. Do all appends before refreshing an
+    // upstream credential or sending the request, so a batch can never be partially forwarded.
+    if !invoked.is_empty() {
+        for call in &invoked {
+            let event = tool_event(
+                state,
+                &caller,
+                &server,
+                "tool.invoked",
+                json!({ "server": server.name, "tool": call.name, "scopes": call.required_scopes, "aud": expected_audience }),
+            );
+            state
+                .audit_org(&org_ctx(state, &tenant, caller.org_id).await?, &event)
+                .await
+                .map_err(|err| {
+                    ApiError::problem(
+                        kinds::UNAVAILABLE,
+                        format!("the tool call could not be audited: {err}"),
+                    )
+                })?;
+        }
+    }
+
     let mut upstream_headers: Vec<(String, String)> = Vec::new();
     match server.upstream_auth.as_str() {
         "static_header" => {
@@ -205,8 +395,10 @@ async fn forward(
         }
         _ => {}
     }
-
-    // --- 4. forward ---------------------------------------------------------------------------
+    let required_scopes = invoked
+        .iter()
+        .flat_map(|call| call.required_scopes.iter().cloned())
+        .collect::<Vec<_>>();
     let scope_claim = if required_scopes.is_empty() {
         caller.scopes.join(" ")
     } else {
@@ -219,32 +411,6 @@ async fn forward(
         if let Some(org) = caller.claims.get("org").and_then(Value::as_str) {
             upstream_headers.push(("x-monaca-org".to_owned(), org.to_owned()));
         }
-    }
-
-    if let Some(tool) = call.as_deref() {
-        // Before the call, not after: a proxy that dies mid-flight must still have said what it
-        // was about to do, and a chain that cannot record it must not make the call at all.
-        let event = tool_event(
-            state,
-            &caller,
-            &server,
-            "tool.invoked",
-            json!({
-                "server": server.name,
-                "tool": tool,
-                "scopes": required_scopes,
-                "aud": server.name,
-            }),
-        );
-        state
-            .audit_org(&org_ctx(state, &tenant, caller.org_id).await?, &event)
-            .await
-            .map_err(|err| {
-                ApiError::problem(
-                    kinds::UNAVAILABLE,
-                    format!("the tool call could not be audited: {err}"),
-                )
-            })?;
     }
 
     let mut target = server.url.trim_end_matches('/').to_owned();
@@ -266,7 +432,6 @@ async fn forward(
         })?;
     let client = crate::outbound::client(&guarded, state.config.mcp_proxy_timeout)
         .map_err(ApiError::internal)?;
-
     let mut request = client.request(
         reqwest::Method::from_bytes(method.as_str().as_bytes())
             .map_err(|_| ApiError::problem(kinds::INVALID_REQUEST, "unsupported HTTP method"))?,
@@ -291,7 +456,6 @@ async fn forward(
             format!("the MCP server could not be reached: {err}"),
         )
     })?;
-
     let status = response.status();
     let content_type = response
         .headers()
@@ -305,19 +469,13 @@ async fn forward(
         )
     })?;
 
-    if let Some(tool) = call.as_deref() {
-        // After the response, and deliberately non-blocking: the call already happened, so failing
-        // to write its completion must not turn a delivered result into an error.
+    for call in &invoked {
         let event = tool_event(
             state,
             &caller,
             &server,
             "tool.completed",
-            json!({
-                "server": server.name,
-                "tool": tool,
-                "status": status.as_u16(),
-            }),
+            json!({ "server": server.name, "tool": call.name, "status": status.as_u16(), "aud": expected_audience }),
         );
         match org_ctx(state, &tenant, caller.org_id).await {
             Ok(ctx) => {
@@ -328,7 +486,6 @@ async fn forward(
             Err(err) => tracing::warn!(%err, "could not resolve the org for tool.completed"),
         }
     }
-
     let mut response = Response::new(axum::body::Body::from(bytes));
     *response.status_mut() =
         StatusCode::from_u16(status.as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
@@ -342,44 +499,46 @@ async fn forward(
     Ok(response)
 }
 
-/// The tool a JSON-RPC body calls, when it is a `tools/call`.
-fn tool_call(payload: &Value) -> Option<String> {
-    if payload.get("jsonrpc").and_then(Value::as_str) != Some("2.0") {
-        return None;
-    }
-    if payload.get("method").and_then(Value::as_str) != Some("tools/call") {
-        return None;
-    }
-    payload
-        .get("params")
-        .and_then(|params| params.get("name"))
-        .and_then(Value::as_str)
-        .map(str::to_owned)
-}
-
-/// Verify the caller's access token and check that the account behind it is still live.
+/// Verify the caller's access token, resource audience and sender-constrained proof.
 async fn authenticate(
     state: &Arc<AppState>,
     tenant: &TenantRow,
+    method: &Method,
+    public_url: &str,
+    expected_audience: &str,
     headers: &HeaderMap,
 ) -> Result<Caller, ApiError> {
     let refusal = || ApiError::bearer(401, "invalid_token", "a valid access token is required");
-    let token = headers
+    let (scheme, token) = headers
         .get(axum::http::header::AUTHORIZATION)
         .and_then(|value| value.to_str().ok())
-        .and_then(|value| {
-            value
-                .strip_prefix("Bearer ")
-                .or_else(|| value.strip_prefix("DPoP "))
-        })
-        .map(str::trim)
-        .filter(|token| !token.is_empty())
+        .and_then(authorization_scheme)
         .ok_or_else(refusal)?;
     let jwks = state.jwks(tenant).await?;
-    let claims = monaca_crypto::verify_jws(token, &jwks, "at+jwt").map_err(|_| refusal())?;
+    let claims = monaca_crypto::verify_jws_with_audience(token, &jwks, "at+jwt", expected_audience)
+        .map_err(|_| refusal())?;
     if claims.get("iss").and_then(Value::as_str) != Some(tenant.issuer.as_str()) {
         return Err(refusal());
     }
+    let proof = crate::oauth::verify_resource_proof(
+        state,
+        tenant,
+        headers,
+        method.as_str(),
+        public_url,
+        token,
+    )
+    .await?;
+    if scheme == "DPoP" && proof.is_none() {
+        return Err(refusal());
+    }
+    let bound_jkt = match claims.get("cnf").and_then(|cnf| cnf.get("jkt")) {
+        None => None,
+        Some(Value::String(value)) if !value.trim().is_empty() => Some(value.as_str()),
+        Some(_) => return Err(refusal()),
+    };
+    monaca_oidc::check_binding(bound_jkt, proof.as_ref()).map_err(|_| refusal())?;
+
     let account_id = claims
         .get("sub")
         .and_then(Value::as_str)
@@ -397,9 +556,6 @@ async fn authenticate(
         .and_then(|raw| OrgId::parse(raw).ok())
         .map(|org| org.uuid())
         .ok_or_else(refusal)?;
-
-    // The same liveness answer introspection gives: a disabled account, a revoked session and a
-    // revoked `jti` all end the token's usefulness, not just its expiry.
     let session_id = claims
         .get("sid")
         .and_then(Value::as_str)
@@ -421,13 +577,55 @@ async fn authenticate(
             .collect(),
         _ => Vec::new(),
     };
-    let agent_id = claims
-        .get("act")
-        .and_then(|act| act.get("sub"))
-        .and_then(Value::as_str)
-        .and_then(|raw| AgentId::parse(raw).ok())
-        .map(|agent| agent.uuid());
-
+    let agent_id = match claims.get("act") {
+        None => None,
+        Some(act) => {
+            let raw = act.get("sub").and_then(Value::as_str).ok_or_else(refusal)?;
+            Some(AgentId::parse(raw).map_err(|_| refusal())?.uuid())
+        }
+    };
+    if let Some(agent_id) = agent_id {
+        let grant_id = GrantId::parse(
+            claims
+                .get("grant_id")
+                .and_then(Value::as_str)
+                .ok_or_else(refusal)?,
+        )
+        .map_err(|_| refusal())?;
+        let org = state
+            .store
+            .org_by_id(tenant, OrgId::from_uuid(org_id))
+            .await
+            .map_err(|_| refusal())?;
+        let mut tx = state
+            .store
+            .begin_org(&org.ctx(tenant))
+            .await
+            .map_err(|_| refusal())?;
+        let agent = state
+            .store
+            .agent(&mut *tx, AgentId::from_uuid(agent_id))
+            .await
+            .map_err(|_| refusal())?;
+        let grant = state
+            .store
+            .grant(&mut *tx, grant_id)
+            .await
+            .map_err(|_| refusal())?;
+        let now = state.now();
+        let valid = agent.is_some_and(|row| row.state == "active")
+            && grant.is_some_and(|row| {
+                row.agent_id == agent_id
+                    && row.account_id == account_id.uuid()
+                    && row.revoked_at.is_none()
+                    && row.expires_at.is_none_or(|expiry| expiry > now)
+                    && row.resource == expected_audience
+            });
+        tx.rollback().await.map_err(|_| refusal())?;
+        if !valid {
+            return Err(refusal());
+        }
+    }
     Ok(Caller {
         account_id,
         agent_id,
@@ -529,7 +727,7 @@ async fn mint_identity(
     let mut claims = json!({
         "iss": tenant.issuer,
         "sub": caller.account_id.to_typed_string(),
-        "aud": server.name,
+        "aud": mcp_audience(&state.config.public_base_url, &tenant.slug, &server.name),
         "org": caller.claims.get("org").cloned().unwrap_or(Value::Null),
         "scope": scope,
         "jti": Uuid::now_v7().to_string(),
@@ -624,26 +822,30 @@ async fn audit_tool(
 mod tests {
     use super::*;
 
-    /// Only a `tools/call` names a tool; every other method must pass through unchecked.
+    /// Only a `tools/call` names a tool; every other method passes through without a tool decision.
     #[test]
-    fn a_tool_is_read_only_from_tools_call() {
+    fn a_tool_is_normalized_from_tools_call() {
         let call = json!({
             "jsonrpc": "2.0",
             "id": 1,
             "method": "tools/call",
             "params": { "name": "search", "arguments": {} },
         });
-        assert_eq!(tool_call(&call).as_deref(), Some("search"));
+        let scopes = serde_json::Map::from_iter([(String::from("search"), json!([]))]);
+        let calls = normalize_tool_calls(&call, &scopes);
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].name, "search");
+        assert!(calls[0].denial.is_none());
 
         let list = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" });
-        assert_eq!(tool_call(&list), None);
+        assert!(normalize_tool_calls(&list, &scopes).is_empty());
 
         let wrong_version = json!({
             "jsonrpc": "1.0",
             "method": "tools/call",
             "params": { "name": "search" },
         });
-        assert_eq!(tool_call(&wrong_version), None);
+        assert!(normalize_tool_calls(&wrong_version, &scopes).is_empty());
     }
 
     /// The caller's own credentials must never be forwarded upstream.
@@ -652,5 +854,43 @@ mod tests {
         assert!(HOP_BY_HOP.contains(&"authorization"));
         assert!(HOP_BY_HOP.contains(&"cookie"));
         assert!(HOP_BY_HOP.contains(&"connection"));
+    }
+
+    #[test]
+    fn audience_is_the_stable_public_resource_url() {
+        assert_eq!(
+            mcp_audience("https://id.example/", "acme", "calendar"),
+            "https://id.example/t/acme/mcp/calendar"
+        );
+    }
+
+    #[test]
+    fn authorization_scheme_is_case_insensitive() {
+        assert_eq!(
+            authorization_scheme("bEaReR token"),
+            Some(("Bearer", "token"))
+        );
+        assert_eq!(authorization_scheme("DPOP token"), Some(("DPoP", "token")));
+        assert_eq!(authorization_scheme("Basic token"), None);
+        assert_eq!(authorization_scheme("Bearer"), None);
+    }
+
+    #[test]
+    fn batch_normalization_keeps_all_tool_items_for_one_decision() {
+        let payload = json!([
+            {"jsonrpc":"2.0", "id":1, "method":"tools/call", "params":{"name":"read"}},
+            {"jsonrpc":"2.0", "id":2, "method":"tools/list"},
+            {"jsonrpc":"2.0", "id":3, "method":"tools/call", "params":{"name":"delete"}}
+        ]);
+        let scopes = serde_json::Map::from_iter([("read".to_owned(), json!(["mcp:read"]))]);
+        let calls = normalize_tool_calls(&payload, &scopes);
+        assert_eq!(calls.len(), 2);
+        assert_eq!(calls[0].name, "read");
+        assert!(calls[0].denial.is_none());
+        assert_eq!(calls[1].name, "delete");
+        assert_eq!(
+            calls[1].denial.as_ref().map(|denial| denial.reason),
+            Some("unknown_tool")
+        );
     }
 }

@@ -14,7 +14,26 @@ export {
 export { Config, createConfig, type EnvLike } from "./config.ts";
 export { createLogger, parseLogLevel, silentLogger, type Logger, type LoggerOptions, type LogFields, type LogLevel, type LogRecord } from "./logger.ts";
 export { createToken, Registry, Token } from "./registry.ts";
-export type { ModuleDb, ModuleDbScope } from "./db.ts";
+export type {
+  ModuleDb,
+  ModuleDbScope,
+  ModuleDbOperation,
+  ModuleDbValue,
+  ModuleDbRecord,
+  ModuleDbRequest,
+  ModuleDbResult,
+} from "./db.ts";
+export {
+  CAPABILITY_TTL_SECONDS,
+  MODULE_CAPABILITY_HEADER,
+  MODULE_CAPABILITY_VERSION,
+  decodeModuleBase64,
+  loadModuleVerificationKey,
+  validateCapability,
+  verifyModuleCapability,
+  type ModuleCapability,
+  type VerifyCapabilityOptions,
+} from "./module-capability.ts";
 export {
   assertValidMountPath,
   defineModule,
@@ -23,6 +42,7 @@ export {
   type ModuleApp,
   type ModuleContext,
   type ModuleDefinition,
+  type ModuleManifest,
   type ModuleMigration,
 } from "./module.ts";
 export { orderModules } from "./graph.ts";

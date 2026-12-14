@@ -19,7 +19,9 @@ use serde_json::{Value, json};
 
 use crate::clients::normalise_scopes;
 use crate::error::{ApiError, kinds};
-use crate::management::{authorize_admin, authorize_admin_read, parse_account, ts};
+use crate::management::{
+    ManagementAccess, ManagementFamily, authorize_admin_family, parse_account, ts,
+};
 use crate::state::AppState;
 
 /// The body of `POST /v1/orgs/{org}/roles`.
@@ -60,7 +62,13 @@ pub async fn create_org_role(
     Path(org): Path<String>,
     Json(body): Json<CreateOrgRoleBody>,
 ) -> Result<Response, ApiError> {
-    let (tenant, admin) = authorize_admin(&state, &headers).await?;
+    let (tenant, admin) = authorize_admin_family(
+        &state,
+        &headers,
+        ManagementAccess::Write,
+        ManagementFamily::Orgs,
+    )
+    .await?;
     let org = state.store.org_by_slug(&tenant, &org).await?;
     let ctx = org.ctx(&tenant);
     let name = body.name.trim();
@@ -112,7 +120,13 @@ pub async fn list_org_roles(
     headers: HeaderMap,
     Path(org): Path<String>,
 ) -> Result<Json<Value>, ApiError> {
-    let (tenant, _) = authorize_admin_read(&state, &headers).await?;
+    let (tenant, _) = authorize_admin_family(
+        &state,
+        &headers,
+        ManagementAccess::Read,
+        ManagementFamily::Orgs,
+    )
+    .await?;
     let org = state.store.org_by_slug(&tenant, &org).await?;
     let ctx = org.ctx(&tenant);
     let mut tx = state.store.begin_org(&ctx).await?;
@@ -129,7 +143,13 @@ pub async fn update_org_role(
     Path((org, role)): Path<(String, String)>,
     Json(body): Json<UpdateOrgRoleBody>,
 ) -> Result<Json<Value>, ApiError> {
-    let (tenant, admin) = authorize_admin(&state, &headers).await?;
+    let (tenant, admin) = authorize_admin_family(
+        &state,
+        &headers,
+        ManagementAccess::Write,
+        ManagementFamily::Orgs,
+    )
+    .await?;
     let org = state.store.org_by_slug(&tenant, &org).await?;
     let ctx = org.ctx(&tenant);
     let role_id = parse_role(&role)?;
@@ -195,7 +215,13 @@ pub async fn delete_org_role(
     headers: HeaderMap,
     Path((org, role)): Path<(String, String)>,
 ) -> Result<StatusCode, ApiError> {
-    let (tenant, admin) = authorize_admin(&state, &headers).await?;
+    let (tenant, admin) = authorize_admin_family(
+        &state,
+        &headers,
+        ManagementAccess::Write,
+        ManagementFamily::Orgs,
+    )
+    .await?;
     let org = state.store.org_by_slug(&tenant, &org).await?;
     let ctx = org.ctx(&tenant);
     let role_id = parse_role(&role)?;
@@ -242,7 +268,13 @@ pub async fn list_member_roles(
     headers: HeaderMap,
     Path((org, account)): Path<(String, String)>,
 ) -> Result<Json<Value>, ApiError> {
-    let (tenant, _) = authorize_admin_read(&state, &headers).await?;
+    let (tenant, _) = authorize_admin_family(
+        &state,
+        &headers,
+        ManagementAccess::Read,
+        ManagementFamily::Orgs,
+    )
+    .await?;
     let org = state.store.org_by_slug(&tenant, &org).await?;
     let ctx = org.ctx(&tenant);
     let account_id = parse_account(&account)?;
@@ -271,7 +303,13 @@ pub async fn assign_member_role(
     Path((org, account)): Path<(String, String)>,
     Json(body): Json<AssignOrgRoleBody>,
 ) -> Result<StatusCode, ApiError> {
-    let (tenant, admin) = authorize_admin(&state, &headers).await?;
+    let (tenant, admin) = authorize_admin_family(
+        &state,
+        &headers,
+        ManagementAccess::Write,
+        ManagementFamily::Orgs,
+    )
+    .await?;
     let org = state.store.org_by_slug(&tenant, &org).await?;
     let ctx = org.ctx(&tenant);
     let account_id = parse_account(&account)?;
@@ -322,7 +360,13 @@ pub async fn unassign_member_role(
     headers: HeaderMap,
     Path((org, account, role)): Path<(String, String, String)>,
 ) -> Result<StatusCode, ApiError> {
-    let (tenant, admin) = authorize_admin(&state, &headers).await?;
+    let (tenant, admin) = authorize_admin_family(
+        &state,
+        &headers,
+        ManagementAccess::Write,
+        ManagementFamily::Orgs,
+    )
+    .await?;
     let org = state.store.org_by_slug(&tenant, &org).await?;
     let ctx = org.ctx(&tenant);
     let account_id = parse_account(&account)?;

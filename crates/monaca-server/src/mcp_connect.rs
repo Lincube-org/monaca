@@ -1,5 +1,8 @@
 //! The MCP Token Vault's browser flow — R3.
 //!
+//! This remains server-owned until the independently runnable MCP worker owns upstream OAuth;
+//! public routing must never expose a partial or unauthenticated replacement.
+//!
 //! An upstream MCP server that speaks OAuth needs a credential per person: the point of a
 //! model-context host is that the tool sees *whose* agent is calling. This module is the
 //! authorization-code half of that:
@@ -96,6 +99,18 @@ pub async fn mcp_authorize(
             "this MCP server has no OAuth client id",
         ));
     };
+    let authorization = crate::outbound::guard(
+        authorization_endpoint,
+        443,
+        state.config.allow_private_outbound,
+    )
+    .await
+    .map_err(|_| {
+        ApiError::problem(
+            kinds::INVALID_REQUEST,
+            "the OAuth authorization endpoint was refused",
+        )
+    })?;
 
     let verifier = hex::encode(monaca_crypto::generate_challenge());
     let challenge = pkce_challenge(&verifier);
@@ -114,7 +129,7 @@ pub async fn mcp_authorize(
         )
         .await?;
 
-    let mut url = format!("{authorization_endpoint}?response_type=code");
+    let mut url = format!("{}?response_type=code", authorization.url);
     url.push_str(&format!("&client_id={}", urlencode(client_id)));
     url.push_str(&format!(
         "&redirect_uri={}",

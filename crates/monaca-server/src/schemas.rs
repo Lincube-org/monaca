@@ -79,6 +79,8 @@ pub struct ClientView {
     pub token_auth_method: String,
     /// Scopes the application may request.
     pub scopes: Vec<String>,
+    /// OAuth grants enabled for the client.
+    pub grant_types: Vec<String>,
     /// Registered redirect URIs.
     pub redirect_uris: Vec<String>,
     /// RP-initiated-logout targets.
@@ -110,6 +112,8 @@ pub struct CreatedClientView {
     pub token_auth_method: String,
     /// Scopes the application may request.
     pub scopes: Vec<String>,
+    /// OAuth grants enabled for the client.
+    pub grant_types: Vec<String>,
     /// Registered redirect URIs.
     pub redirect_uris: Vec<String>,
     /// RP-initiated-logout targets.
@@ -139,6 +143,7 @@ impl CreatedClientView {
             kind: client.kind,
             token_auth_method: client.token_auth_method,
             scopes: client.scopes,
+            grant_types: client.grant_types,
             redirect_uris: client.redirect_uris,
             post_logout_redirect_uris: client.post_logout_redirect_uris,
             backchannel_logout_uri: client.backchannel_logout_uri,

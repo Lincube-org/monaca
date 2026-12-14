@@ -1,6 +1,6 @@
 import type { Hono } from "hono";
 import type { Config } from "./config.ts";
-import type { ModuleDb } from "./db.ts";
+import type { ModuleDb, ModuleDbOperation } from "./db.ts";
 import { KernelError } from "./errors.ts";
 import type { Logger } from "./logger.ts";
 import type { Registry } from "./registry.ts";
@@ -67,6 +67,38 @@ export interface ModuleDefinition {
 /** A validated, normalised module. Produced only by {@link defineModule}. */
 export interface Module extends ModuleDefinition {
   readonly dependsOn: readonly string[];
+}
+
+/** Declarative metadata used by the untrusted worker host; it contains no executable hooks. */
+export interface ModuleManifest {
+  readonly name: string;
+  readonly version: string;
+  readonly entry: string;
+  readonly mountPath: string;
+  readonly rootMetadataPaths?: readonly string[];
+  readonly dependsOn?: readonly string[];
+  readonly toolScopes?: readonly string[];
+  /** Trusted tool authorization enforced by the host before invoking worker code. */
+  readonly toolScopeMap?: Readonly<Record<string, readonly string[]>>;
+  /** Explicit database grants. An undeclared table, operation or schema is denied. */
+  readonly databasePermissions?: readonly {
+    readonly tool: string;
+    readonly table: string;
+    readonly scope: "org" | "tenant";
+    readonly operation: ModuleDbOperation;
+    readonly columns?: readonly string[];
+    /** Maximum number of rows a select operation may return. Required only for `select`. */
+    readonly maxRows?: number;
+    /** Database filter column -> argument name from the authenticated tool call. */
+    readonly filterArguments?: Readonly<Record<string, string>>;
+    /** Database value column -> argument name from the authenticated tool call. */
+    readonly valueArguments?: Readonly<Record<string, string>>;
+    readonly requiredScopes: readonly string[];
+  }[];
+  readonly policy?: string;
+  readonly migrations?: readonly ModuleMigration[];
+  readonly tablePrefix: string;
+  readonly allowedEnv?: readonly string[];
 }
 
 const NAME_PATTERN = /^[a-z][a-z0-9-]{0,39}$/;

@@ -28,8 +28,10 @@ pub struct Cli {
 /// What to do.
 #[derive(Debug, Subcommand)]
 pub enum Command {
-    /// Start the HTTP server.
+    /// Start the HTTP server. Delivery is processed by the separate `delivery-worker` service.
     Serve(ServeArgs),
+    /// Poll and deliver outbox messages using only the app-role tenant database connection.
+    DeliveryWorker,
     /// Apply the control, tenant and org migration sets.
     Migrate,
     /// Seed the dev/CI tenants, accounts and clients.

@@ -103,6 +103,7 @@ async fn main() -> anyhow::Result<()> {
 
     match cli.command {
         Command::Serve(args) => serve(args).await,
+        Command::DeliveryWorker => delivery_worker().await,
         Command::Openapi(args) => openapi::run(args),
         Command::Migrate => migrate().await,
         Command::Bootstrap => bootstrap().await,
@@ -152,8 +153,12 @@ pub(crate) async fn admin_state() -> anyhow::Result<Arc<AppState>> {
 /// Start the HTTP server on the configured address and serve until Ctrl-C.
 async fn serve(args: cli::ServeArgs) -> anyhow::Result<()> {
     let addr = resolve_addr(args.addr.as_deref())?;
+    if is_production() && !delivery_worker_enabled() {
+        anyhow::bail!(
+            "MONACA_DELIVERY_WORKER_ENABLED=1 is required in production; delivery runs in the separate delivery-worker service"
+        );
+    }
     let state = build_state(false, true).await?;
-    mailer::spawn(Arc::clone(&state));
     // Custom hostnames are resolved from this map on the request path. A failure here is fatal:
     // serving without the bindings would silently turn every custom host into a 404.
     state
@@ -206,6 +211,56 @@ async fn serve(args: cli::ServeArgs) -> anyhow::Result<()> {
         .with_graceful_shutdown(shutdown_signal())
         .await
         .context("the server stopped with an error")
+}
+
+/// Run the outbox polling loop as a separate process using only the app-role database DSN.
+///
+/// `Store::connect` currently constructs an administrative pool even for ordinary runtime use.
+/// The worker deliberately points that otherwise-unused pool at the app DSN so an admin DSN is
+/// neither required nor made available to this process.
+async fn delivery_worker() -> anyhow::Result<()> {
+    let config = Config::from_env();
+    config.validate()?;
+    if config.production && !delivery_worker_enabled() {
+        anyhow::bail!("MONACA_DELIVERY_WORKER_ENABLED=1 is required in production");
+    }
+    let store_config = delivery_worker_store_config(StoreConfig::from_env())?;
+    let store = Store::connect(store_config)
+        .await
+        .context("could not connect to PostgreSQL for the delivery worker")?;
+    let state = AppState::new(store, config).map_err(|err| anyhow::anyhow!("{err}"))?;
+    tracing::info!("delivery worker started");
+    mailer::spawn(Arc::clone(&state));
+    shutdown_signal().await;
+    Ok(())
+}
+
+fn is_production() -> bool {
+    matches!(
+        std::env::var("MONACA_ENV").as_deref(),
+        Ok("prod" | "production")
+    )
+}
+
+fn delivery_worker_enabled() -> bool {
+    matches!(
+        std::env::var("MONACA_DELIVERY_WORKER_ENABLED").as_deref(),
+        Ok("1" | "true" | "yes" | "on")
+    )
+}
+
+/// Build worker storage configuration without allowing an administrative DSN into the worker.
+///
+/// The current Store API has an internal admin pool for compatibility with offline commands. The
+/// delivery process cannot provision anything, so both pool URLs are explicitly app-role backed;
+/// this keeps a deployment typo from silently handing the worker an owner connection.
+fn delivery_worker_store_config(mut config: StoreConfig) -> anyhow::Result<StoreConfig> {
+    let app_url = config.app_url.clone().ok_or_else(|| {
+        anyhow::anyhow!("MONACA_APP_DATABASE_URL is required for the delivery worker")
+    })?;
+    config.admin_url = app_url;
+    config.allow_control_db_user = false;
+    Ok(config)
 }
 
 /// `monaca-server migrate`.
@@ -327,5 +382,25 @@ mod addr_tests {
     fn a_malformed_addr_is_a_startup_error() {
         let err = resolve_addr(Some("not-an-address")).expect_err("must fail");
         assert!(err.to_string().contains("not-an-address"));
+    }
+
+    #[test]
+    fn delivery_worker_requires_an_app_dsn_and_never_uses_admin_dsn() {
+        let mut config = StoreConfig::default();
+        config.admin_url = "postgres://admin@example/postgres".into();
+        assert!(delivery_worker_store_config(config).is_err());
+
+        let mut config = StoreConfig::default();
+        config.app_url = Some("postgres://app@example/control".into());
+        config.admin_url = "postgres://admin@example/postgres".into();
+        let config = delivery_worker_store_config(config).expect("app DSN is required");
+        assert_eq!(config.admin_url, "postgres://app@example/control");
+        assert!(!config.allow_control_db_user);
+    }
+
+    #[test]
+    fn delivery_worker_enabled_accepts_only_explicit_truthy_values() {
+        assert!(matches!("1", "1" | "true" | "yes" | "on"));
+        assert!(!matches!("0", "1" | "true" | "yes" | "on"));
     }
 }

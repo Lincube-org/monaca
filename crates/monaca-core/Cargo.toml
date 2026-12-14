@@ -11,7 +11,7 @@ publish.workspace = true
 
 [dependencies]
 monaca-types = { workspace = true }
-monaca-policy = { workspace = true }
+monaca-policy = { workspace = true, features = ["cedar"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
 jsonwebtoken = { workspace = true }

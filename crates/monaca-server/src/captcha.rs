@@ -121,7 +121,17 @@ pub async fn enforce(
         (url, false)
     };
 
-    let request = state.http.post(&url);
+    let guarded = crate::outbound::guard(&url, 443, state.config.allow_private_outbound)
+        .await
+        .map_err(|refusal| {
+            ApiError::internal(format!(
+                "the CAPTCHA provider endpoint was refused: {}",
+                refusal.detail()
+            ))
+        })?;
+    let client = crate::outbound::client(&guarded, std::time::Duration::from_secs(10))
+        .map_err(ApiError::internal)?;
+    let request = client.post(guarded.url.clone());
     let response = if is_cap {
         // Cap Standalone documents a JSON body; the other three read a form.
         request
@@ -134,13 +144,12 @@ pub async fn enforce(
             .send()
             .await
     }
-    .map_err(|err| {
-        ApiError::internal(format!("the CAPTCHA provider could not be reached: {err}"))
-    })?;
+    .map_err(|_| ApiError::internal("the CAPTCHA provider could not be reached"))?;
     let status = response.status();
-    let body = response.bytes().await.map_err(|err| {
-        ApiError::internal(format!("the CAPTCHA answer could not be read: {err}"))
-    })?;
+    let body = response
+        .bytes()
+        .await
+        .map_err(|_| ApiError::internal("the CAPTCHA answer could not be read"))?;
     if !status.is_success() {
         // Cap reports a rejected, expired or already redeemed token with a 4xx and
         // `{"success":false}`; that is a failed challenge, not a server fault.
@@ -155,7 +164,7 @@ pub async fn enforce(
         )));
     }
     let passed = verification_passed(&body)
-        .map_err(|err| ApiError::internal(format!("the CAPTCHA answer was malformed: {err}")))?;
+        .map_err(|_| ApiError::internal("the CAPTCHA answer was malformed"))?;
     if !passed {
         return Err(ApiError::problem(
             kinds::CAPTCHA_FAILED,

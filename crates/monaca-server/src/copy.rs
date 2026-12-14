@@ -23,7 +23,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::error::{ApiError, kinds};
-use crate::management::{authorize_admin, authorize_admin_read};
+use crate::management::{ManagementAccess, ManagementFamily, authorize_admin_family};
 use crate::state::AppState;
 
 /// The most overrides one language may carry; the hosted dictionary is far smaller.
@@ -54,7 +54,13 @@ pub async fn get_sign_in_copy(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
 ) -> Result<Json<Value>, ApiError> {
-    let (tenant, _) = authorize_admin_read(&state, &headers).await?;
+    let (tenant, _) = authorize_admin_family(
+        &state,
+        &headers,
+        ManagementAccess::Read,
+        ManagementFamily::SignIn,
+    )
+    .await?;
     Ok(Json(copy_document(&state, &tenant).await?))
 }
 
@@ -64,7 +70,13 @@ pub async fn update_sign_in_copy(
     headers: HeaderMap,
     Json(body): Json<UpdateSignInCopyBody>,
 ) -> Result<Json<Value>, ApiError> {
-    let (tenant, admin) = authorize_admin(&state, &headers).await?;
+    let (tenant, admin) = authorize_admin_family(
+        &state,
+        &headers,
+        ManagementAccess::Write,
+        ManagementFamily::SignIn,
+    )
+    .await?;
     if body.default_language.is_none() && body.phrases.is_none() {
         return Err(ApiError::problem(
             kinds::INVALID_REQUEST,

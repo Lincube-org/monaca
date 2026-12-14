@@ -28,6 +28,8 @@ const DEV_CONSOLE_CLIENT_SECRET: &str = "dev-console-client-secret";
 const DEV_APP_DB_PASSWORD: &str = "monaca_app_dev";
 /// The dev/ci default for `MONACA_MODULE_DB_PASSWORD`; `MONACA_ENV=prod` refuses it.
 const DEV_MODULE_DB_PASSWORD: &str = "monaca_module_dev";
+/// The dev/ci default for `MONACA_GATEWAY_DB_PASSWORD`; `MONACA_ENV=prod` refuses it.
+const DEV_GATEWAY_DB_PASSWORD: &str = "monaca_gateway_dev";
 
 /// The server's configuration.
 #[derive(Clone)]
@@ -99,6 +101,10 @@ pub struct Config {
     pub module_db_user: String,
     /// Its password (`MONACA_MODULE_DB_PASSWORD`); `bootstrap` creates or updates the role with it.
     pub module_db_password: String,
+    /// The least-privilege login for the Bun gateway's shared BFF session tables.
+    pub gateway_db_user: String,
+    /// Its password (`MONACA_GATEWAY_DB_PASSWORD`); `migrate` provisions the role and grants.
+    pub gateway_db_password: String,
     /// The least-privilege tenant-pool DSN (`MONACA_APP_DATABASE_URL`), when configured. `serve`
     /// refuses to start without it unless `MONACA_ALLOW_SUPERUSER_TENANT_POOLS=1` is set.
     pub app_database_url: Option<String>,
@@ -353,6 +359,13 @@ impl Config {
             module_db_password: seeded(
                 "MONACA_MODULE_DB_PASSWORD",
                 DEV_MODULE_DB_PASSWORD,
+                production,
+            ),
+            gateway_db_user: env("MONACA_GATEWAY_DB_USER")
+                .unwrap_or_else(|| "monaca_gateway".to_owned()),
+            gateway_db_password: seeded(
+                "MONACA_GATEWAY_DB_PASSWORD",
+                DEV_GATEWAY_DB_PASSWORD,
                 production,
             ),
             app_database_url: env("MONACA_APP_DATABASE_URL"),
@@ -610,6 +623,13 @@ impl Config {
             DEV_MODULE_DB_PASSWORD,
             "module data-plane role password",
         );
+        require_seed(
+            &mut problems,
+            "MONACA_GATEWAY_DB_PASSWORD",
+            &self.gateway_db_password,
+            DEV_GATEWAY_DB_PASSWORD,
+            "gateway session role password",
+        );
 
         reject("bootstrap", problems)
     }
@@ -720,6 +740,8 @@ mod tests {
             app_db_password: DEV_APP_DB_PASSWORD.into(),
             module_db_user: "monaca_module".into(),
             module_db_password: DEV_MODULE_DB_PASSWORD.into(),
+            gateway_db_user: "monaca_gateway".into(),
+            gateway_db_password: DEV_GATEWAY_DB_PASSWORD.into(),
             app_database_url: None,
             production: false,
             kek_hex: "11".repeat(32),
@@ -760,6 +782,7 @@ mod tests {
         config.console_client_secret = "explicit-console-secret".into();
         config.app_db_password = "explicit-app-password".into();
         config.module_db_password = "explicit-module-password".into();
+        config.gateway_db_password = "explicit-gateway-password".into();
     }
 
     #[test]
@@ -814,6 +837,7 @@ mod tests {
         );
         assert!(text.contains("MONACA_CONSOLE_CLIENT_SECRET"), "{text}");
         assert!(text.contains("MONACA_APP_DB_PASSWORD"), "{text}");
+        assert!(text.contains("MONACA_GATEWAY_DB_PASSWORD"), "{text}");
     }
 
     #[test]
@@ -825,6 +849,8 @@ mod tests {
         config.admin_client_secret = String::new();
         config.console_client_secret = String::new();
         config.app_db_password = String::new();
+        config.module_db_password = String::new();
+        config.gateway_db_password = String::new();
 
         assert!(config.validate().is_ok());
     }
@@ -862,6 +888,12 @@ mod tests {
         config.module_db_password = DEV_MODULE_DB_PASSWORD.into();
         let err = config.validate_bootstrap().expect_err("must fail");
         assert!(err.to_string().contains("MONACA_MODULE_DB_PASSWORD"));
+
+        let mut config = prod_config();
+        seed_all(&mut config);
+        config.gateway_db_password = DEV_GATEWAY_DB_PASSWORD.into();
+        let err = config.validate_bootstrap().expect_err("must fail");
+        assert!(err.to_string().contains("MONACA_GATEWAY_DB_PASSWORD"));
     }
 
     #[test]

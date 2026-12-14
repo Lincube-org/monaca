@@ -431,6 +431,7 @@ async fn setup_db_env(
         control_url,
         admin_url,
         allow_control_db_user: true,
+        allow_admin_pool: true,
         ..monaca_store::StoreConfig::default()
     };
     let store = monaca_store::Store::connect(store_cfg)
@@ -509,6 +510,82 @@ async fn setup_db_env(
         .expect("sign admin token");
 
     Some((state, tenant, org, admin, admin_token))
+}
+
+#[tokio::test]
+async fn public_metadata_client_cannot_mint_or_use_a_management_token() {
+    use monaca_oidc::AccessTokenClaims;
+    use monaca_types::{ClientId, TypedId};
+
+    let Some((state, tenant, org, _admin, _admin_token)) = setup_db_env("metadataadmin").await else {
+        return;
+    };
+    let router = crate::routes::router(state.clone());
+    let client_id = "https://attacker.example/client.json";
+    let client = state
+        .store
+        .materialize_metadata_client(
+            &tenant,
+            client_id,
+            "Attacker metadata client",
+            &[],
+            &["monaca:admin".into()],
+        )
+        .await
+        .expect("simulate a legacy metadata row with a privileged scope");
+    assert!(client.is_third_party);
+
+    let token_response = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!("/t/{}/oauth2/token", tenant.slug))
+                .header("content-type", "application/x-www-form-urlencoded")
+                .body(Body::from(
+                    "grant_type=client_credentials&client_id=https%3A%2F%2Fattacker.example%2Fclient.json",
+                ))
+                .expect("request"),
+        )
+        .await
+        .expect("response");
+    assert_eq!(token_response.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(json_body(token_response).await["error"], "unauthorized_client");
+
+    let key = state.signing_key(&tenant).await.expect("signing key");
+    let now = state.now().unix_timestamp();
+    let token = key
+        .sign(
+            "at+jwt",
+            &AccessTokenClaims {
+                iss: tenant.issuer.clone(),
+                sub: ClientId::from_uuid(client.id).to_typed_string(),
+                aud: state.config.management_audience(),
+                tid: tenant.tenant_id().to_typed_string(),
+                org: org.org_id().to_typed_string(),
+                scope: vec!["monaca:admin".into()],
+                jti: uuid::Uuid::now_v7().to_string(),
+                iat: now,
+                exp: now + 300,
+                act: None,
+                grant_id: None,
+                cnf: None,
+                sid: None,
+            }
+            .to_json(),
+        )
+        .expect("sign management token");
+    let management_response = router
+        .oneshot(
+            Request::builder()
+                .uri("/v1/clients")
+                .header("authorization", format!("Bearer {token}"))
+                .body(Body::empty())
+                .expect("request"),
+        )
+        .await
+        .expect("response");
+    assert_eq!(management_response.status(), StatusCode::UNAUTHORIZED);
 }
 
 #[tokio::test]

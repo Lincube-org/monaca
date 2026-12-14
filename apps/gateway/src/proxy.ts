@@ -60,6 +60,37 @@ export function upstreamHeaders(request: Request, options: ForwardOptions = {}):
   return headers;
 }
 
+/**
+ * Refuse path encodings that a later HTTP parser could reinterpret as a separator or dot segment.
+ * Proxy callers must validate the raw URL pathname before resolving it against an upstream base.
+ */
+export function isSafeProxyPath(pathname: string): boolean {
+  if (!pathname.startsWith("/") || pathname.includes("\\")) return false;
+
+  for (const segment of pathname.split("/")) {
+    let decoded = segment;
+    let settled = false;
+    for (let depth = 0; depth < 8; depth += 1) {
+      try {
+        const next = decodeURIComponent(decoded);
+        if (next === decoded) {
+          settled = true;
+          break;
+        }
+        decoded = next;
+      } catch {
+        return false;
+      }
+      if (decoded === "." || decoded === ".." || /[\\/\u0000-\u001f\u007f]/.test(decoded)) {
+        return false;
+      }
+    }
+    if (!settled) return false;
+  }
+
+  return true;
+}
+
 function hasBody(method: string): boolean {
   return method !== "GET" && method !== "HEAD";
 }

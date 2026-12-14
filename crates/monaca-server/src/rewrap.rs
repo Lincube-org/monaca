@@ -91,6 +91,16 @@ const TENANT_COLUMNS: &[SealedColumn] = &[
         column: "code_verifier_enc",
         filter: None,
     },
+    SealedColumn { table: "tenant.sso_states", key: "id", column: "code_verifier_enc", filter: None },
+    SealedColumn { table: "tenant.saml_sp_keys", key: "id", column: "private_enc", filter: None },
+    SealedColumn { table: "tenant.audit_checkpoint_keys", key: "id", column: "private_enc", filter: None },
+    SealedColumn { table: "tenant.mcp_servers", key: "id", column: "static_headers_enc", filter: None },
+    SealedColumn { table: "tenant.mcp_servers", key: "id", column: "oauth_client_secret_enc", filter: None },
+    SealedColumn { table: "tenant.mcp_upstream_tokens", key: "id", column: "access_token_enc", filter: None },
+    SealedColumn { table: "tenant.mcp_upstream_tokens", key: "id", column: "refresh_token_enc", filter: None },
+    SealedColumn { table: "tenant.mcp_oauth_states", key: "id", column: "code_verifier_enc", filter: None },
+    SealedColumn { table: "tenant.ldap_connectors", key: "id", column: "bind_password_sealed", filter: None },
+    SealedColumn { table: "tenant.hooks", key: "id", column: "secret_enc", filter: None },
 ];
 
 /// The control-plane DSNs, sealed directly with the platform KEK rather than a tenant DEK.

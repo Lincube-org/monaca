@@ -19,6 +19,12 @@ additions:
 |---|---|
 | `client_id` | must be **exactly** the URL it was fetched from — a document that names a different id is a different client |
 | `redirect_uris` | every entry must be an https URL on the **same host** as the document |
+| `scope` | may not contain `monaca:admin` or a `monaca:admin:*` scope; those are never self-service client grants |
+
+Metadata clients are public third-party clients. They always require user consent and may use only
+`authorization_code` and `refresh_token`; `client_credentials`, device, CIBA and token exchange are
+refused even when listed by a document. The token endpoint enforces this from the URL-shaped client
+identifier, so ignoring a document's unsupported grant metadata cannot widen its authority.
 
 The second rule is the security-relevant one. Without it, anyone who can host a document can claim
 someone else's redirect target.
@@ -49,9 +55,6 @@ error that distinguishes "private IP" from "404" tells an attacker which URLs ex
 
 ## What this contract does not decide
 
-- Whether a fetched document may request `client_credentials` (a document anyone can host asking for
-  a machine grant is a different risk from a redirect-based login). **Default: no** — only
-  `authorization_code` with PKCE.
 - Whether the document may be *pinned* by an administrator to stop it changing. Deferred.
 
 ## Verification plan

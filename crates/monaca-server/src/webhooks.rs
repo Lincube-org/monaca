@@ -3,7 +3,8 @@
 //! A webhook is an outbound subscription to audit actions. When the server appends a matching
 //! event it posts the event to the tenant's endpoint, signed with a tenant-specific key. Delivery
 //! happens after the audit row is committed, in a detached task: a slow or dead endpoint must
-//! never delay the request that produced the event.
+//! never delay the request that produced the event. This is the explicit server fallback until a
+//! webhook worker is deployed, not a second hidden worker implementation.
 //!
 //! The signing key is sealed at rest (like every credential blob). It is returned once when the
 //! webhook is created and again when it is rotated; a list never echoes it, so a stolen console
@@ -28,9 +29,7 @@ use sha2::Sha256;
 use uuid::Uuid;
 
 use crate::error::{ApiError, kinds};
-use crate::management::{
-    ManagementAccess, ManagementFamily, authorize_admin_family, authorize_admin_read, ts,
-};
+use crate::management::{ManagementAccess, ManagementFamily, authorize_admin_family, ts};
 use crate::state::AppState;
 
 /// Audit actions a tenant may subscribe to.
@@ -363,7 +362,13 @@ pub async fn list_webhook_deliveries(
     Query(query): Query<DeliveriesQuery>,
     headers: HeaderMap,
 ) -> Result<Json<Value>, ApiError> {
-    let (tenant, _) = authorize_admin_read(&state, &headers).await?;
+    let (tenant, _) = authorize_admin_family(
+        &state,
+        &headers,
+        ManagementAccess::Read,
+        ManagementFamily::Hooks,
+    )
+    .await?;
     let id = parse_webhook_id(&id)?;
     if state.store.webhook(&tenant, id).await?.is_none() {
         return Err(ApiError::not_found("webhook"));
@@ -385,7 +390,13 @@ pub async fn list_webhook_dead_letters(
     Query(query): Query<DeliveriesQuery>,
     headers: HeaderMap,
 ) -> Result<Json<Value>, ApiError> {
-    let (tenant, _) = authorize_admin_read(&state, &headers).await?;
+    let (tenant, _) = authorize_admin_family(
+        &state,
+        &headers,
+        ManagementAccess::Read,
+        ManagementFamily::Hooks,
+    )
+    .await?;
     let id = parse_webhook_id(&id)?;
     if state.store.webhook(&tenant, id).await?.is_none() {
         return Err(ApiError::not_found("webhook"));

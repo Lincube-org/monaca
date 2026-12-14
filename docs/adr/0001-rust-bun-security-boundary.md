@@ -13,6 +13,7 @@ Monaca combines performance- and security-critical identity protocols (OIDC/OAut
 2. **Bun owns edge composition, BFF, SDK, MCP guard, and hosted UIs:**
    - `apps/gateway` (Hono on Bun), `packages/kernel`, `packages/mcp`, `packages/sdk`, `packages/ui`, `apps/console`, and `apps/auth-ui` handle BFF session cookies (keeping OAuth tokens server-side), module hosting, SDK ergonomics, and frontend rendering.
    - Bun modules may write only to their own `mod_<name>_*` tables and must route core identity reads and audit appends through `monaca-server` APIs (`/v1/*` and `/internal/*`).
+   - A narrow exception is the isolated-module capability signer in `apps/gateway`: it signs a 30-second Ed25519 assertion for the already-verified, audited MCP request. The matching public key is held by the worker, which has no database credential. The assertion binds the broker operation to a request hash, and shared PostgreSQL state makes the operation one-time across gateway instances. This signer holds no OIDC signing key or identity credential.
 3. **`@monaca/core` (`monaca-core` + `monaca-napi`) is strictly zero-I/O:**
    - The `napi-rs` native module performs no database connections, no network calls, and spawns no `tokio` runtime.
    - Dynamic state (JWKS, revocation sets, Cedar policies/entities) is fetched by TypeScript (`apps/gateway/src/jwks.ts`) and pushed into in-process verifier/authorizer caches; `@monaca/mcp` fails closed (`503`) before initial JWKS sync.

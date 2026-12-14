@@ -161,8 +161,10 @@ pub async fn request_sign_in_code(
     State(state): State<Arc<AppState>>,
     Path((tenant_slug, iid)): Path<(String, String)>,
     client_ip: ClientIp,
+    headers: HeaderMap,
     Json(body): Json<PhoneBody>,
 ) -> Result<Json<Value>, ApiError> {
+    crate::protocol::require_interaction_cookie(&state, &headers, &iid)?;
     state
         .enforce_ip_rate_limit(client_ip.0, "interaction")
         .await?;
@@ -195,6 +197,7 @@ pub async fn verify_sign_in_code(
     headers: HeaderMap,
     Json(body): Json<PhoneVerifyBody>,
 ) -> Result<Response, ApiError> {
+    crate::protocol::require_interaction_cookie(&state, &headers, &iid)?;
     state
         .enforce_ip_rate_limit(client_ip.0, "interaction")
         .await?;

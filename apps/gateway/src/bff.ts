@@ -11,10 +11,11 @@
  * actually calls, `apps/console/src/api/client.ts`) are registered before the `/bff/api/*`
  * catch-all so the rewrite never turns them into `/v1/session`.
  */
+import { randomBytes } from "node:crypto";
 import type { Context, Hono } from "hono";
 import type { Logger } from "@monaca/kernel";
 import { problemResponse } from "@monaca/mcp";
-import { forward } from "./proxy.ts";
+import { forward, isSafeProxyPath } from "./proxy.ts";
 import type { GatewayConfig } from "./config.ts";
 import {
   clearSessionCookie,
@@ -23,8 +24,9 @@ import {
   type BffOrg,
   type BffRole,
   type BffSession,
+  type BffTokens,
   type ManagementTier,
-  type SessionStore,
+  type SessionStorage,
 } from "./sessions.ts";
 
 /** Refresh the access token this long before it actually expires (§9). */
@@ -33,7 +35,7 @@ const UPSTREAM_TIMEOUT_MS = 10 * 1000;
 
 export interface BffDeps {
   readonly config: GatewayConfig;
-  readonly sessions: SessionStore;
+  readonly sessions: SessionStorage;
   readonly logger: Logger;
 }
 
@@ -167,15 +169,21 @@ async function lookupMe(
   }
 }
 
-function currentSession(c: Context, deps: BffDeps): BffSession | undefined {
+async function currentSession(c: Context, deps: BffDeps): Promise<BffSession | undefined> {
   const id = readCookie(c.req.header("cookie"), deps.config.sessionCookieName);
-  return deps.sessions.get(id);
+  return await deps.sessions.get(id);
 }
 
-function redirect(location: string, setCookie?: string): Response {
-  const headers: Record<string, string> = { location };
-  if (setCookie !== undefined) headers["set-cookie"] = setCookie;
+function redirect(location: string, setCookie?: string | readonly string[]): Response {
+  const headers = new Headers({ location });
+  for (const cookie of typeof setCookie === "string" ? [setCookie] : setCookie ?? []) headers.append("set-cookie", cookie);
   return new Response(null, { status: 302, headers });
+}
+
+function invalidLogin(config: GatewayConfig): Response {
+  const response = problem(400, "MONACA_LOGIN_STATE_INVALID", "Invalid login state", "Start the sign-in again from /bff/login.");
+  response.headers.append("set-cookie", clearSessionCookie("monaca_login", config.sessionSecureCookie));
+  return response;
 }
 
 function problem(status: number, code: string, title: string, detail?: string): Response {
@@ -202,11 +210,19 @@ async function ensureFreshToken(session: BffSession, deps: BffDeps): Promise<voi
     deps.sessions.destroy(session.id);
     throw new UnauthenticatedError("refresh rejected");
   }
-  session.tokens = {
+  const tokens: BffTokens = {
     accessToken: result.body.access_token,
     refreshToken: result.body.refresh_token ?? refreshToken,
     expiresAt: Date.now() + result.body.expires_in * 1000,
   };
+  const updated = await deps.sessions.updateTokens(session.id, tokens, session.tokens.accessToken);
+  if (!updated) {
+    const current = await deps.sessions.get(session.id);
+    if (current === undefined) throw new UnauthenticatedError("session refresh raced");
+    session.tokens = current.tokens;
+    return;
+  }
+  session.tokens = tokens;
 }
 
 export function registerBffRoutes(app: Hono, deps: BffDeps): void {
@@ -214,8 +230,9 @@ export function registerBffRoutes(app: Hono, deps: BffDeps): void {
 
   // --- sign-in --------------------------------------------------------------------------------
 
-  app.get("/bff/login", () => {
-    const ticket = sessions.createTicket();
+  app.get("/bff/login", async () => {
+    const browserCookie = randomBytes(32).toString("base64url");
+    const ticket = await sessions.createTicket(browserCookie);
     const params = new URLSearchParams({
       response_type: "code",
       client_id: config.consoleClientId,
@@ -231,23 +248,24 @@ export function registerBffRoutes(app: Hono, deps: BffDeps): void {
       resource: `${config.publicBaseUrl}/v1`,
     });
     logger.debug("bff: login redirect", { tenant: config.tenant });
-    return redirect(`${config.publicBaseUrl}/t/${encodeURIComponent(config.tenant)}/oauth2/authorize?${params}`);
+    return redirect(
+      `${config.publicBaseUrl}/t/${encodeURIComponent(config.tenant)}/oauth2/authorize?${params}`,
+      serializeSessionCookie({ name: "monaca_login", value: browserCookie, maxAgeSecs: 600, secure: config.sessionSecureCookie }),
+    );
   });
 
   app.get("/bff/callback", async (c) => {
     const url = new URL(c.req.url);
+    const browserCookie = readCookie(c.req.header("cookie"), "monaca_login");
     const error = url.searchParams.get("error");
     if (error !== null) {
       logger.warn("bff: authorize failed", { error });
-      return redirect(config.consoleUrl);
+      return redirect(config.consoleUrl, clearSessionCookie("monaca_login", config.sessionSecureCookie));
     }
 
-    const ticket = sessions.consumeTicket(url.searchParams.get("state"));
     const code = url.searchParams.get("code");
-    if (ticket === undefined || code === null) {
-      // An unknown state is a possible login-CSRF attempt; refuse without a session.
-      return problem(400, "MONACA_LOGIN_STATE_INVALID", "Invalid login state", "Start the sign-in again from /bff/login.");
-    }
+    const ticket = await sessions.consumeTicket(url.searchParams.get("state"), browserCookie ?? "");
+    if (browserCookie === undefined || code === null || ticket === undefined) return invalidLogin(config);
 
     const exchanged = await tokenRequest(deps, {
       grant_type: "authorization_code",
@@ -258,18 +276,22 @@ export function registerBffRoutes(app: Hono, deps: BffDeps): void {
     });
     if (!exchanged.ok) {
       logger.warn("bff: code exchange rejected", { status: exchanged.status });
-      return problem(502, "MONACA_TOKEN_EXCHANGE_FAILED", "Token exchange failed", "The server refused the authorization code.");
+      const response = problem(502, "MONACA_TOKEN_EXCHANGE_FAILED", "Token exchange failed", "The server refused the authorization code.");
+      response.headers.append("set-cookie", clearSessionCookie("monaca_login", config.sessionSecureCookie));
+      return response;
     }
 
     const identity = decodeIdToken(exchanged.body.id_token);
     if (identity === undefined) {
       logger.warn("bff: token response carried no usable id_token");
-      return problem(502, "MONACA_TOKEN_EXCHANGE_FAILED", "Token exchange failed", "The server response carried no id_token.");
+      const response = problem(502, "MONACA_TOKEN_EXCHANGE_FAILED", "Token exchange failed", "The server response carried no id_token.");
+      response.headers.append("set-cookie", clearSessionCookie("monaca_login", config.sessionSecureCookie));
+      return response;
     }
 
     const me = await lookupMe(deps, exchanged.body.access_token);
     const orgs = me.orgs;
-    const session = sessions.createSession({
+    const session = await sessions.createSession({
       tenant: config.tenant,
       accountId: identity.accountId,
       email: identity.email,
@@ -285,22 +307,17 @@ export function registerBffRoutes(app: Hono, deps: BffDeps): void {
     });
 
     logger.info("bff: session created", { account_id: session.accountId, orgs: orgs.map((o) => o.slug) });
-    return redirect(
-      config.consoleUrl,
-      serializeSessionCookie({
-        name: config.sessionCookieName,
-        value: session.id,
-        maxAgeSecs: config.sessionTtlSecs,
-        secure: config.sessionSecureCookie,
-      }),
-    );
+    return redirect(config.consoleUrl, [
+      serializeSessionCookie({ name: config.sessionCookieName, value: session.id, maxAgeSecs: config.sessionTtlSecs, secure: config.sessionSecureCookie }),
+      clearSessionCookie("monaca_login", config.sessionSecureCookie),
+    ]);
   });
 
   // --- sign-out -------------------------------------------------------------------------------
 
-  app.post("/bff/logout", (c) => {
+  app.post("/bff/logout", async (c) => {
     const id = readCookie(c.req.header("cookie"), config.sessionCookieName);
-    sessions.destroy(id);
+    await sessions.destroy(id);
     logger.debug("bff: logout", { had_session: id !== undefined });
     // Destroying the BFF session is not signing out: the IdP still holds its own session cookie, so
     // the very next /bff/login would complete silently and put the person back in. The browser has
@@ -333,15 +350,19 @@ export function registerBffRoutes(app: Hono, deps: BffDeps): void {
     is_tenant_admin: session?.isTenantAdmin ?? false,
   });
 
-  app.get("/bff/session", (c) => c.json(sessionPayload(currentSession(c, deps))));
-  app.get("/bff/api/session", (c) => c.json(sessionPayload(currentSession(c, deps))));
+  app.get("/bff/session", async (c) => c.json(sessionPayload(await currentSession(c, deps))));
+  app.get("/bff/api/session", async (c) => c.json(sessionPayload(await currentSession(c, deps))));
 
   // --- management API rewrite ------------------------------------------------------------------
 
   app.all("/bff/api/*", async (c) => {
+    const incoming = new URL(c.req.url);
+    if (!isSafeProxyPath(incoming.pathname) || !incoming.pathname.startsWith("/bff/api/")) {
+      return c.notFound();
+    }
     let session: BffSession | undefined;
     try {
-      session = currentSession(c, deps);
+      session = await currentSession(c, deps);
       if (session === undefined) throw new UnauthenticatedError("no session");
       await ensureFreshToken(session, deps);
     } catch (error) {
@@ -351,9 +372,10 @@ export function registerBffRoutes(app: Hono, deps: BffDeps): void {
       throw error;
     }
 
-    const rest = c.req.path.slice("/bff/api".length);
-    const search = new URL(c.req.url).search;
-    const upstream = new URL(`/v1${rest}${search}`, config.serverUrl);
+    const rest = incoming.pathname.slice("/bff/api".length);
+    const upstreamPath = `/v1${rest}`;
+    if (!isSafeProxyPath(upstreamPath)) return c.notFound();
+    const upstream = new URL(`${upstreamPath}${incoming.search}`, config.serverUrl);
     logger.debug("bff: api rewrite", { path: c.req.path, upstream: upstream.pathname });
     const response = await forward(c.req.raw, upstream, {
       extraHeaders: { authorization: `Bearer ${session.tokens.accessToken}` },
@@ -365,7 +387,7 @@ export function registerBffRoutes(app: Hono, deps: BffDeps): void {
     // failed refresh must not turn a refusal into a success or into a different failure.
     if (response.status === 403) {
       const me = await lookupMe(deps, session.tokens.accessToken);
-      deps.sessions.updateAuthorization(session.id, me);
+      await deps.sessions.updateAuthorization(session.id, me);
     }
     return response;
   });

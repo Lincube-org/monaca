@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::error::{ApiError, kinds};
-use crate::management::authorize_admin;
+use crate::management::{ManagementAccess, ManagementFamily, authorize_admin_family};
 use crate::state::AppState;
 
 /// The key pair an administrator registers for the SP.
@@ -48,7 +48,13 @@ pub async fn get_sp_key(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
 ) -> Result<Json<Value>, ApiError> {
-    let (tenant, _) = authorize_admin(&state, &headers).await?;
+    let (tenant, _) = authorize_admin_family(
+        &state,
+        &headers,
+        ManagementAccess::Write,
+        ManagementFamily::Connectors,
+    )
+    .await?;
     let Some(row) = state.store.active_saml_sp_key(&tenant).await? else {
         return Err(ApiError::problem(
             kinds::NOT_FOUND,
@@ -96,7 +102,13 @@ pub async fn put_sp_key(
     headers: HeaderMap,
     Json(body): Json<SamlSpKeyBody>,
 ) -> Result<Response, ApiError> {
-    let (tenant, _) = authorize_admin(&state, &headers).await?;
+    let (tenant, _) = authorize_admin_family(
+        &state,
+        &headers,
+        ManagementAccess::Write,
+        ManagementFamily::Connectors,
+    )
+    .await?;
     if !looks_like_pem(&body.private_key_pem, "PRIVATE KEY") {
         return Err(ApiError::problem(
             kinds::INVALID_REQUEST,

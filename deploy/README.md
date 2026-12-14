@@ -39,9 +39,14 @@ target) should never see a red workflow.
     MONACA_INTERNAL_SECRET=<generated>
     MONACA_DEV_KEK=<64 hex chars>
     MONACA_APP_DB_PASSWORD=<generated>
+    MONACA_MODULE_DB_PASSWORD=<generated>
+    MONACA_GATEWAY_DB_PASSWORD=<64 hex chars>
+    MONACA_GATEWAY_SESSION_KEY=<64 hex chars>
     MONACA_BOOTSTRAP_ADMIN_PASSWORD=<generated>
     MONACA_BOOTSTRAP_ADMIN_CLIENT_SECRET=<generated>
     MONACA_CONSOLE_CLIENT_SECRET=<generated>
+    MONACA_MODULE_SIGNING_KEY_MCP_DEMO=<base64url Ed25519 PKCS8 private key>
+    MONACA_MODULE_PUBLIC_KEY_MCP_DEMO=<base64url Ed25519 SPKI public key>
 
 Compose fails with an explicit "set POSTGRES_PASSWORD in deploy/.env" message when a required
 value is missing, rather than starting a stack with a default credential.
@@ -57,6 +62,8 @@ is exactly what the compose file sets.
     MONACA_BOOTSTRAP_ADMIN_PASSWORD=<explicit, not the dev default>
     MONACA_BOOTSTRAP_ADMIN_CLIENT_SECRET=<explicit, not the dev default>
     MONACA_CONSOLE_CLIENT_SECRET=<explicit, not the dev default>
+    MONACA_GATEWAY_DB_PASSWORD=<64 hex chars, not the dev default>
+    MONACA_GATEWAY_SESSION_KEY=<64 hex chars generated with openssl rand -hex 32>
     # remove MONACA_DEV_KEK entirely
 
 `remote-deploy.sh` checks all of these before it starts anything, and the server repeats the
@@ -74,6 +81,41 @@ grant it only `mod_*` tables plus the tenant directory (`public.tenants` and
 `tenant.organizations`). `compose.dev.yml` builds `MONACA_MODULE_DATABASE_URL` from
 `MONACA_MODULE_DB_PASSWORD` and the `{database}` placeholder; the gateway never receives the admin
 or app DSN, and module DDL is applied only by `monaca-server migrate` from `spec/modules.json`.
+
+The gateway uses `monaca_gateway` for its shared BFF sessions and login tickets. `migrate` creates
+the `NOINHERIT` role and grants it DML only on `public.gateway_sessions` and
+`public.gateway_login_tickets`. Compose derives `MONACA_GATEWAY_DATABASE_URL` from
+`MONACA_GATEWAY_DB_PASSWORD`; the password must be URL-safe, such as a generated hex string.
+`MONACA_GATEWAY_SESSION_KEY` must be 32 random bytes encoded as 64 hex characters. Generate both
+values with:
+
+```sh
+openssl rand -hex 32
+openssl rand -hex 32
+```
+
+The first output is `MONACA_GATEWAY_DB_PASSWORD` and the second is
+`MONACA_GATEWAY_SESSION_KEY`. The session key encrypts BFF tokens and login-ticket payloads. Keep it
+stable across gateway instances and restarts. Changing it invalidates existing gateway sessions.
+
+The isolated MCP worker verifies a short-lived capability with the SPKI public key. Only the
+gateway receives the matching PKCS8 signing key. Generate a pair on the deployment host with
+OpenSSL and store the two base64url DER values in the protected `.env` file:
+
+```sh
+umask 077
+openssl genpkey -algorithm ED25519 -out /tmp/monaca-module-ed25519.pem
+openssl pkey -in /tmp/monaca-module-ed25519.pem -outform DER \
+  | openssl base64 -A | tr '+/' '-_' | tr -d '='
+openssl pkey -in /tmp/monaca-module-ed25519.pem -pubout -outform DER \
+  | openssl base64 -A | tr '+/' '-_' | tr -d '='
+rm /tmp/monaca-module-ed25519.pem
+```
+
+Put the first output in `MONACA_MODULE_SIGNING_KEY_MCP_DEMO` and the second in
+`MONACA_MODULE_PUBLIC_KEY_MCP_DEMO`. The worker network is internal to Compose. It can reach the
+gateway broker but does not join the network that contains PostgreSQL. Keep the private key in the
+deployment secret store when moving from this single-host setup to a managed environment.
 
 ## Owner override: `is_tenant_admin` is CLI-demoted only
 

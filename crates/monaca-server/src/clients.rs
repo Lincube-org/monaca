@@ -13,7 +13,7 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use monaca_audit::{AuditActorType, AuditDecision, AuditEvent, AuditSubject};
 use monaca_crypto::{encode_base64url, generate_challenge, hash_password};
-use monaca_oidc::{is_absolute_http_url, valid_scope};
+use monaca_oidc::{GrantType, is_absolute_http_url, valid_scope};
 use monaca_store::{ClientAccessRuleRow, ClientRow, NewClientAccessRule, TenantRow};
 use monaca_types::{
     AccountId, ClientAccessRuleId, ClientId, EventId, GroupId, OrgId, RoleId, TypedId,
@@ -23,7 +23,8 @@ use serde_json::json;
 
 use crate::error::{ApiError, kinds};
 use crate::management::{
-    ManagementAccess, ManagementFamily, authorize_admin_family, ts, validate_custom_css,
+    ManagementAccess, ManagementFamily, MONACA_ADMIN_CLIENT_ID, authorize_admin_family, ts,
+    validate_custom_css,
 };
 use crate::schemas::{ClientList, ClientSecretView, ClientView, CreatedClientView};
 use crate::state::AppState;
@@ -46,6 +47,8 @@ pub struct CreateClientBody {
     /// Scopes this application may ask for.
     #[serde(default)]
     pub scopes: Vec<String>,
+    #[serde(default)]
+    pub grant_types: Option<Vec<String>>,
     /// Browser origins that may call the tenant's protocol endpoints from this application.
     #[serde(default)]
     pub cors_allowed_origins: Vec<String>,
@@ -108,6 +111,8 @@ pub struct UpdateClientBody {
     pub post_logout_redirect_uris: Option<Vec<String>>,
     /// Replacement scope set.
     pub scopes: Option<Vec<String>>,
+    /// Replacement OAuth grant types.
+    pub grant_types: Option<Vec<String>>,
     /// Replacement CORS origins (an empty array clears them).
     pub cors_allowed_origins: Option<Vec<String>>,
     /// Application CSS for the hosted page; an empty string clears it.
@@ -197,6 +202,15 @@ pub async fn create_client(
     };
 
     let scopes = normalise_scopes(&body.scopes)?;
+    validate_client_management_scopes(admin.access, client_id, &body.kind, &scopes)?;
+    let grant_types = body.grant_types.clone().unwrap_or_else(|| if client_id == MONACA_ADMIN_CLIENT_ID {
+        vec!["client_credentials".to_owned()]
+    } else if body.kind == "confidential" {
+        vec!["authorization_code".to_owned(), "refresh_token".to_owned(), "client_credentials".to_owned()]
+    } else {
+        vec!["authorization_code".to_owned(), "refresh_token".to_owned()]
+    });
+    validate_client_grant_types(&grant_types, client_id, &body.kind)?;
     let redirect_uris = normalise_uris(&body.redirect_uris, "redirect_uris")?;
     let post_logout_redirect_uris =
         normalise_uris(&body.post_logout_redirect_uris, "post_logout_redirect_uris")?;
@@ -247,6 +261,7 @@ pub async fn create_client(
             secret.as_ref().map(|(_, phc)| phc.as_str()),
             token_auth_method,
             &scopes,
+            &grant_types,
             &redirect_uris,
             &post_logout_redirect_uris,
             &cors_allowed_origins,
@@ -427,6 +442,17 @@ pub async fn update_client(
         None => None,
     };
     let scopes = body.scopes.as_deref().map(normalise_scopes).transpose()?;
+    if let Some(scopes) = scopes.as_deref() {
+        validate_client_management_scopes(admin.access, &row.client_id, &row.kind, scopes)?;
+    }
+    let grant_types = body.grant_types.as_ref().map(|grants| {
+        validate_client_grant_types(grants, &row.client_id, &row.kind).map(|_| grants.as_slice())
+    }).transpose()?;
+    if grant_types.is_some()
+        && row.scopes.iter().any(|scope| is_privileged_management_scope(scope))
+    {
+        validate_client_management_scopes(admin.access, &row.client_id, &row.kind, &row.scopes)?;
+    }
     let redirect_uris = body
         .redirect_uris
         .as_deref()
@@ -474,6 +500,7 @@ pub async fn update_client(
             row.id,
             name.as_deref(),
             scopes.as_deref(),
+            grant_types,
             redirect_uris.as_deref(),
             post_logout.as_deref(),
             cors_allowed_origins.as_deref(),
@@ -539,6 +566,15 @@ pub async fn rotate_client_secret(
     )
     .await?;
     let row = load_client(&state, &tenant, &client).await?;
+    if admin.access < ManagementAccess::Full
+        && (row.client_id == MONACA_ADMIN_CLIENT_ID
+            || row.scopes.iter().any(|scope| is_privileged_management_scope(scope)))
+    {
+        return Err(ApiError::problem(
+            kinds::INSUFFICIENT_SCOPE,
+            "full management access is required to rotate this client secret",
+        ));
+    }
     if !row.secret_hash.is_some() {
         return Err(ApiError::problem(
             kinds::INVALID_REQUEST,
@@ -916,6 +952,7 @@ fn client_json(
         kind: row.kind.clone(),
         token_auth_method: row.token_auth_method.clone(),
         scopes: row.scopes.clone(),
+        grant_types: row.grant_types.clone(),
         redirect_uris: redirect_uris.to_vec(),
         post_logout_redirect_uris: post_logout.to_vec(),
         backchannel_logout_uri: backchannel.map(str::to_owned),
@@ -1082,6 +1119,65 @@ pub(crate) fn normalise_scopes(raw: &[String]) -> Result<Vec<String>, ApiError> 
     Ok(scopes)
 }
 
+fn validate_client_grant_types(
+    grants: &[String],
+    client_id: &str,
+    kind: &str,
+) -> Result<(), ApiError> {
+    if grants.is_empty() {
+        return Err(ApiError::problem(kinds::INVALID_REQUEST, "grant_types must not be empty"));
+    }
+    for (index, grant) in grants.iter().enumerate() {
+        if !matches!(
+            GrantType::parse(grant),
+            Some(
+                GrantType::AuthorizationCode
+                    | GrantType::RefreshToken
+                    | GrantType::ClientCredentials
+                    | GrantType::DeviceCode
+                    | GrantType::TokenExchange
+                    | GrantType::Ciba
+            )
+        ) || grants[..index].contains(grant)
+        {
+            return Err(ApiError::problem(kinds::INVALID_REQUEST, "grant_types contains an unsupported or duplicate grant"));
+        }
+        if kind == "public"
+            && matches!(grant.as_str(), "client_credentials" | "urn:ietf:params:oauth:grant-type:token-exchange" | "urn:openid:params:grant-type:ciba")
+        {
+            return Err(ApiError::problem(kinds::INVALID_REQUEST, "the requested grant requires a confidential client"));
+        }
+        if client_id == MONACA_ADMIN_CLIENT_ID && grant != "client_credentials" {
+            return Err(ApiError::problem(kinds::INVALID_REQUEST, "monaca-admin only supports client_credentials"));
+        }
+    }
+    Ok(())
+}
+
+/// Reserved scopes that grant access to the tenant management API.
+pub(crate) fn is_privileged_management_scope(scope: &str) -> bool {
+    scope == "monaca:admin" || scope.starts_with("monaca:admin:")
+}
+
+fn validate_client_management_scopes(
+    access: ManagementAccess,
+    client_id: &str,
+    kind: &str,
+    scopes: &[String],
+) -> Result<(), ApiError> {
+    if scopes.iter().any(|scope| is_privileged_management_scope(scope))
+        && (access < ManagementAccess::Full
+            || client_id != MONACA_ADMIN_CLIENT_ID
+            || kind != "confidential")
+    {
+        return Err(ApiError::problem(
+            kinds::INSUFFICIENT_SCOPE,
+            "only the full administrator may assign management scopes to the confidential monaca-admin client",
+        ));
+    }
+    Ok(())
+}
+
 /// A fresh 256-bit secret, returned to the administrator exactly once.
 fn generate_client_secret() -> String {
     encode_base64url(&generate_challenge())
@@ -1129,6 +1225,47 @@ mod tests {
             .expect("valid");
         assert_eq!(scopes, vec!["openid".to_string(), "tools:read".to_string()]);
         assert!(normalise_scopes(&["bad scope".into()]).is_err());
+    }
+
+    #[test]
+    fn management_scopes_are_identified_as_privileged() {
+        assert!(is_privileged_management_scope("monaca:admin"));
+        assert!(is_privileged_management_scope("monaca:admin:clients"));
+        assert!(!is_privileged_management_scope("monaca:administrator"));
+        assert!(!is_privileged_management_scope("tools:read"));
+    }
+
+    #[test]
+    fn only_full_access_can_assign_management_scope_to_the_confidential_admin_client() {
+        let scopes = vec!["monaca:admin".to_owned()];
+        assert!(validate_client_management_scopes(
+            ManagementAccess::Write,
+            MONACA_ADMIN_CLIENT_ID,
+            "confidential",
+            &scopes,
+        )
+        .is_err());
+        assert!(validate_client_management_scopes(
+            ManagementAccess::Full,
+            "another-client",
+            "confidential",
+            &scopes,
+        )
+        .is_err());
+        assert!(validate_client_management_scopes(
+            ManagementAccess::Full,
+            MONACA_ADMIN_CLIENT_ID,
+            "public",
+            &scopes,
+        )
+        .is_err());
+        assert!(validate_client_management_scopes(
+            ManagementAccess::Full,
+            MONACA_ADMIN_CLIENT_ID,
+            "confidential",
+            &scopes,
+        )
+        .is_ok());
     }
 
     #[test]

@@ -18,6 +18,15 @@ use serde_json::{Value, json};
 
 use crate::error::ApiError;
 use crate::social::{SocialUser, provider_error};
+use crate::state::AppState;
+
+async fn guarded_client(state: &AppState, endpoint: &str) -> Result<reqwest::Client, ApiError> {
+    let guarded = crate::outbound::guard(endpoint, 443, state.config.allow_private_outbound)
+        .await
+        .map_err(|_| provider_error("the provider endpoint was refused"))?;
+    crate::outbound::client(&guarded, std::time::Duration::from_secs(10))
+        .map_err(|_| provider_error("the provider HTTP client could not be built"))
+}
 
 /// The providers this module owns.
 pub(crate) fn owns(provider: &str) -> bool {
@@ -32,7 +41,7 @@ pub(crate) fn owns(provider: &str) -> bool {
 /// `base` is the dev/CI mock origin when one is configured. It replaces only WeCom's third
 /// call, because the mock already serves the generic authorize/token/userinfo aliases.
 pub(crate) async fn read_user(
-    client: &reqwest::Client,
+    state: &AppState,
     connector: &SocialConnectorRow,
     secret: &str,
     code: &str,
@@ -40,10 +49,10 @@ pub(crate) async fn read_user(
     base: Option<&str>,
 ) -> Result<SocialUser, ApiError> {
     match connector.provider.as_str() {
-        "wechat_qr" | "wechat_mp" => wechat_user(client, connector, secret, code).await,
-        "feishu" => feishu_user(client, connector, secret, code, redirect_uri).await,
-        "wecom" => wecom_user(client, connector, secret, code, base).await,
-        "dingtalk" => dingtalk_user(client, connector, secret, code).await,
+        "wechat_qr" | "wechat_mp" => wechat_user(state, connector, secret, code).await,
+        "feishu" => feishu_user(state, connector, secret, code, redirect_uri).await,
+        "wecom" => wecom_user(state, connector, secret, code, base).await,
+        "dingtalk" => dingtalk_user(state, connector, secret, code).await,
         other => Err(provider_error(&format!(
             "`{other}` is not a China provider"
         ))),
@@ -56,8 +65,8 @@ async fn read_json(
     connector: &SocialConnectorRow,
     what: &str,
 ) -> Result<Value, ApiError> {
-    response.json().await.map_err(|err| {
-        tracing::warn!(%err, connector = %connector.connector_id, "provider {what} is not JSON");
+    response.json().await.map_err(|_| {
+        tracing::warn!(connector = %connector.connector_id, "provider {what} is not JSON");
         provider_error("the provider returned a document this server cannot read")
     })
 }
@@ -76,14 +85,15 @@ fn wechat_ok(document: &Value) -> bool {
 /// endpoint and the scope, which the preset already carries. The identity is `unionid` when
 /// the provider returns one — it is stable across an account's apps — and `openid` otherwise.
 async fn wechat_user(
-    client: &reqwest::Client,
+    state: &AppState,
     connector: &SocialConnectorRow,
     secret: &str,
     code: &str,
 ) -> Result<SocialUser, ApiError> {
+    let token_client = guarded_client(state, &connector.token_url).await?;
     let token_url = Url::parse(&connector.token_url)
         .map_err(|_| provider_error("the connector's token URL is malformed"))?;
-    let response = client
+    let response = token_client
         .get(token_url)
         .query(&[
             ("appid", connector.client_id.as_str()),
@@ -94,8 +104,8 @@ async fn wechat_user(
         .header(reqwest::header::ACCEPT, "application/json")
         .send()
         .await
-        .map_err(|err| {
-            tracing::warn!(%err, connector = %connector.connector_id, "WeChat token endpoint unreachable");
+        .map_err(|_| {
+            tracing::warn!(connector = %connector.connector_id, "WeChat token endpoint unreachable");
             provider_error("the provider's token endpoint could not be reached")
         })?;
     if !response.status().is_success() {
@@ -140,16 +150,17 @@ async fn wechat_user(
         .map(str::to_owned);
     let openid = openid.to_owned();
 
+    let userinfo_client = guarded_client(state, &connector.userinfo_url).await?;
     let userinfo_url = Url::parse(&connector.userinfo_url)
         .map_err(|_| provider_error("the connector's userinfo URL is malformed"))?;
-    let response = client
+    let response = userinfo_client
         .get(userinfo_url)
         .query(&[("access_token", access_token), ("openid", openid.as_str())])
         .header(reqwest::header::ACCEPT, "application/json")
         .send()
         .await
-        .map_err(|err| {
-            tracing::warn!(%err, connector = %connector.connector_id, "WeChat userinfo unreachable");
+        .map_err(|_| {
+            tracing::warn!(connector = %connector.connector_id, "WeChat userinfo unreachable");
             provider_error("the provider's userinfo endpoint could not be reached")
         })?;
     if !response.status().is_success() {
@@ -186,13 +197,14 @@ async fn wechat_user(
 /// The tenant asserts the address, so it is taken as verified. `enterprise_email` is the
 /// fallback because a personal account carries only that one.
 async fn feishu_user(
-    client: &reqwest::Client,
+    state: &AppState,
     connector: &SocialConnectorRow,
     secret: &str,
     code: &str,
     redirect_uri: &str,
 ) -> Result<SocialUser, ApiError> {
-    let response = client
+    let token_client = guarded_client(state, &connector.token_url).await?;
+    let response = token_client
         .post(&connector.token_url)
         .header(reqwest::header::ACCEPT, "application/json")
         .json(&json!({
@@ -238,7 +250,8 @@ async fn feishu_user(
     };
     let access_token = access_token.to_owned();
 
-    let response = client
+    let userinfo_client = guarded_client(state, &connector.userinfo_url).await?;
+    let response = userinfo_client
         .get(&connector.userinfo_url)
         .bearer_auth(&access_token)
         .header(reqwest::header::ACCEPT, "application/json")
@@ -301,15 +314,16 @@ async fn feishu_user(
 /// The corp asserts the address, so it is taken as verified. An external contact has no
 /// employee id, and is refused rather than mapped onto an unrelated account.
 async fn wecom_user(
-    client: &reqwest::Client,
+    state: &AppState,
     connector: &SocialConnectorRow,
     secret: &str,
     code: &str,
     base: Option<&str>,
 ) -> Result<SocialUser, ApiError> {
+    let token_client = guarded_client(state, &connector.token_url).await?;
     let token_url = Url::parse(&connector.token_url)
         .map_err(|_| provider_error("the connector's token URL is malformed"))?;
-    let response = client
+    let response = token_client
         .get(token_url)
         .query(&[
             ("corpid", connector.client_id.as_str()),
@@ -343,9 +357,10 @@ async fn wecom_user(
     };
     let access_token = access_token.to_owned();
 
+    let userinfo_client = guarded_client(state, &connector.userinfo_url).await?;
     let userinfo_url = Url::parse(&connector.userinfo_url)
         .map_err(|_| provider_error("the connector's userinfo URL is malformed"))?;
-    let response = client
+    let response = userinfo_client
         .get(userinfo_url)
         .query(&[("access_token", access_token.as_str()), ("code", code)])
         .header(reqwest::header::ACCEPT, "application/json")
@@ -393,7 +408,8 @@ async fn wecom_user(
         Some(base) => format!("{}/cgi-bin/auth/getuserdetail", base.trim_end_matches('/')),
         None => "https://qyapi.weixin.qq.com/cgi-bin/auth/getuserdetail".to_owned(),
     };
-    let response = client
+    let detail_client = guarded_client(state, &detail_url).await?;
+    let response = detail_client
         .post(detail_url)
         .query(&[("access_token", access_token.as_str())])
         .header(reqwest::header::ACCEPT, "application/json")
@@ -439,12 +455,13 @@ async fn wecom_user(
 ///
 /// The access token travels in `x-acs-dingtalk-access-token`, not in `Authorization`.
 async fn dingtalk_user(
-    client: &reqwest::Client,
+    state: &AppState,
     connector: &SocialConnectorRow,
     secret: &str,
     code: &str,
 ) -> Result<SocialUser, ApiError> {
-    let response = client
+    let token_client = guarded_client(state, &connector.token_url).await?;
+    let response = token_client
         .post(&connector.token_url)
         .header(reqwest::header::ACCEPT, "application/json")
         .json(&json!({
@@ -476,7 +493,8 @@ async fn dingtalk_user(
         .ok_or_else(|| provider_error("the provider returned no access token"))?
         .to_owned();
 
-    let response = client
+    let userinfo_client = guarded_client(state, &connector.userinfo_url).await?;
+    let response = userinfo_client
         .get(&connector.userinfo_url)
         .header("x-acs-dingtalk-access-token", &access_token)
         .header(reqwest::header::ACCEPT, "application/json")

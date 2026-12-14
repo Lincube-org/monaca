@@ -22,15 +22,26 @@ migrate`, `bootstrap`, `serve`, `rewrap`, `tenant`, and `audit verify` are real 
 ```
 browser / agent ──► monaca-gateway (Bun/Hono, :8080)  ── the single public dev origin
                         │  ├─ /bff/*      console BFF, session cookie, bearer kept server-side
-                        │  ├─ /mcp/demo   demo MCP resource server
+                        │  ├─ /mcp/demo   verify → authorize → audit → short-lived capability
                         │  └─ dev proxy   /t/*  /.well-known/*  /v1/*  → monaca-server (never /internal/*)
                         └──napi──► @monaca/core   in-process token verification and scope decisions
 
 monaca-server (Rust/axum, :8081) ──sqlx──► PostgreSQL   control DB + one DB per tenant
                                                          (schema `tenant` + one schema per org)
+monaca-gateway ──monaca_gateway role──► control DB: encrypted BFF sessions and login tickets
+monaca-gateway ──signed, request-bound capability──► isolated module worker
+monaca-gateway ──structured broker──► module-owned tables (no SQL or database credential in worker)
 ```
 
-* [docs/architecture.md](docs/architecture.md) — the approved M0–M4 architecture (authoritative).
+This is a modular monolith with separate trust boundaries. Rust owns identity and protocol state,
+credential and signing-key lifecycle, tenant/org isolation, and authoritative audit writes. Bun
+owns the BFF, HTTP composition, extension dispatch, and module-owned data. A module worker is treated
+as untrusted code and gets no database credentials. It receives a short-lived, one-operation
+capability through the gateway broker. Keep this as three deployable units and stable contracts
+while the product matures. Split more services only when one domain needs independent scaling,
+availability, or ownership.
+
+* [docs/architecture.md](docs/architecture.md) — the original approved M0–M4 plan. Current runtime boundaries are described by the ADRs and this README.
 * [docs/contracts/m0.md](docs/contracts/m0.md) — the binding M0 contract: names, ports, DDL, token
   formats, API shapes, CI artifacts. Read this before changing anything.
 
@@ -71,6 +82,12 @@ the documented dev defaults; `MONACA_DEV_KEK` is refused. `monaca-server bootstr
 requires `MONACA_BOOTSTRAP_ADMIN_PASSWORD`, `MONACA_BOOTSTRAP_ADMIN_CLIENT_SECRET` and
 `MONACA_CONSOLE_CLIENT_SECRET`, but a `serve` restart does not: the seeds are read only when the
 seeded rows do not exist, and an existing password or client secret is never overwritten.
+
+The production Bun gateway also requires `MONACA_GATEWAY_DATABASE_URL` and
+`MONACA_GATEWAY_SESSION_KEY`. The Compose deployment builds the URL with the dedicated
+`monaca_gateway` database role, which `monaca-server migrate` grants access only to BFF sessions and
+login tickets. The session key must remain the same across gateway instances and restarts. Changing
+it invalidates existing gateway sessions.
 
 The plaintext outbox reader `/internal/mail` is mounted only in dev/CI; in prod the route answers
 404. **KEK rotation** is supported via `MONACA_KEK_PREVIOUS` (dual-key read fallback) and

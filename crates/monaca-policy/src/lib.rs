@@ -14,6 +14,43 @@ mod scope;
 
 pub use scope::{InvalidScope, is_valid_scope, scope_satisfies};
 
+/// One typed Cedar entity reference in an authorization request.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct EntityRef {
+    #[serde(rename = "type")]
+    pub entity_type: String,
+    pub id: String,
+}
+
+/// The canonical request shared by Rust policy evaluation and the native/TypeScript adapter.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct PolicyRequest {
+    pub principal: EntityRef,
+    pub action: EntityRef,
+    pub resource: EntityRef,
+    #[serde(default)]
+    pub context: serde_json::Value,
+}
+
+/// Canonical policy result. A missing match is always [`PolicyDecision::Deny`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PolicyDecision {
+    Allow,
+    Deny,
+}
+
+/// Typed failures; callers must not turn these into an allow or silently swallow them.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum PolicyError {
+    #[error("policy text is malformed")]
+    MalformedPolicy,
+    #[error("authorization request is malformed")]
+    MalformedRequest,
+    #[error("policy evaluation failed")]
+    Evaluation,
+}
+
 /// The M0 policy decision, kept as its own type so a caller cannot confuse "the scope check
 /// said no" with "policy evaluation failed".
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -34,4 +71,7 @@ impl Decision {
 #[cfg(feature = "cedar")]
 mod cedar;
 #[cfg(feature = "cedar")]
-pub use cedar::{InstanceDecision, InstanceRequest, evaluate_instance};
+pub use cedar::{
+    InstanceDecision, InstanceRequest, evaluate, evaluate_instance, evaluate_with_entities,
+    validate_policy,
+};

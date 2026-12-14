@@ -43,6 +43,8 @@ pub enum Refusal {
     IdMismatch,
     /// A redirect URI on another host.
     ForeignRedirectUri,
+    /// A public client-metadata document requested a management administrator scope.
+    PrivilegedScope,
     /// Unparseable document.
     Malformed,
 }
@@ -55,6 +57,7 @@ impl Refusal {
             Self::NonPublicAddress => "the client id resolves to a non-public address",
             Self::IdMismatch => "the document's client_id does not match the URL it came from",
             Self::ForeignRedirectUri => "a redirect URI is on another host than the document",
+            Self::PrivilegedScope => "a public client-metadata document requested a privileged scope",
             Self::Malformed => "the document is not valid client metadata",
         }
     }
@@ -97,6 +100,15 @@ pub fn accept(url: &str, body: &str) -> Result<ClientMetadata, Refusal> {
     if document.client_id.trim() != url.trim() {
         return Err(Refusal::IdMismatch);
     }
+    if document
+        .scope
+        .as_deref()
+        .unwrap_or_default()
+        .split_whitespace()
+        .any(crate::clients::is_privileged_management_scope)
+    {
+        return Err(Refusal::PrivilegedScope);
+    }
     for redirect in &document.redirect_uris {
         let redirect_host = host_of(redirect).ok_or(Refusal::ForeignRedirectUri)?;
         if redirect_host != host {
@@ -133,7 +145,7 @@ pub async fn fetch(url: &str) -> Result<ClientMetadata, Refusal> {
     let client = crate::outbound::client(&guarded, std::time::Duration::from_secs(5))
         .map_err(|_| Refusal::Malformed)?;
     let response = client
-        .get(url)
+        .get(guarded.url.clone())
         .send()
         .await
         .map_err(|_| Refusal::Malformed)?;
@@ -177,6 +189,16 @@ mod tests {
             r#""https://client.example.com/cb""#,
         );
         assert!(matches!(accept(URL, &body), Err(Refusal::IdMismatch)));
+    }
+
+    #[test]
+    fn a_public_document_cannot_request_management_scopes() {
+        for scope in ["monaca:admin", "monaca:admin:clients"] {
+            let body = format!(
+                r#"{{"client_id":"{URL}","redirect_uris":["https://client.example.com/cb"],"scope":"openid {scope}"}}"#
+            );
+            assert!(matches!(accept(URL, &body), Err(Refusal::PrivilegedScope)));
+        }
     }
 
     #[test]

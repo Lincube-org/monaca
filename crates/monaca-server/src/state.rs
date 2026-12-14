@@ -68,9 +68,8 @@ pub struct AppState {
     pub http: reqwest::Client,
     /// Per-endpoint request gates (§6.2).
     pub rate_limit: RateLimiter,
-    /// Per-IP gates for the authentication endpoints. Counted in this process, not in the
-    /// database: the address space is much larger than the tenant set and a row per address would
-    /// tax every unauthenticated request.
+    /// HMAC bucket hasher for authentication IP limits. The authoritative counters live in the
+    /// control database; this field retains no per-request state.
     pub ip_limit: crate::ip_limit::IpRateLimiter,
     /// Prometheus text metrics (§6.4).
     pub metrics: Metrics,
@@ -109,6 +108,9 @@ impl AppState {
             store.config().mailer_pool_size,
             store.config().mailer_pool_cache,
         );
+        let ip_limit =
+            crate::ip_limit::IpRateLimiter::from_env(&config.environment, config.production)
+                .map_err(|err| anyhow::anyhow!(err))?;
         Ok(Arc::new(Self {
             store: Arc::new(store),
             mailer_store: Arc::new(mailer_store),
@@ -119,7 +121,7 @@ impl AppState {
             signing: Mutex::new(HashMap::new()),
             http,
             rate_limit: RateLimiter::default(),
-            ip_limit: crate::ip_limit::IpRateLimiter::default(),
+            ip_limit,
             metrics: Metrics::with_otlp(otlp_exporter()),
             syslog: crate::syslog::SyslogConfig::from_env().map(|config| {
                 tracing::info!(addr = %config.addr, "syslog audit push enabled");
@@ -275,21 +277,32 @@ impl AppState {
         if self.config.ip_rate_limit_per_minute == 0 {
             return Ok(());
         }
-        if let Some(retry_after) = self
+        match self
             .ip_limit
             .hit(
+                &self.store,
                 ip,
                 endpoint,
                 self.config.ip_rate_limit_per_minute,
-                std::time::Instant::now(),
+                self.now(),
             )
             .await
         {
-            // The tenant is unknown at this point (the gate runs before tenant resolution).
-            self.metrics.record_rejection("-", endpoint, "ip", None);
-            return Err(ApiError::rate_limited(retry_after));
+            Ok(Some(retry_after)) => {
+                // The tenant is unknown at this point (the gate runs before tenant resolution).
+                self.metrics.record_rejection("-", endpoint, "ip", None);
+                Err(ApiError::rate_limited(retry_after))
+            }
+            Ok(None) => Ok(()),
+            Err(err) => {
+                // Authentication must fail closed when shared rate-limit state is unavailable.
+                tracing::error!(%err, endpoint, "authentication IP rate limiter unavailable");
+                Err(ApiError::problem(
+                    kinds::UNAVAILABLE,
+                    "authentication rate limiting is temporarily unavailable",
+                ))
+            }
         }
-        Ok(())
     }
 
     /// Drop the tenant's cached limit configuration after a management write.
@@ -498,14 +511,21 @@ impl AppState {
         }
 
         let fetched = async {
-            let response = self
-                .http
-                .get(url)
+            let guarded = crate::outbound::guard(url, 443, self.config.allow_private_outbound)
+                .await
+                .map_err(|refusal| {
+                    tracing::warn!(reason = refusal.detail(), "JWKS endpoint was refused");
+                    "endpoint refused"
+                })?;
+            let client = crate::outbound::client(&guarded, std::time::Duration::from_secs(10))
+                .map_err(|_| "client build failed")?;
+            let response = client
+                .get(guarded.url.clone())
                 .header(reqwest::header::ACCEPT, "application/json")
                 .send()
                 .await
-                .map_err(|err| {
-                    tracing::warn!(%err, "Google JWKS could not be fetched");
+                .map_err(|_| {
+                    tracing::warn!("JWKS could not be fetched");
                     "request failed"
                 })?;
             if !response.status().is_success() {

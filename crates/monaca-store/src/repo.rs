@@ -148,6 +148,9 @@ pub enum DevicePoll {
     Expired,
     /// The code was already redeemed.
     Consumed,
+    /// The approving account no longer exists or is disabled. The row is terminal and cannot be
+    /// redeemed if that account is later reactivated.
+    AccountDisabled,
     /// Approved; the row is now consumed and can mint tokens.
     Approved(DeviceAuthorizationRow),
 }
@@ -193,7 +196,7 @@ pub struct CibaRequestRow {
 pub struct RevocationRow {
     /// Monotonic cursor. A verifier resumes from the highest value it has processed.
     pub seq: i64,
-    /// `grant` | `token`.
+    /// `grant` | `token` | `agent`.
     pub kind: String,
     /// The grant id or token `jti` that was revoked.
     pub target: Uuid,
@@ -1041,6 +1044,8 @@ pub struct ClientRow {
     pub cors_allowed_origins: Vec<String>,
     /// Scopes this client may ask for.
     pub scopes: Vec<String>,
+    /// OAuth grant types registered for this client.
+    pub grant_types: Vec<String>,
     /// A third-party application must show a consent screen.
     pub is_third_party: bool,
     /// When the application was registered.
@@ -2080,6 +2085,26 @@ impl Store {
             sqlx::query(
                 "UPDATE tenant.refresh_tokens SET revoked_at = now()
                  WHERE account_id = $1 AND revoked_at IS NULL",
+            )
+            .bind(account_id.uuid())
+            .execute(&mut *tx)
+            .await?;
+            // Authorization codes are one-shot, but an unconsumed code would otherwise remain
+            // redeemable after the account is reactivated. Delete it as part of the same state
+            // transition rather than relying on the grant path to notice the old state.
+            sqlx::query(
+                "DELETE FROM tenant.auth_codes
+                 WHERE account_id = $1 AND consumed_at IS NULL",
+            )
+            .bind(account_id.uuid())
+            .execute(&mut *tx)
+            .await?;
+            // An approved device authorization is also a bearer credential. Mark both pending
+            // and approved decisions terminal so reactivation cannot resurrect an old approval.
+            sqlx::query(
+                "UPDATE tenant.device_authorizations
+                 SET status = 'denied'
+                 WHERE account_id = $1 AND status IN ('pending', 'approved')",
             )
             .bind(account_id.uuid())
             .execute(&mut *tx)
@@ -6258,7 +6283,7 @@ impl Store {
         Ok(sqlx::query_as::<_, ClientRow>(
             "SELECT id, client_id, name, kind, secret_hash, token_auth_method, jwks, custom_css,
                     tls_client_cert_sha256,
-                    cors_allowed_origins, scopes, is_third_party, created_at
+                    cors_allowed_origins, scopes, grant_types, is_third_party, created_at
              FROM tenant.clients WHERE client_id = $1",
         )
         .bind(client_id)
@@ -6307,7 +6332,7 @@ impl Store {
         Ok(sqlx::query_as::<_, ClientRow>(
             "SELECT id, client_id, name, kind, secret_hash, token_auth_method, jwks, custom_css,
                     tls_client_cert_sha256,
-                    cors_allowed_origins, scopes, is_third_party, created_at
+                    cors_allowed_origins, scopes, grant_types, is_third_party, created_at
              FROM tenant.clients WHERE id = $1",
         )
         .bind(id)
@@ -6357,6 +6382,7 @@ impl Store {
         token_auth_method: &str,
         jwks: Option<&Value>,
         scopes: &[String],
+        grant_types: &[String],
         redirect_uris: &[String],
         post_logout_redirect_uris: &[String],
     ) -> Result<Uuid, StoreError> {
@@ -6365,9 +6391,10 @@ impl Store {
         let (id,): (Uuid,) = sqlx::query_as(
             "INSERT INTO tenant.clients
                (id, client_id, name, kind, secret_hash, token_auth_method, jwks, scopes,
-                post_logout_redirect_uris)
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+                grant_types, post_logout_redirect_uris)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
              ON CONFLICT (client_id) DO UPDATE SET name = EXCLUDED.name,
+               grant_types = EXCLUDED.grant_types,
                post_logout_redirect_uris = EXCLUDED.post_logout_redirect_uris
              RETURNING id",
         )
@@ -6379,6 +6406,7 @@ impl Store {
         .bind(token_auth_method)
         .bind(jwks)
         .bind(scopes)
+        .bind(grant_types)
         .bind(post_logout_redirect_uris)
         .fetch_one(&mut *tx)
         .await?;
@@ -6404,7 +6432,7 @@ impl Store {
         Ok(sqlx::query_as::<_, ClientRow>(
             "SELECT id, client_id, name, kind, secret_hash, token_auth_method, jwks, custom_css,
                     tls_client_cert_sha256,
-                    cors_allowed_origins, scopes, is_third_party, created_at
+                    cors_allowed_origins, scopes, grant_types, is_third_party, created_at
              FROM tenant.clients ORDER BY client_id",
         )
         .fetch_all(&pool)
@@ -6426,6 +6454,7 @@ impl Store {
         secret_phc: Option<&str>,
         token_auth_method: &str,
         scopes: &[String],
+        grant_types: &[String],
         redirect_uris: &[String],
         post_logout_redirect_uris: &[String],
         cors_allowed_origins: &[String],
@@ -6437,13 +6466,13 @@ impl Store {
         let row = self
             .insert_client_tx(
                 &mut tx,
-                tenant,
                 client_id,
                 name,
                 kind,
                 secret_phc,
                 token_auth_method,
                 scopes,
+                grant_types,
                 redirect_uris,
                 post_logout_redirect_uris,
                 cors_allowed_origins,
@@ -6460,21 +6489,19 @@ impl Store {
     pub async fn insert_client_tx(
         &self,
         tx: &mut PgConnection,
-        tenant: &TenantRow,
         client_id: &str,
         name: &str,
         kind: &str,
         secret_phc: Option<&str>,
         token_auth_method: &str,
         scopes: &[String],
+        grant_types: &[String],
         redirect_uris: &[String],
         post_logout_redirect_uris: &[String],
         cors_allowed_origins: &[String],
         is_third_party: bool,
         custom_css: Option<&str>,
     ) -> Result<ClientRow, StoreError> {
-        let pool = self.tenant_pool(&tenant.db_name).await?;
-        let mut tx = pool.begin().await?;
         let quota: (Option<i64>,) = sqlx::query_as(
             "SELECT max_clients FROM tenant.usage_counters WHERE singleton FOR UPDATE",
         )
@@ -6492,10 +6519,10 @@ impl Store {
         let row = sqlx::query_as::<_, ClientRow>(
             "INSERT INTO tenant.clients
                (id, client_id, name, kind, secret_hash, token_auth_method, jwks, scopes,
-                post_logout_redirect_uris, cors_allowed_origins, is_third_party, custom_css)
-             VALUES ($1,$2,$3,$4,$5,$6,NULL,$7,$8,$9,$10,$11)
+                post_logout_redirect_uris, cors_allowed_origins, grant_types, is_third_party, custom_css)
+             VALUES ($1,$2,$3,$4,$5,$6,NULL,$7,$8,$9,$10,$11,$12)
              RETURNING id, client_id, name, kind, secret_hash, token_auth_method, jwks, custom_css,\n                       tls_client_cert_sha256,
-                       cors_allowed_origins, scopes, is_third_party, created_at",
+                       cors_allowed_origins, scopes, grant_types, is_third_party, created_at",
         )
         .bind(Uuid::now_v7())
         .bind(client_id)
@@ -6506,6 +6533,7 @@ impl Store {
         .bind(scopes)
         .bind(post_logout_redirect_uris)
         .bind(cors_allowed_origins)
+        .bind(grant_types)
         .bind(is_third_party)
         .bind(custom_css)
         .fetch_one(&mut *tx)
@@ -6523,7 +6551,6 @@ impl Store {
             .await?;
         }
 
-        tx.commit().await?;
         Ok(row)
     }
 
@@ -6542,6 +6569,7 @@ impl Store {
         secret_phc: Option<&str>,
         token_auth_method: &str,
         scopes: &[String],
+        grant_types: &[String],
         redirect_uris: &[String],
         post_logout_redirect_uris: &[String],
         cors_allowed_origins: &[String],
@@ -6554,13 +6582,13 @@ impl Store {
         let row = self
             .insert_client_tx(
                 &mut tx,
-                tenant,
                 client_id,
                 name,
                 kind,
                 secret_phc,
                 token_auth_method,
                 scopes,
+                grant_types,
                 redirect_uris,
                 post_logout_redirect_uris,
                 cors_allowed_origins,
@@ -6708,6 +6736,24 @@ impl Store {
         }
         match row.status.as_str() {
             "approved" => {
+                let account_state: Option<(String,)> =
+                    sqlx::query_as("SELECT state FROM tenant.accounts WHERE id = $1 FOR SHARE")
+                        .bind(row.account_id)
+                        .fetch_optional(&mut *tx)
+                        .await?;
+                if !account_state
+                    .as_ref()
+                    .is_some_and(|(state,)| state == "active")
+                {
+                    sqlx::query(
+                        "UPDATE tenant.device_authorizations SET status = 'denied' WHERE id = $1",
+                    )
+                    .bind(row.id)
+                    .execute(&mut *tx)
+                    .await?;
+                    tx.commit().await?;
+                    return Ok(DevicePoll::AccountDisabled);
+                }
                 sqlx::query(
                     "UPDATE tenant.device_authorizations SET status = 'consumed' WHERE id = $1",
                 )
@@ -6967,6 +7013,7 @@ impl Store {
         id: Uuid,
         name: Option<&str>,
         scopes: Option<&[String]>,
+        grant_types: Option<&[String]>,
         redirect_uris: Option<&[String]>,
         post_logout_redirect_uris: Option<&[String]>,
         cors_allowed_origins: Option<&[String]>,
@@ -6982,15 +7029,17 @@ impl Store {
             "UPDATE tenant.clients
              SET name = COALESCE($2, name),
                  scopes = COALESCE($3, scopes),
-                 post_logout_redirect_uris = COALESCE($4, post_logout_redirect_uris),
-                 cors_allowed_origins = COALESCE($5, cors_allowed_origins),
-                 custom_css = CASE WHEN $6 IS NULL THEN custom_css
-                                   WHEN $6 = '' THEN NULL ELSE $6 END
+                 grant_types = COALESCE($4, grant_types),
+                 post_logout_redirect_uris = COALESCE($5, post_logout_redirect_uris),
+                 cors_allowed_origins = COALESCE($6, cors_allowed_origins),
+                 custom_css = CASE WHEN $7 IS NULL THEN custom_css
+                                   WHEN $7 = '' THEN NULL ELSE $7 END
              WHERE id = $1",
         )
         .bind(id)
         .bind(name)
         .bind(scopes)
+        .bind(grant_types)
         .bind(post_logout_redirect_uris)
         .bind(cors_allowed_origins)
         .bind(custom_css)
@@ -7685,14 +7734,13 @@ impl Store {
         let mut tx = pool.begin().await?;
         let row: ClientRow = sqlx::query_as(
             "INSERT INTO tenant.clients
-                 (id, client_id, name, kind, token_auth_method, metadata_url, scopes)
-             VALUES ($1, $2, $3, 'public', 'none', $2, $4)
+                 (id, client_id, name, kind, token_auth_method, metadata_url, scopes, grant_types, is_third_party)
+             VALUES ($1, $2, $3, 'public', 'none', $2, $4, ARRAY['authorization_code','refresh_token'], true)
              ON CONFLICT (client_id) DO UPDATE
                  SET name = EXCLUDED.name, metadata_url = EXCLUDED.metadata_url,
-                     scopes = EXCLUDED.scopes
+                      scopes = EXCLUDED.scopes, grant_types = ARRAY['authorization_code','refresh_token'], is_third_party = true
              RETURNING id, client_id, name, kind, secret_hash, token_auth_method, jwks,
-                       tls_client_cert_sha256, custom_css, cors_allowed_origins, scopes,
-                       is_third_party, created_at",
+                       tls_client_cert_sha256, custom_css, cors_allowed_origins, scopes, grant_types, is_third_party, created_at",
         )
         .bind(Uuid::now_v7())
         .bind(client_id)
@@ -8322,6 +8370,66 @@ impl Store {
         Ok(id)
     }
 
+    /// Atomically consume a live refresh token and insert its replacement in the same family.
+    /// A concurrent replay waits on the old row and then sees it as revoked, so family revocation
+    /// can include the replacement that the winning transaction just committed.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn rotate_refresh_token(
+        &self,
+        tenant: &TenantRow,
+        current_id: Uuid,
+        token_hash: &str,
+        client_row_id: Uuid,
+        account_id: Uuid,
+        org_id: Uuid,
+        scope: &[String],
+        resource: Option<&str>,
+        family_id: Uuid,
+        dpop_jkt: Option<&str>,
+        session_id: Option<Uuid>,
+        auth_time: OffsetDateTime,
+        expires_at: OffsetDateTime,
+    ) -> Result<bool, StoreError> {
+        let pool = self.tenant_pool(&tenant.db_name).await?;
+        let mut tx = pool.begin().await?;
+        let consumed: Option<(Uuid,)> = sqlx::query_as(
+            "UPDATE tenant.refresh_tokens SET revoked_at = now()
+             WHERE id = $1 AND revoked_at IS NULL AND expires_at > now()
+             RETURNING id",
+        )
+        .bind(current_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        if consumed.is_none() {
+            tx.rollback().await?;
+            return Ok(false);
+        }
+
+        sqlx::query(
+            "INSERT INTO tenant.refresh_tokens
+               (id, token_hash, client_id, account_id, org_id, scope, resource, rotated_from,
+                family_id, dpop_jkt, session_id, auth_time, expires_at)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)",
+        )
+        .bind(Uuid::now_v7())
+        .bind(token_hash)
+        .bind(client_row_id)
+        .bind(account_id)
+        .bind(org_id)
+        .bind(scope)
+        .bind(resource)
+        .bind(current_id)
+        .bind(family_id)
+        .bind(dpop_jkt)
+        .bind(session_id)
+        .bind(auth_time)
+        .bind(expires_at)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(true)
+    }
+
     /// A refresh token by hash. Revoked rows are returned so reuse can be detected.
     pub async fn refresh_by_hash(
         &self,
@@ -8621,9 +8729,20 @@ impl Store {
         let affected = sqlx::query("UPDATE agents SET state = $2 WHERE id = $1")
             .bind(id)
             .bind(state)
-            .execute(conn)
+            .execute(&mut *conn)
             .await?
             .rows_affected();
+        if affected > 0 && state == "disabled" {
+            // Delegated tokens have a fixed five-minute maximum TTL. Publish the agent identity
+            // itself so resource servers can reject every actor-chain token immediately.
+            sqlx::query(
+                "INSERT INTO tenant.revocation_log (kind, target, expires_at)
+                 VALUES ('agent', $1, now() + interval '300 seconds')",
+            )
+            .bind(id)
+            .execute(&mut *conn)
+            .await?;
+        }
         Ok(affected > 0)
     }
 
@@ -9060,6 +9179,71 @@ impl Store {
         .fetch_one(&pool)
         .await?;
         Ok(row)
+    }
+
+    /// Count an authentication request in the control-plane IP bucket.
+    ///
+    /// `bucket_hash` is an HMAC digest computed by the server; this method deliberately accepts
+    /// only the digest and never a raw address. The unique current-key index makes the upsert
+    /// atomic across server instances, while the primary key retains the window start as part of
+    /// the row identity. Expired rows are removed in a small opportunistic batch.
+    pub async fn auth_ip_rate_hit(
+        &self,
+        bucket_hash: &[u8],
+        endpoint: &str,
+        now: OffsetDateTime,
+        limit: u32,
+        window_secs: u32,
+    ) -> Result<Option<u64>, StoreError> {
+        sqlx::query(
+            "WITH expired AS (
+                 SELECT ctid FROM auth_ip_rate_buckets
+                 WHERE expires_at <= $1
+                 LIMIT 256
+             )
+             DELETE FROM auth_ip_rate_buckets
+             WHERE ctid IN (SELECT ctid FROM expired)",
+        )
+        .bind(now)
+        .execute(self.app_control())
+        .await?;
+
+        let (count, expires_at): (i32, OffsetDateTime) = sqlx::query_as(
+            "INSERT INTO auth_ip_rate_buckets
+                 (bucket_hash, endpoint, window_start, count, expires_at)
+             VALUES ($1, $2, $3, 1,
+                     $3 + make_interval(secs => $4::double precision))
+             ON CONFLICT (bucket_hash, endpoint) DO UPDATE SET
+                 count = CASE
+                     WHEN auth_ip_rate_buckets.expires_at <= EXCLUDED.window_start
+                     THEN 1
+                     ELSE auth_ip_rate_buckets.count + 1
+                 END,
+                 window_start = CASE
+                     WHEN auth_ip_rate_buckets.expires_at <= EXCLUDED.window_start
+                     THEN EXCLUDED.window_start
+                     ELSE auth_ip_rate_buckets.window_start
+                 END,
+                 expires_at = CASE
+                     WHEN auth_ip_rate_buckets.expires_at <= EXCLUDED.window_start
+                     THEN EXCLUDED.expires_at
+                     ELSE auth_ip_rate_buckets.expires_at
+                 END
+             RETURNING count, expires_at",
+        )
+        .bind(bucket_hash)
+        .bind(endpoint)
+        .bind(now)
+        .bind(window_secs as i32)
+        .fetch_one(self.app_control())
+        .await?;
+
+        if i64::from(count) <= i64::from(limit) {
+            return Ok(None);
+        }
+        let remaining = expires_at - now;
+        let seconds = remaining.whole_seconds();
+        Ok(Some(seconds.max(1) as u64))
     }
 
     /// The tenant's live fixed-window counters, for the management status view.
@@ -9649,6 +9833,48 @@ impl Store {
         .map_err(|err| unique_conflict(err, "api_key"))
     }
 
+    /// Create a key and append its audit event in the same transaction.
+    pub async fn insert_api_key_audited(
+        &self,
+        tenant: &TenantRow,
+        key_id: &str,
+        secret_hash: &str,
+        name: &str,
+        account_id: Option<AccountId>,
+        scopes: &[String],
+        access: &str,
+        expires_at: Option<OffsetDateTime>,
+        created_by: Uuid,
+        org_id: Option<Uuid>,
+        event: &AuditEvent,
+    ) -> Result<ApiKeyRow, StoreError> {
+        let pool = self.tenant_pool(&tenant.db_name).await?;
+        let mut tx = pool.begin().await?;
+        let row = sqlx::query_as::<_, ApiKeyRow>(
+            "INSERT INTO tenant.api_keys
+               (id, key_id, secret_hash, name, account_id, scopes, access, expires_at, created_by, org_id)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+             RETURNING id, key_id, name, account_id, scopes, access, expires_at, last_used_at,
+                       revoked_at, created_at",
+        )
+        .bind(Uuid::now_v7())
+        .bind(key_id)
+        .bind(secret_hash)
+        .bind(name)
+        .bind(account_id.map(|id| id.uuid()))
+        .bind(scopes)
+        .bind(access)
+        .bind(expires_at)
+        .bind(created_by)
+        .bind(org_id)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(|err| unique_conflict(err, "api_key"))?;
+        self.audit_append(&mut *tx, "tenant", event).await?;
+        tx.commit().await?;
+        Ok(row)
+    }
+
     /// Every key the tenant holds, newest first, revoked ones included so a listing is an audit.
     pub async fn api_keys(&self, tenant: &TenantRow) -> Result<Vec<ApiKeyRow>, StoreError> {
         let pool = self.tenant_pool(&tenant.db_name).await?;
@@ -9723,6 +9949,36 @@ impl Store {
         Ok(())
     }
 
+    /// Replace a live key's secret and append its audit event in the same transaction.
+    pub async fn rotate_api_key_audited(
+        &self,
+        tenant: &TenantRow,
+        key_id: &str,
+        secret_hash: &str,
+        event: &AuditEvent,
+    ) -> Result<Option<ApiKeyRow>, StoreError> {
+        let pool = self.tenant_pool(&tenant.db_name).await?;
+        let mut tx = pool.begin().await?;
+        let row = sqlx::query_as::<_, ApiKeyRow>(
+            "UPDATE tenant.api_keys SET secret_hash = $2
+             WHERE key_id = $1 AND revoked_at IS NULL
+             RETURNING id, key_id, name, account_id, scopes, access, expires_at, last_used_at,
+                       revoked_at, created_at",
+        )
+        .bind(key_id)
+        .bind(secret_hash)
+        .fetch_optional(&mut *tx)
+        .await?;
+        if let Some(row) = row {
+            self.audit_append(&mut *tx, "tenant", event).await?;
+            tx.commit().await?;
+            Ok(Some(row))
+        } else {
+            tx.rollback().await?;
+            Ok(None)
+        }
+    }
+
     /// Replace a live key's secret, keeping its id, name, scopes and audit history.
     ///
     /// Returns `None` when no live key has that id, so a revoked key cannot be rotated back to
@@ -9746,6 +10002,32 @@ impl Store {
         .await?)
     }
 
+    /// Revoke a key and append its audit event in the same transaction.
+    pub async fn revoke_api_key_audited(
+        &self,
+        tenant: &TenantRow,
+        key_id: &str,
+        event: &AuditEvent,
+    ) -> Result<bool, StoreError> {
+        let pool = self.tenant_pool(&tenant.db_name).await?;
+        let mut tx = pool.begin().await?;
+        let affected = sqlx::query(
+            "UPDATE tenant.api_keys SET revoked_at = now()
+             WHERE key_id = $1 AND revoked_at IS NULL",
+        )
+        .bind(key_id)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
+        if affected == 0 {
+            tx.rollback().await?;
+            return Ok(false);
+        }
+        self.audit_append(&mut *tx, "tenant", event).await?;
+        tx.commit().await?;
+        Ok(true)
+    }
+
     /// Revoke a key. Returns whether a live key was revoked, so a second call is a 404 rather than
     /// a silent success.
     pub async fn revoke_api_key(
@@ -9763,6 +10045,30 @@ impl Store {
         .await?
         .rows_affected();
         Ok(affected > 0)
+    }
+
+    /// Remove a revoked key and append its audit event in the same transaction.
+    pub async fn purge_api_key_audited(
+        &self,
+        tenant: &TenantRow,
+        key_id: &str,
+        event: &AuditEvent,
+    ) -> Result<bool, StoreError> {
+        let pool = self.tenant_pool(&tenant.db_name).await?;
+        let mut tx = pool.begin().await?;
+        let affected =
+            sqlx::query("DELETE FROM tenant.api_keys WHERE key_id = $1 AND revoked_at IS NOT NULL")
+                .bind(key_id)
+                .execute(&mut *tx)
+                .await?
+                .rows_affected();
+        if affected == 0 {
+            tx.rollback().await?;
+            return Ok(false);
+        }
+        self.audit_append(&mut *tx, "tenant", event).await?;
+        tx.commit().await?;
+        Ok(true)
     }
 
     /// Whether the address this account publishes carries a verification timestamp.

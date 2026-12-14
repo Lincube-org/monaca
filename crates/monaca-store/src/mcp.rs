@@ -212,33 +212,64 @@ impl Store {
         new: &NewMcpServer,
     ) -> Result<Option<McpServerRow>, StoreError> {
         let pool = self.tenant_pool(&tenant.db_name).await?;
-        Ok(
-            sqlx::query_as::<_, McpServerRow>(sqlx::AssertSqlSafe(format!(
-                "UPDATE tenant.mcp_servers
+        let mut tx = pool.begin().await?;
+        let existing = sqlx::query_as::<_, McpServerRow>(sqlx::AssertSqlSafe(format!(
+            "SELECT {SERVER_COLUMNS} FROM tenant.mcp_servers WHERE name = $1 FOR UPDATE"
+        )))
+        .bind(name)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let Some(existing) = existing else {
+            return Ok(None);
+        };
+
+        let upstream_credentials_changed = existing.url != new.url
+            || existing.transport != new.transport
+            || existing.upstream_auth != new.upstream_auth
+            || existing.static_headers_enc != new.static_headers_enc
+            || existing.oauth_authorization_endpoint != new.oauth_authorization_endpoint
+            || existing.oauth_token_endpoint != new.oauth_token_endpoint
+            || existing.oauth_client_id != new.oauth_client_id
+            || existing.oauth_client_secret_enc != new.oauth_client_secret_enc
+            || existing.oauth_scopes != new.oauth_scopes;
+        if upstream_credentials_changed {
+            sqlx::query("DELETE FROM tenant.mcp_upstream_tokens WHERE server_id = $1")
+                .bind(existing.id)
+                .execute(&mut *tx)
+                .await?;
+            sqlx::query("DELETE FROM tenant.mcp_oauth_states WHERE server_id = $1")
+                .bind(existing.id)
+                .execute(&mut *tx)
+                .await?;
+        }
+
+        let updated = sqlx::query_as::<_, McpServerRow>(sqlx::AssertSqlSafe(format!(
+            "UPDATE tenant.mcp_servers
              SET display_name = $2, url = $3, transport = $4, enabled = $5, upstream_auth = $6,
                  static_headers_enc = $7, oauth_authorization_endpoint = $8,
                  oauth_token_endpoint = $9, oauth_client_id = $10, oauth_client_secret_enc = $11,
                  oauth_scopes = $12, identity_mode = $13, tool_scopes = $14, updated_at = now()
-             WHERE name = $1
+             WHERE id = $1
              RETURNING {SERVER_COLUMNS}"
-            )))
-            .bind(name)
-            .bind(&new.display_name)
-            .bind(&new.url)
-            .bind(&new.transport)
-            .bind(new.enabled)
-            .bind(&new.upstream_auth)
-            .bind(new.static_headers_enc.as_deref())
-            .bind(new.oauth_authorization_endpoint.as_deref())
-            .bind(new.oauth_token_endpoint.as_deref())
-            .bind(new.oauth_client_id.as_deref())
-            .bind(new.oauth_client_secret_enc.as_deref())
-            .bind(&new.oauth_scopes)
-            .bind(&new.identity_mode)
-            .bind(&new.tool_scopes)
-            .fetch_optional(&pool)
-            .await?,
-        )
+        )))
+        .bind(existing.id)
+        .bind(&new.display_name)
+        .bind(&new.url)
+        .bind(&new.transport)
+        .bind(new.enabled)
+        .bind(&new.upstream_auth)
+        .bind(new.static_headers_enc.as_deref())
+        .bind(new.oauth_authorization_endpoint.as_deref())
+        .bind(new.oauth_token_endpoint.as_deref())
+        .bind(new.oauth_client_id.as_deref())
+        .bind(new.oauth_client_secret_enc.as_deref())
+        .bind(&new.oauth_scopes)
+        .bind(&new.identity_mode)
+        .bind(&new.tool_scopes)
+        .fetch_one(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(Some(updated))
     }
 
     /// Delete a server; its tokens and pending connects cascade. `false` when it did not exist.
