@@ -120,7 +120,7 @@ pub async fn run(state: &Arc<AppState>) -> anyhow::Result<()> {
                 // (§6.1 scope grants).
                 "tools:read".into(),
             ],
-             &["authorization_code".into(), "refresh_token".into()],
+            &["authorization_code".into(), "refresh_token".into()],
             &console_redirects,
             &console_redirects,
         )
@@ -137,7 +137,7 @@ pub async fn run(state: &Arc<AppState>) -> anyhow::Result<()> {
             "client_secret_basic",
             None,
             &["monaca:admin".into()],
-             &["client_credentials".into()],
+            &["client_credentials".into()],
             &[],
             &[],
         )

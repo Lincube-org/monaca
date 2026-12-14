@@ -806,7 +806,11 @@ mod tests {
         );
         assert!(CONTROL[7].2.contains("gateway_sessions"));
         assert!(CONTROL[7].2.contains("gateway_login_tickets"));
-        assert!(CONTROL[8].2.contains("PRIMARY KEY (module_name, nonce_hash)"));
+        assert!(
+            CONTROL[8]
+                .2
+                .contains("PRIMARY KEY (module_name, nonce_hash)")
+        );
         assert!(CONTROL[8].2.contains("ENABLE ROW LEVEL SECURITY"));
         assert!(CONTROL[8].2.contains("FORCE ROW LEVEL SECURITY"));
         assert!(CONTROL[8].2.contains("expires_at <= now()"));

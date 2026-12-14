@@ -596,7 +596,12 @@ pub async fn authorize(
     let interaction = build_interaction(&state, &tenant, &client, &request, &org, consent_required);
     let location = sign_in_location(&state, &tenant, &interaction);
     state.put_interaction(&tenant, interaction.clone()).await?;
-    Ok(with_interaction_cookie(found(&location), &tenant, &interaction, &state))
+    Ok(with_interaction_cookie(
+        found(&location),
+        &tenant,
+        &interaction,
+        &state,
+    ))
 }
 
 /// Capture the authorize request as an interaction the auth-ui can resolve.
@@ -3835,7 +3840,10 @@ pub(crate) fn require_interaction_cookie(
         ));
     }
 
-    if let Some(origin) = headers.get(header::ORIGIN).and_then(|value| value.to_str().ok()) {
+    if let Some(origin) = headers
+        .get(header::ORIGIN)
+        .and_then(|value| value.to_str().ok())
+    {
         let expected_origin = reqwest::Url::parse(&state.config.auth_ui_url)
             .ok()
             .map(|url| url.origin().ascii_serialization());
@@ -4497,7 +4505,11 @@ pub async fn token(
         .await?
         .ok_or_else(|| ApiError::token(TokenErrorCode::InvalidClient, "unknown client"))?;
 
-    if !client.grant_types.iter().any(|grant| grant == request.grant_type.as_str()) {
+    if !client
+        .grant_types
+        .iter()
+        .any(|grant| grant == request.grant_type.as_str())
+    {
         return Err(ApiError::token(
             TokenErrorCode::UnauthorizedClient,
             "this client is not registered for the requested grant type",

@@ -517,7 +517,8 @@ async fn public_metadata_client_cannot_mint_or_use_a_management_token() {
     use monaca_oidc::AccessTokenClaims;
     use monaca_types::{ClientId, TypedId};
 
-    let Some((state, tenant, org, _admin, _admin_token)) = setup_db_env("metadataadmin").await else {
+    let Some((state, tenant, org, _admin, _admin_token)) = setup_db_env("metadataadmin").await
+    else {
         return;
     };
     let router = crate::routes::router(state.clone());
@@ -550,7 +551,10 @@ async fn public_metadata_client_cannot_mint_or_use_a_management_token() {
         .await
         .expect("response");
     assert_eq!(token_response.status(), StatusCode::UNAUTHORIZED);
-    assert_eq!(json_body(token_response).await["error"], "unauthorized_client");
+    assert_eq!(
+        json_body(token_response).await["error"],
+        "unauthorized_client"
+    );
 
     let key = state.signing_key(&tenant).await.expect("signing key");
     let now = state.now().unix_timestamp();

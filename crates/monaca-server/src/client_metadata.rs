@@ -57,7 +57,9 @@ impl Refusal {
             Self::NonPublicAddress => "the client id resolves to a non-public address",
             Self::IdMismatch => "the document's client_id does not match the URL it came from",
             Self::ForeignRedirectUri => "a redirect URI is on another host than the document",
-            Self::PrivilegedScope => "a public client-metadata document requested a privileged scope",
+            Self::PrivilegedScope => {
+                "a public client-metadata document requested a privileged scope"
+            }
             Self::Malformed => "the document is not valid client metadata",
         }
     }
