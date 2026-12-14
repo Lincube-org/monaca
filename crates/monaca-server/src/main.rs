@@ -153,7 +153,10 @@ pub(crate) async fn admin_state() -> anyhow::Result<Arc<AppState>> {
 /// Start the HTTP server on the configured address and serve until Ctrl-C.
 async fn serve(args: cli::ServeArgs) -> anyhow::Result<()> {
     let addr = resolve_addr(args.addr.as_deref())?;
-    if is_production() && !delivery_worker_enabled() {
+    let config = Config::from_env();
+    config.validate()?;
+    config.validate_bind(addr)?;
+    if config.production && !delivery_worker_enabled() {
         anyhow::bail!(
             "MONACA_DELIVERY_WORKER_ENABLED=1 is required in production; delivery runs in the separate delivery-worker service"
         );
@@ -233,13 +236,6 @@ async fn delivery_worker() -> anyhow::Result<()> {
     mailer::spawn(Arc::clone(&state));
     shutdown_signal().await;
     Ok(())
-}
-
-fn is_production() -> bool {
-    matches!(
-        std::env::var("MONACA_ENV").as_deref(),
-        Ok("prod" | "production")
-    )
 }
 
 fn delivery_worker_enabled() -> bool {

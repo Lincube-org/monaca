@@ -2153,10 +2153,10 @@ class MockStore {
   getRateLimits(): RateLimits {
     return {
       defaults: [
-        { endpoint: "authorize", limit: 600, window_secs: 60 },
-        { endpoint: "token", limit: 600, window_secs: 60 },
-        { endpoint: "userinfo", limit: 1200, window_secs: 60 },
-        { endpoint: "management", limit: 600, window_secs: 60 },
+        { endpoint: "authorize", limit: 12000, window_secs: 60 },
+        { endpoint: "token", limit: 12000, window_secs: 60 },
+        { endpoint: "userinfo", limit: 12000, window_secs: 60 },
+        { endpoint: "management", limit: 12000, window_secs: 60 },
       ],
       items: this.rateLimitItems.map((item) => ({ ...item })),
       ip: { limit: 600, window_secs: 60, scope: "per address (IPv6: /64), per server instance" },

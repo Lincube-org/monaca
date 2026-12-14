@@ -26,6 +26,8 @@
 # requirements before anything starts, and the server then refuses dev defaults (§2.2):
 #
 #   MONACA_KEK               64 hex chars; replaces MONACA_DEV_KEK (which prod forbids)
+#   MONACA_TRUSTED_PROXY_CIDRS comma-separated proxy CIDRs; required when the production server
+#                              binds beyond loopback, and must not contain 0.0.0.0/0 or ::/0
 #   MONACA_INTERNAL_SECRET   explicit, not the dev default
 #   MONACA_BOOTSTRAP_ADMIN_PASSWORD / MONACA_BOOTSTRAP_ADMIN_CLIENT_SECRET /
 #   MONACA_CONSOLE_CLIENT_SECRET   explicit, not the dev defaults; bootstrap-only

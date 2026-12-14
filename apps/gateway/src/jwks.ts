@@ -4,6 +4,8 @@ import type { VerifiedToken, VerifyExpectations } from "@monaca/mcp";
 
 export interface CoreVerifier {
   setKeys(issuer: string, jwksJson: string): void;
+  /** Remove cached keys when a tenant leaves the active set. Older fallback bindings may omit it. */
+  removeKeys?(issuer: string): void;
   verifyAccessToken(token: string, expect: VerifyExpectations): VerifiedToken;
 }
 interface CoreModule { Verifier?: new (options?: { clockSkewSecs?: number }) => CoreVerifier; }
@@ -54,6 +56,7 @@ class RegistryVerifier implements CoreVerifier {
     for (const issuer of issuers) this.known.add(issuer);
   }
   setKeys(issuer: string, jwksJson: string): void { this.native.setKeys(issuer, jwksJson); }
+  removeKeys(issuer: string): void { this.native.removeKeys?.(issuer); }
   verifyAccessToken(token: string, expect: VerifyExpectations): VerifiedToken {
     const issuer = readIssuer(token);
     if (issuer === undefined || !this.known.has(issuer)) {
@@ -134,7 +137,20 @@ export function createJwksSyncer(options: JwksSyncerOptions): JwksSyncer {
       const active = new Set(tenants.map((tenant) => tenant.issuer));
       for (const [issuer] of statuses) {
         if (!active.has(issuer)) {
-          verifier.setKeys(issuer, JSON.stringify({ keys: [] }));
+          // An empty JWKS is an invalid key document. Removing the cache entry is a distinct
+          // operation, and the registry below also prevents tokens from the retired issuer from
+          // reaching the native verifier. The optional call keeps old wasm artifacts safe while
+          // they are being replaced by a binding that exposes removeKeys.
+          try {
+            verifier.removeKeys?.(issuer);
+          } catch (error) {
+            // A single stale native cache entry must not prevent the rest of the active set from
+            // syncing. The registry below still removes the issuer from the verification allowlist.
+            logger.warn("jwks retired issuer cleanup failed", {
+              issuer,
+              error: error instanceof Error ? error.message : String(error),
+            });
+          }
           statuses.delete(issuer);
         }
       }

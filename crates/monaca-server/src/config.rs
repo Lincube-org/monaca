@@ -13,7 +13,7 @@
 //! The struct deliberately does not derive `Debug`: it holds the KEK and the seeded credentials,
 //! and a derived `Debug` is how a key ends up in a log line.
 
-use std::net::IpAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::time::Duration;
 
 /// The dev/ci default for `MONACA_INTERNAL_SECRET`. `MONACA_ENV=prod` refuses it.
@@ -230,6 +230,11 @@ impl TrustedProxy {
             }
             _ => false,
         }
+    }
+
+    /// Whether this entry trusts every address in its family.
+    pub fn is_universal(&self) -> bool {
+        self.prefix == 0
     }
 }
 
@@ -572,8 +577,27 @@ impl Config {
         } else if self.internal_secret == DEV_INTERNAL_SECRET {
             problems.push("MONACA_INTERNAL_SECRET must not be the dev default".to_owned());
         }
+        if self.trusted_proxies.iter().any(TrustedProxy::is_universal) {
+            problems.push(
+                "MONACA_TRUSTED_PROXY_CIDRS must not contain 0.0.0.0/0 or ::/0 in production"
+                    .to_owned(),
+            );
+        }
 
         reject("startup", problems)
+    }
+
+    /// Validate the network boundary that is only known once the serve command resolves its bind
+    /// address. A production listener reachable beyond loopback must know which reverse proxies
+    /// may supply `X-Forwarded-For`, or every client would share the listener's socket address for
+    /// IP-based limits.
+    pub fn validate_bind(&self, addr: SocketAddr) -> anyhow::Result<()> {
+        if self.production && !addr.ip().is_loopback() && self.trusted_proxies.is_empty() {
+            anyhow::bail!(
+                "MONACA_ENV=prod requires MONACA_TRUSTED_PROXY_CIDRS when MONACA_SERVER_ADDR is not loopback"
+            );
+        }
+        Ok(())
     }
 
     /// Reject a production `monaca-server bootstrap` that lacks the seed credentials — §2.2.
@@ -861,6 +885,29 @@ mod tests {
         seed_all(&mut config);
         assert!(config.validate().is_ok());
         assert!(config.validate_bootstrap().is_ok());
+    }
+
+    #[test]
+    fn production_public_bind_requires_a_trusted_proxy_list() {
+        let mut config = prod_config();
+        seed_all(&mut config);
+        config.trusted_proxies.clear();
+        let err = config
+            .validate_bind("0.0.0.0:8081".parse().expect("address"))
+            .expect_err("a public production listener needs a proxy boundary");
+        assert!(err.to_string().contains("MONACA_TRUSTED_PROXY_CIDRS"));
+        assert!(config
+            .validate_bind("127.0.0.1:8081".parse().expect("address"))
+            .is_ok());
+    }
+
+    #[test]
+    fn production_rejects_universal_trusted_proxy_ranges() {
+        let mut config = prod_config();
+        seed_all(&mut config);
+        config.trusted_proxies = vec![TrustedProxy::parse("0.0.0.0/0").expect("cidr")];
+        let err = config.validate().expect_err("universal proxy trust is unsafe");
+        assert!(err.to_string().contains("0.0.0.0/0"));
     }
 
     #[test]

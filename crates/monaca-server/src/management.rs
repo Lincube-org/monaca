@@ -4646,7 +4646,7 @@ fn rate_limits_document(
 ) -> RateLimitsDocument {
     let now = state.now();
     RateLimitsDocument {
-        defaults: crate::rate_limit::defaults()
+        defaults: crate::rate_limit::defaults_with_ip(state.config.ip_rate_limit_per_minute)
             .into_iter()
             .map(|(endpoint, limit, window_secs)| RateLimitDefaultView {
                 endpoint: endpoint.to_owned(),
@@ -4671,7 +4671,14 @@ fn rate_limits_document(
         status: counters
             .iter()
             .filter_map(|(key, count, window_start)| {
-                status_row(rows, key, *count, *window_start, now)
+                status_row(
+                    rows,
+                    key,
+                    *count,
+                    *window_start,
+                    now,
+                    state.config.ip_rate_limit_per_minute,
+                )
             })
             .collect(),
     }
@@ -4685,6 +4692,7 @@ fn status_row(
     count: i64,
     window_start: OffsetDateTime,
     now: OffsetDateTime,
+    ip_limit_per_minute: u32,
 ) -> Option<RateLimitStatusView> {
     let mut parts = key.splitn(3, '|');
     let endpoint = parts.next()?;
@@ -4694,7 +4702,12 @@ fn status_row(
         _ => return None,
     };
     let ((tenant_limit, tenant_window), client_layer) =
-        crate::rate_limit::layer_limits(rows, endpoint, client.as_deref());
+        crate::rate_limit::layer_limits_with_ip(
+            rows,
+            endpoint,
+            client.as_deref(),
+            ip_limit_per_minute,
+        );
     let (limit, window_secs) = match (&client, client_layer) {
         (Some(_), Some(layer)) => layer,
         (Some(_), None) => (tenant_limit, tenant_window),

@@ -72,6 +72,15 @@ impl KeySet {
         Ok(())
     }
 
+    /// Remove every key for `issuer`.
+    ///
+    /// An issuer can leave the active-tenant set without having an empty JWKS document. Empty
+    /// documents are rejected by [`parse_jwks`] because they are not usable verification material,
+    /// while removal is a valid cache operation for a tenant that has been disabled or deleted.
+    pub fn remove(&mut self, issuer: &str) -> bool {
+        self.issuers.remove(issuer).is_some()
+    }
+
     /// The keys for `issuer`, if any have been pushed in.
     pub fn issuer(&self, issuer: &str) -> Option<&IssuerKeys> {
         self.issuers.get(issuer)
@@ -228,6 +237,16 @@ mod tests {
         let keys = set.issuer("https://issuer.test/t/demo").expect("present");
         assert_eq!(keys.kids(), vec!["k2"]);
         assert!(keys.get("k1").is_none());
+    }
+
+    #[test]
+    fn removing_an_issuer_does_not_require_an_empty_jwks_document() {
+        let mut set = KeySet::new();
+        set.insert_jwks("https://issuer.test/t/demo", &jwks_json("k1"))
+            .expect("inserts");
+        assert!(set.remove("https://issuer.test/t/demo"));
+        assert!(set.issuer("https://issuer.test/t/demo").is_none());
+        assert!(!set.remove("https://issuer.test/t/demo"));
     }
 
     #[test]

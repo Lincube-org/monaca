@@ -9332,11 +9332,15 @@ impl Store {
             normalized
         };
 
-        let (_head_seq, prev): (i64, Vec<u8>) = sqlx::query_as(q(format!(
+        let (head_seq, prev): (i64, Vec<u8>) = sqlx::query_as(q(format!(
             "SELECT seq, hash FROM {schema}.audit_chain_head WHERE singleton FOR UPDATE"
         )))
         .fetch_one(&mut *conn)
         .await?;
+
+        let seq = head_seq.checked_add(1).ok_or_else(|| {
+            StoreError::Database("audit chain sequence exhausted".to_owned())
+        })?;
 
         let prev_hash: [u8; 32] = prev.try_into().map_err(|bytes: Vec<u8>| {
             StoreError::Database(format!("chain head hash is {} bytes", bytes.len()))
@@ -9351,11 +9355,12 @@ impl Store {
 
         let (stored_seq,): (i64,) = sqlx::query_as(q(format!(
             "INSERT INTO {schema}.audit_events
-               (id, at, action, actor_chain, subject_type, subject_id, subject_ref, decision,
+               (seq, id, at, action, actor_chain, subject_type, subject_id, subject_ref, decision,
                 grant_id, jti, payload, prev_hash, hash)
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
              RETURNING seq"
         )))
+        .bind(seq)
         .bind(event.id.uuid())
         .bind(event.at)
         .bind(&event.action)

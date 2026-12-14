@@ -164,6 +164,12 @@ impl Verifier {
             .map_err(token_error)
     }
 
+    /// Remove the key set for an issuer that is no longer active.
+    #[napi]
+    pub fn remove_keys(&mut self, issuer: String) {
+        self.inner.remove_keys(&issuer);
+    }
+
     /// Verify an access token. Throws an `Error` whose `code` is a `MONACA_TOKEN_*` code.
     #[napi]
     pub fn verify_access_token(
@@ -401,5 +407,12 @@ mod tests {
             .err()
             .expect("must fail");
         assert_eq!(error.status, "MONACA_JWKS_INVALID");
+    }
+
+    #[test]
+    fn remove_keys_clears_an_issuer() {
+        let mut verifier = Verifier::new(None).expect("constructs");
+        verifier.remove_keys("http://localhost:8080/t/demo".into());
+        assert_eq!(verifier.inner.issuer_count(), 0);
     }
 }

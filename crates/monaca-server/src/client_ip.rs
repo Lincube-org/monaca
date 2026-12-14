@@ -50,6 +50,22 @@ impl FromRequestParts<Arc<AppState>> for ClientIp {
 /// The header the router stamps with the resolved client address.
 pub const CLIENT_IP_HEADER: &str = "x-monaca-client-ip";
 
+/// Resolve the client address for a middleware request before it reaches a handler.
+pub fn request_client_ip(
+    request: &axum::extract::Request,
+    trusted_proxies: &[TrustedProxy],
+) -> Option<IpAddr> {
+    let peer = request
+        .extensions()
+        .get::<ConnectInfo<SocketAddr>>()
+        .map(|info| info.0.ip())?;
+    let forwarded = request
+        .headers()
+        .get("x-forwarded-for")
+        .and_then(|value| value.to_str().ok());
+    Some(resolve(trusted_proxies, peer, forwarded))
+}
+
 /// Stamp the resolved client address onto the request.
 ///
 /// The peer address lives only in the request extensions, which a handler below the router cannot

@@ -50,6 +50,21 @@ pub fn defaults() -> Vec<(&'static str, i32, i32)> {
     DEFAULTS.to_vec()
 }
 
+/// Built-in limits as exposed to an administrator for the deployment's IP gate.
+pub fn defaults_with_ip(ip_limit_per_minute: u32) -> Vec<(&'static str, i32, i32)> {
+    let floor = ip_limit_per_minute.saturating_mul(20);
+    DEFAULTS
+        .iter()
+        .map(|(endpoint, limit, window)| {
+            (
+                *endpoint,
+                (*limit).max(i32::try_from(floor).unwrap_or(i32::MAX)),
+                *window,
+            )
+        })
+        .collect()
+}
+
 struct CachedConfig {
     rows: Arc<Vec<RateLimitRow>>,
     loaded_at: OffsetDateTime,
@@ -118,13 +133,28 @@ pub fn layer_limits(
     endpoint: &str,
     client: Option<&str>,
 ) -> ((u32, u32), Option<(u32, u32)>) {
+    layer_limits_with_ip(rows, endpoint, client, 600)
+}
+
+/// The effective limits when the deployment's unauthenticated per-IP limit is known.
+///
+/// The tenant-wide defaults are deliberately at least twenty times the per-IP gate. A single
+/// client must not be able to exhaust an entire tenant's authentication window merely because the
+/// two defaults happen to be equal. Explicit tenant rows remain authoritative and may be tighter.
+pub fn layer_limits_with_ip(
+    rows: &[RateLimitRow],
+    endpoint: &str,
+    client: Option<&str>,
+    ip_limit_per_minute: u32,
+) -> ((u32, u32), Option<(u32, u32)>) {
     let tenant = rows
         .iter()
         .find(|row| row.client_id.is_none() && row.endpoint == endpoint)
         .map(|row| (row.limit_count.max(1) as u32, row.window_secs.max(1) as u32))
         .unwrap_or_else(|| {
             let (limit, window) = default_limit(endpoint);
-            (limit as u32, window as u32)
+            let floor = ip_limit_per_minute.saturating_mul(20);
+            (u32::try_from(limit).unwrap_or(0).max(floor), window as u32)
         });
     let client = client.and_then(|client| {
         rows.iter()
@@ -172,6 +202,28 @@ mod tests {
             let (limit, window) = default_limit(endpoint);
             assert!(limit > 0 && window > 0, "{endpoint}");
         }
+    }
+
+    #[test]
+    fn the_effective_tenant_default_is_wider_than_one_ip_bucket() {
+        let (limit, window) = layer_limits_with_ip(&[], "token", None, 600).0;
+        assert_eq!(limit, 12_000);
+        assert_eq!(window, 60);
+    }
+
+    #[test]
+    fn an_explicit_tenant_limit_remains_authoritative() {
+        let rows = vec![RateLimitRow {
+            id: Uuid::now_v7(),
+            endpoint: "token".to_owned(),
+            client_id: None,
+            limit_count: 100,
+            window_secs: 30,
+        }];
+        assert_eq!(
+            layer_limits_with_ip(&rows, "token", None, 600).0,
+            (100, 30)
+        );
     }
 
     #[test]

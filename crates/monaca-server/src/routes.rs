@@ -8,6 +8,7 @@ use std::sync::Arc;
 
 use axum::extract::State;
 use axum::http::StatusCode;
+use axum::response::IntoResponse;
 use axum::routing::{delete, get, patch, post, put};
 use axum::{Json, Router};
 use serde::Serialize;
@@ -228,6 +229,13 @@ pub fn router(state: Arc<AppState>) -> Router {
             state.clone(),
             crate::client_ip::stamp,
         ))
+        // Management and readiness requests perform database work before a bearer token can be
+        // checked. Count them at the perimeter so forged credentials cannot turn that work into an
+        // unlimited unauthenticated query surface. `/v1` and `/readyz` use separate buckets.
+        .layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            unauthenticated_perimeter,
+        ))
         // RFC 8705: the certificate fingerprint is a header here because the TLS handshake happens
         // at the terminator. A header is only worth what its writer is worth, so it is dropped
         // unless the socket peer is a configured proxy — before any handler can read it.
@@ -249,6 +257,27 @@ pub fn router(state: Arc<AppState>) -> Router {
             state,
             crate::metrics::middleware,
         ))
+}
+
+/// Apply the unauthenticated IP gate to routes whose handlers do expensive work before auth.
+async fn unauthenticated_perimeter(
+    State(state): State<Arc<AppState>>,
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    let endpoint = match request.uri().path() {
+        "/readyz" => Some("readyz"),
+        "/v1" => Some("v1"),
+        path if path.starts_with("/v1/") => Some("v1"),
+        _ => None,
+    };
+    if let Some(endpoint) = endpoint {
+        let ip = crate::client_ip::request_client_ip(&request, &state.config.trusted_proxies);
+        if let Err(error) = state.enforce_ip_rate_limit(ip, endpoint).await {
+            return error.into_response();
+        }
+    }
+    next.run(request).await
 }
 
 /// The generated OpenAPI document.

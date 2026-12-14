@@ -58,6 +58,7 @@ is exactly what the compose file sets.
 `MONACA_ENV=prod` in the deployed `.env` and replace the dev values as well:
 
     MONACA_KEK=<64 hex chars>
+    MONACA_TRUSTED_PROXY_CIDRS=<the reverse proxy networks that may set X-Forwarded-For>
     MONACA_INTERNAL_SECRET=<explicit, not the dev default>
     MONACA_BOOTSTRAP_ADMIN_PASSWORD=<explicit, not the dev default>
     MONACA_BOOTSTRAP_ADMIN_CLIENT_SECRET=<explicit, not the dev default>
@@ -69,6 +70,10 @@ is exactly what the compose file sets.
 `remote-deploy.sh` checks all of these before it starts anything, and the server repeats the
 startup checks (§2.2). The bootstrap secrets are read only when the seeded rows do not exist:
 an existing admin password or client secret is never overwritten by a later deploy.
+
+Production also requires `MONACA_TRUSTED_PROXY_CIDRS` when `MONACA_SERVER_ADDR` is not loopback.
+The server uses this list to decide whether `X-Forwarded-For` can identify the client for the
+authentication IP limiter. Universal ranges such as `0.0.0.0/0` and `::/0` are refused.
 
 The suite is served from the same public origin (ADR 0019): `https://<host>/` is the admin
 console and `https://<host>/auth/` is the hosted sign-in and account centre. `compose.dev.yml`

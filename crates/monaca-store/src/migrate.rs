@@ -572,6 +572,11 @@ const TENANT: &[(i64, &str, &str)] = &[
         "persist registered OAuth grant types and restrict metadata clients",
         include_str!("../migrations/tenant_97.sql"),
     ),
+    (
+        98,
+        "allocate audit sequence numbers transactionally",
+        include_str!("../migrations/tenant_98.sql"),
+    ),
 ];
 
 /// The org template (§5.7). Applied to a fresh `org_<oshort>` schema and replayed on every
@@ -596,6 +601,11 @@ const ORG: &[(i64, &str, &str)] = &[
         4,
         "signed audit chain checkpoints (R6-06)",
         include_str!("../migrations/org_4.sql"),
+    ),
+    (
+        5,
+        "allocate audit sequence numbers transactionally",
+        include_str!("../migrations/org_5.sql"),
     ),
 ];
 
@@ -844,11 +854,11 @@ mod tests {
     }
 
     #[test]
-    fn tenant_migrations_are_sequential_through_97() {
+    fn tenant_migrations_are_sequential_through_98() {
         for (idx, (version, _, _)) in TENANT.iter().enumerate() {
             assert_eq!(*version, (idx + 1) as i64);
         }
-        assert_eq!(TENANT.last().map(|t| t.0), Some(97));
+        assert_eq!(TENANT.last().map(|t| t.0), Some(98));
         assert!(TENANT[90].2.contains("password_history"));
         assert!(TENANT[90].2.contains("password_must_change"));
         assert!(TENANT[91].2.contains("client_access_rules"));

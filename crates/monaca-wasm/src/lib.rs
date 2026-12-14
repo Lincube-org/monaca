@@ -207,6 +207,12 @@ mod bindings {
                 .map_err(|error| js_error(&WasmError::Token(error)))
         }
 
+        /// Remove the key set for an issuer that is no longer active.
+        #[wasm_bindgen(js_name = removeKeys)]
+        pub fn remove_keys(&mut self, issuer: String) {
+            self.inner.remove_keys(&issuer);
+        }
+
         /// Verify an access token. Returns the `VerifiedToken` as JSON on success.
         #[wasm_bindgen(js_name = verifyAccessToken)]
         pub fn verify_access_token(

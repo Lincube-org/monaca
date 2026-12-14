@@ -102,23 +102,31 @@ pub async fn stream_revocations(
         // query either way, so there is no separate catch-up path that could disagree with the live
         // one about ordering or filtering.
         loop {
-            let rows = match state_clone
-                .store
-                .revocations_since(&tenant_clone, cursor, PAGE_SIZE)
-                .await
-            {
-                Ok(rows) => rows,
-                Err(err) => {
-                    // The subscriber is told rather than left believing silence means "nothing was
-                    // revoked". A verifier that sees this should treat its set as stale.
-                    tracing::warn!(%err, "revocation stream read failed");
-                    let _ = tx
-                        .send(Ok(Event::default()
-                            .event("error")
-                            .data(json!({ "error": "store_read_failed" }).to_string())))
-                        .await;
-                    tokio::time::sleep(POLL_INTERVAL).await;
-                    continue;
+            // A quiet tenant still polls once a second. Waiting only on the query meant a
+            // disconnected receiver was invisible forever when the query returned no rows. Race
+            // the database operation with the receiver close signal so the task has an exit path in
+            // both the active and the idle phases.
+            let rows = tokio::select! {
+                _ = tx.closed() => return,
+                result = state_clone.store.revocations_since(&tenant_clone, cursor, PAGE_SIZE) => {
+                    match result {
+                        Ok(rows) => rows,
+                        Err(err) => {
+                            // The subscriber is told rather than left believing silence means
+                            // "nothing was revoked". A verifier that sees this should treat its
+                            // set as stale. `send` also resolves with an error when it disconnects.
+                            tracing::warn!(%err, "revocation stream read failed");
+                            if tx.send(Ok(Event::default()
+                                .event("error")
+                                .data(json!({ "error": "store_read_failed" }).to_string())))
+                                .await
+                                .is_err()
+                            {
+                                return;
+                            }
+                            continue;
+                        }
+                    }
                 }
             };
             for row in &rows {
@@ -149,7 +157,10 @@ pub async fn stream_revocations(
                 cursor = row.seq;
             }
             if (rows.len() as i64) < PAGE_SIZE {
-                tokio::time::sleep(POLL_INTERVAL).await;
+                tokio::select! {
+                    _ = tx.closed() => return,
+                    _ = tokio::time::sleep(POLL_INTERVAL) => {}
+                }
             }
         }
     });

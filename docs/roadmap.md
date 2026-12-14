@@ -510,13 +510,13 @@ the ceiling and the window are exposed on `GET /v1/rate-limits` as `ip`.
 
 `X-Forwarded-For` is attacker-controlled unless the socket peer is a configured proxy.
 `MONACA_TRUSTED_PROXY_CIDRS` is the boundary: outside production it defaults to loopback (the dev
-and CI gateway is on the same host); in production it defaults to **empty**, and an empty list
-means the header is ignored and the peer is the client (with a startup warning). When the peer is
-trusted, the header is read right to left, trusted hops are skipped, and the first untrusted address
-wins, so a forged value at the left cannot outweigh what the last proxy saw. Unparseable entries are
-skipped and an unusable header falls back to the peer. The dev gateway appends the peer address it
-observed, so a browser cannot pre-fill the header. IPv4-mapped IPv6 peers are normalised before
-matching either an IPv4 CIDR or the bucket key.
+and CI gateway is on the same host); production requires a non-empty list when the server binds
+beyond loopback, and refuses universal ranges. When the peer is trusted, the header is read right to
+left, trusted hops are skipped, and the first untrusted address wins, so a forged value at the left
+cannot outweigh what the last proxy saw. Unparseable entries are skipped and an unusable header
+falls back to the peer. The dev gateway appends the peer address it observed, so a browser cannot
+pre-fill the header. IPv4-mapped IPv6 peers are normalised before matching either an IPv4 CIDR or
+the bucket key.
 
 Negative and positive coverage: unit tests in `client_ip.rs` (untrusted peer ignores a forged
 header, trusted peer adopts it, forged prefix loses to the rightmost address, unparseable header

@@ -117,6 +117,7 @@ case "$target_env" in
     for name in \
       MONACA_KEK \
       MONACA_INTERNAL_SECRET \
+      MONACA_TRUSTED_PROXY_CIDRS \
       MONACA_BOOTSTRAP_ADMIN_PASSWORD \
       MONACA_BOOTSTRAP_ADMIN_CLIENT_SECRET \
       MONACA_CONSOLE_CLIENT_SECRET \
@@ -133,6 +134,14 @@ case "$target_env" in
       echo "  Set them in .env (or the shell environment); see deploy/README.md." >&2
       exit 1
     fi
+
+    trusted_proxy_cidrs="$(env_value MONACA_TRUSTED_PROXY_CIDRS)"
+    case ",$trusted_proxy_cidrs," in
+      *,0.0.0.0/0,*|*,::/0,*)
+        echo "remote-deploy: MONACA_TRUSTED_PROXY_CIDRS must not trust every address in production." >&2
+        exit 1
+        ;;
+    esac
 
     kek="$(env_value MONACA_KEK)"
     case "$kek" in

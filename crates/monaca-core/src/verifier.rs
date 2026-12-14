@@ -100,6 +100,11 @@ impl Verifier {
         self.keys.insert_jwks(issuer, jwks_json)
     }
 
+    /// Remove all cached keys for an issuer that is no longer active.
+    pub fn remove_keys(&mut self, issuer: &str) {
+        self.keys.remove(issuer);
+    }
+
     /// The keys loaded for `issuer`.
     pub fn issuer_keys(&self, issuer: &str) -> Option<&IssuerKeys> {
         self.keys.issuer(issuer)

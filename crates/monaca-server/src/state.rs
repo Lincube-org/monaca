@@ -230,7 +230,12 @@ impl AppState {
                 loaded
             }
         };
-        let (tenant_layer, client_layer) = crate::rate_limit::layer_limits(&rows, endpoint, client);
+        let (tenant_layer, client_layer) = crate::rate_limit::layer_limits_with_ip(
+            &rows,
+            endpoint,
+            client,
+            self.config.ip_rate_limit_per_minute,
+        );
         let key = format!("{endpoint}|tenant");
         let (count, window_start) = self
             .store

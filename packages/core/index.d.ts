@@ -30,6 +30,8 @@ export declare class Verifier {
    * retired, so a retired key must stop verifying as soon as this returns.
    */
   setKeys(issuer: string, jwksJson: string): void
+  /** Remove all cached keys for an issuer that is no longer active. */
+  removeKeys(issuer: string): void
   /** Verify an access token. Throws an `Error` whose `code` is a `MONACA_TOKEN_*` code. */
   verifyAccessToken(token: string, expect: VerifyExpectations): VerifiedToken
 }
