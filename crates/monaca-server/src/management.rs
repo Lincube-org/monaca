@@ -4701,13 +4701,12 @@ fn status_row(
         "client" => Some(parts.next()?.to_owned()),
         _ => return None,
     };
-    let ((tenant_limit, tenant_window), client_layer) =
-        crate::rate_limit::layer_limits_with_ip(
-            rows,
-            endpoint,
-            client.as_deref(),
-            ip_limit_per_minute,
-        );
+    let ((tenant_limit, tenant_window), client_layer) = crate::rate_limit::layer_limits_with_ip(
+        rows,
+        endpoint,
+        client.as_deref(),
+        ip_limit_per_minute,
+    );
     let (limit, window_secs) = match (&client, client_layer) {
         (Some(_), Some(layer)) => layer,
         (Some(_), None) => (tenant_limit, tenant_window),

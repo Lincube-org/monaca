@@ -896,9 +896,11 @@ mod tests {
             .validate_bind("0.0.0.0:8081".parse().expect("address"))
             .expect_err("a public production listener needs a proxy boundary");
         assert!(err.to_string().contains("MONACA_TRUSTED_PROXY_CIDRS"));
-        assert!(config
-            .validate_bind("127.0.0.1:8081".parse().expect("address"))
-            .is_ok());
+        assert!(
+            config
+                .validate_bind("127.0.0.1:8081".parse().expect("address"))
+                .is_ok()
+        );
     }
 
     #[test]
@@ -906,7 +908,9 @@ mod tests {
         let mut config = prod_config();
         seed_all(&mut config);
         config.trusted_proxies = vec![TrustedProxy::parse("0.0.0.0/0").expect("cidr")];
-        let err = config.validate().expect_err("universal proxy trust is unsafe");
+        let err = config
+            .validate()
+            .expect_err("universal proxy trust is unsafe");
         assert!(err.to_string().contains("0.0.0.0/0"));
     }
 

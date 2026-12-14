@@ -220,10 +220,7 @@ mod tests {
             limit_count: 100,
             window_secs: 30,
         }];
-        assert_eq!(
-            layer_limits_with_ip(&rows, "token", None, 600).0,
-            (100, 30)
-        );
+        assert_eq!(layer_limits_with_ip(&rows, "token", None, 600).0, (100, 30));
     }
 
     #[test]

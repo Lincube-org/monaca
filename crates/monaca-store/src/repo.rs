@@ -9338,9 +9338,9 @@ impl Store {
         .fetch_one(&mut *conn)
         .await?;
 
-        let seq = head_seq.checked_add(1).ok_or_else(|| {
-            StoreError::Database("audit chain sequence exhausted".to_owned())
-        })?;
+        let seq = head_seq
+            .checked_add(1)
+            .ok_or_else(|| StoreError::Database("audit chain sequence exhausted".to_owned()))?;
 
         let prev_hash: [u8; 32] = prev.try_into().map_err(|bytes: Vec<u8>| {
             StoreError::Database(format!("chain head hash is {} bytes", bytes.len()))
