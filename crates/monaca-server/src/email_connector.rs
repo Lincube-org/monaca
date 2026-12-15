@@ -344,7 +344,12 @@ async fn validate_route(
 /// Resolve and screen a tenant-controlled HTTP endpoint before it is persisted. The error only
 /// names the policy rule, never the resolved address.
 async fn guard_http_endpoint(state: &AppState, endpoint: &str) -> Result<(), ApiError> {
-    outbound::guard(endpoint, 443, state.config.allow_private_outbound)
+    outbound::guard(
+        endpoint,
+        443,
+        state.config.allow_private_outbound,
+        state.config.production,
+    )
         .await
         .map(|_| ())
         .map_err(|refusal| ApiError::problem(kinds::INVALID_REQUEST, refusal.detail()))

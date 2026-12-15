@@ -422,7 +422,12 @@ async fn forward(
         target.push('?');
         target.push_str(query);
     }
-    let guarded = crate::outbound::guard(&target, 443, state.config.allow_private_outbound)
+    let guarded = crate::outbound::guard(
+        &target,
+        443,
+        state.config.allow_private_outbound,
+        state.config.production,
+    )
         .await
         .map_err(|refusal| {
             ApiError::problem(

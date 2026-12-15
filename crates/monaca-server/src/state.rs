@@ -608,7 +608,12 @@ impl AppState {
         }
 
         let fetched = async {
-            let guarded = crate::outbound::guard(url, 443, self.config.allow_private_outbound)
+            let guarded = crate::outbound::guard(
+                url,
+                443,
+                self.config.allow_private_outbound,
+                self.config.production,
+            )
                 .await
                 .map_err(|refusal| {
                     tracing::warn!(reason = refusal.detail(), "JWKS endpoint was refused");

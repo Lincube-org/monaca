@@ -121,7 +121,12 @@ pub async fn enforce(
         (url, false)
     };
 
-    let guarded = crate::outbound::guard(&url, 443, state.config.allow_private_outbound)
+    let guarded = crate::outbound::guard(
+        &url,
+        443,
+        state.config.allow_private_outbound,
+        state.config.production,
+    )
         .await
         .map_err(|refusal| {
             ApiError::internal(format!(

@@ -193,7 +193,14 @@ pub async fn run(
         let payload = serde_json::to_vec(&body).map_err(ApiError::internal)?;
 
         let allow_private = state.config.allow_private_outbound || !state.config.production;
-        let (decision, enrichment) = call(allow_private, &hook, secret.as_deref(), &payload).await;
+        let (decision, enrichment) = call(
+            allow_private,
+            state.config.production,
+            &hook,
+            secret.as_deref(),
+            &payload,
+        )
+        .await;
 
         // The outcome is audited either way: a hook that refused a sign-in is exactly the event an
         // operator needs to see, and a hook that timed out is the one they need to notice.
@@ -262,6 +269,7 @@ pub async fn run(
 /// under `fail_closed`.
 async fn call(
     allow_private: bool,
+    require_https: bool,
     hook: &HookRow,
     secret: Option<&str>,
     payload: &[u8],
@@ -288,7 +296,7 @@ async fn call(
     // Registration checked the URL once; this check is the one that binds the request to the
     // addresses it just resolved. A hook runs inside sign-in, so an unchecked URL here is the most
     // direct route from the login path to an internal service.
-    let guarded = match crate::outbound::guard(&hook.url, 443, allow_private).await {
+    let guarded = match crate::outbound::guard(&hook.url, 443, allow_private, require_https).await {
         Ok(guarded) => guarded,
         Err(refusal) => {
             return failure(format!(
@@ -484,6 +492,7 @@ pub async fn create_hook(
     .await?;
     let point = check_point(&body.hook_point)?;
     let url = check_endpoint(&body.url)?;
+    check_production_https(&state, url)?;
     let timeout_ms = check_timeout(body.timeout_ms)?;
     let fail_policy = check_policy(body.fail_policy.as_deref())?;
     let enabled = body.enabled.unwrap_or(true);
@@ -578,6 +587,9 @@ pub async fn update_hook(
         ));
     }
     let url = body.url.as_deref().map(check_endpoint).transpose()?;
+    if let Some(url) = url {
+        check_production_https(&state, url)?;
+    }
     let timeout_ms = body
         .timeout_ms
         .map(|value| check_timeout(Some(value)))
@@ -724,21 +736,14 @@ fn check_point(raw: &str) -> Result<&str, ApiError> {
     Ok(point)
 }
 
-/// Refuse an endpoint that resolves somewhere a tenant may not point this server.
-///
-/// A sync hook runs inside sign-in, so a hook pointed at loopback or at a cloud metadata address
-/// is the most direct way to turn the login path into an internal probe. Same rule as webhooks.
-async fn check_endpoint_reachable(url: &str, allow_private: bool) -> Result<(), ApiError> {
-    match crate::outbound::guard(url, 443, allow_private).await {
-        Ok(_) => Ok(()),
-        Err(refusal) => Err(ApiError::problem(
+fn check_production_https(state: &AppState, url: &str) -> Result<(), ApiError> {
+    if state.config.production && !crate::outbound::is_https(url) {
+        return Err(ApiError::problem(
             kinds::INVALID_REQUEST,
-            format!(
-                "{} (private outbound allowed: {allow_private})",
-                refusal.detail()
-            ),
-        )),
+            "hook endpoints must use https in production",
+        ));
     }
+    Ok(())
 }
 
 fn check_endpoint(raw: &str) -> Result<&str, ApiError> {

@@ -227,6 +227,16 @@ pub async fn create_client(
         .map(normalise_backchannel_uri)
         .transpose()?
         .flatten();
+    if state.config.production
+        && backchannel_logout
+            .as_deref()
+            .is_some_and(|url| !crate::outbound::is_https(url))
+    {
+        return Err(ApiError::problem(
+            kinds::INVALID_REQUEST,
+            "backchannel_logout_uri must use https in production",
+        ));
+    }
     let custom_css = match body.custom_css.as_deref() {
         Some(css) => {
             let css = css.trim();
@@ -535,7 +545,18 @@ pub async fn update_client(
     // must not mean the same thing here, or a PATCH that renames an application would silently
     // stop its back-channel logout.
     if let Some(raw) = body.backchannel_logout_uri.as_deref() {
-        backchannel_update = Some(normalise_backchannel_uri(raw)?);
+        let normalized = normalise_backchannel_uri(raw)?;
+        if state.config.production
+            && normalized
+                .as_deref()
+                .is_some_and(|url| !crate::outbound::is_https(url))
+        {
+            return Err(ApiError::problem(
+                kinds::INVALID_REQUEST,
+                "backchannel_logout_uri must use https in production",
+            ));
+        }
+        backchannel_update = Some(normalized);
     }
 
     // R1-07: a registered key set is what makes `private_key_jwt` — and a signed request object

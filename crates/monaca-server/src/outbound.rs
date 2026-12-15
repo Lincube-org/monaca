@@ -19,6 +19,8 @@ pub enum OutboundRefusal {
     NotHttp,
     /// The name did not resolve.
     Unresolvable,
+    /// A production request attempted to use plain HTTP.
+    InsecureScheme,
     /// At least one address is not somewhere a tenant may point us.
     NonPublic,
 }
@@ -30,6 +32,7 @@ impl OutboundRefusal {
         match self {
             Self::NotHttp => "the URL must be absolute http(s) with a host",
             Self::Unresolvable => "the host did not resolve",
+            Self::InsecureScheme => "production outbound URLs must use https",
             Self::NonPublic => "the host resolves to an address a tenant may not point us at",
         }
     }
@@ -40,6 +43,11 @@ pub struct Guarded {
     pub url: Url,
     pub host: String,
     pub addresses: Vec<SocketAddr>,
+}
+
+/// Whether an absolute URL uses TLS.
+pub fn is_https(raw: &str) -> bool {
+    Url::parse(raw.trim()).is_ok_and(|url| url.scheme() == "https")
 }
 
 /// Whether an address is somewhere a tenant must not be able to make this server reach.
@@ -94,10 +102,14 @@ pub async fn guard(
     raw: &str,
     default_port: u16,
     allow_private: bool,
+    require_https: bool,
 ) -> Result<Guarded, OutboundRefusal> {
     let url = Url::parse(raw.trim()).map_err(|_| OutboundRefusal::NotHttp)?;
     if !matches!(url.scheme(), "http" | "https") {
         return Err(OutboundRefusal::NotHttp);
+    }
+    if require_https && url.scheme() != "https" {
+        return Err(OutboundRefusal::InsecureScheme);
     }
     let host = url.host_str().ok_or(OutboundRefusal::NotHttp)?.to_owned();
     let port = url.port_or_known_default().unwrap_or(default_port);
@@ -170,13 +182,25 @@ mod tests {
 
     #[tokio::test]
     async fn a_url_with_a_private_literal_is_refused() {
-        let refusal = guard("http://127.0.0.1:8080/hook", 443, false).await.err();
+        let refusal = guard("http://127.0.0.1:8080/hook", 443, false, false)
+            .await
+            .err();
         assert_eq!(refusal, Some(OutboundRefusal::NonPublic));
     }
 
     #[tokio::test]
+    async fn production_rejects_plain_http_before_dns_resolution() {
+        let refusal = guard("http://example.com/hook", 443, false, true)
+            .await
+            .err();
+        assert_eq!(refusal, Some(OutboundRefusal::InsecureScheme));
+    }
+
+    #[tokio::test]
     async fn a_non_http_scheme_is_refused() {
-        let refusal = guard("file:///etc/passwd", 443, false).await.err();
+        let refusal = guard("file:///etc/passwd", 443, false, false)
+            .await
+            .err();
         assert_eq!(refusal, Some(OutboundRefusal::NotHttp));
     }
 

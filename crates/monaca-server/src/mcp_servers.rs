@@ -43,6 +43,13 @@ fn invalid(detail: impl Into<String>) -> ApiError {
     ApiError::problem(kinds::INVALID_REQUEST, detail)
 }
 
+fn ensure_production_https(state: &AppState, url: &str) -> Result<(), ApiError> {
+    if state.config.production && !crate::outbound::is_https(url) {
+        return Err(invalid("MCP upstream endpoints must use https in production"));
+    }
+    Ok(())
+}
+
 /// `^[a-z][a-z0-9-]{0,39}$` — the slug in the proxy path.
 fn valid_name(raw: &str) -> bool {
     let bytes = raw.as_bytes();
@@ -376,6 +383,7 @@ fn parse_server(
             None => return Err(invalid("url is required")),
         },
     };
+    ensure_production_https(state, &url)?;
 
     let transport = match object.get("transport").and_then(Value::as_str) {
         Some(raw) => {
@@ -482,6 +490,12 @@ fn parse_server(
         }
         None => existing.and_then(|row| row.oauth_token_endpoint.clone()),
     };
+    if let Some(endpoint) = oauth_authorization_endpoint.as_deref() {
+        ensure_production_https(state, endpoint)?;
+    }
+    if let Some(endpoint) = oauth_token_endpoint.as_deref() {
+        ensure_production_https(state, endpoint)?;
+    }
     let oauth_client_id = match oauth_field("client_id") {
         Some(raw) => Some(raw),
         None => existing.and_then(|row| row.oauth_client_id.clone()),

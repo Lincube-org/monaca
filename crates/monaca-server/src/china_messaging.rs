@@ -499,7 +499,12 @@ async fn aliyun_dm(
 
 /// Resolve and pin a China provider endpoint with redirects disabled.
 async fn guarded_client(state: &AppState, url: &str) -> Result<reqwest::Client, String> {
-    let guarded = outbound::guard(url, 443, state.config.allow_private_outbound)
+    let guarded = outbound::guard(
+        url,
+        443,
+        state.config.allow_private_outbound,
+        state.config.production,
+    )
         .await
         .map_err(|refusal| format!("outbound endpoint refused: {}", refusal.detail()))?;
     outbound::client(&guarded, std::time::Duration::from_secs(10))

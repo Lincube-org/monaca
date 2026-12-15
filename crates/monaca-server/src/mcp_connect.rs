@@ -103,6 +103,7 @@ pub async fn mcp_authorize(
         authorization_endpoint,
         443,
         state.config.allow_private_outbound,
+        state.config.production,
     )
     .await
     .map_err(|_| {
@@ -432,7 +433,12 @@ async fn post_form(
     authorization: &str,
     form: &HashMap<&str, &str>,
 ) -> Result<PostOutcome, ApiError> {
-    let guarded = crate::outbound::guard(token_endpoint, 443, state.config.allow_private_outbound)
+    let guarded = crate::outbound::guard(
+        token_endpoint,
+        443,
+        state.config.allow_private_outbound,
+        state.config.production,
+    )
         .await
         .map_err(|refusal| {
             ApiError::problem(

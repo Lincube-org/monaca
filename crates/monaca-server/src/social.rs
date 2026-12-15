@@ -1710,7 +1710,12 @@ async fn guarded_provider_client(
     state: &AppState,
     endpoint: &str,
 ) -> Result<reqwest::Client, ApiError> {
-    let guarded = crate::outbound::guard(endpoint, 443, state.config.allow_private_outbound)
+    let guarded = crate::outbound::guard(
+        endpoint,
+        443,
+        state.config.allow_private_outbound,
+        state.config.production,
+    )
         .await
         .map_err(|_| provider_error("the provider endpoint was refused"))?;
     crate::outbound::client(&guarded, Duration::from_secs(PROVIDER_TIMEOUT_SECS))

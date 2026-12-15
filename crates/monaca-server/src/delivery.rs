@@ -217,7 +217,12 @@ async fn deliver_twilio(
 /// path. Development permits private endpoints for local captures; production never does.
 async fn guarded_client(state: &AppState, raw: &str) -> Result<reqwest::Client, String> {
     let allow_private = state.config.allow_private_outbound || !state.config.production;
-    let guarded = crate::outbound::guard(raw, 443, allow_private)
+    let guarded = crate::outbound::guard(
+        raw,
+        443,
+        allow_private,
+        state.config.production,
+    )
         .await
         .map_err(|refusal| refusal.detail().to_owned())?;
     crate::outbound::client(&guarded, DELIVERY_TIMEOUT)

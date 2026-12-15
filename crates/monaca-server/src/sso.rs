@@ -99,6 +99,12 @@ pub async fn create_sso_connector(
                 format!("{name} must be an absolute http(s) URL"),
             ));
         }
+        if state.config.production && !crate::outbound::is_https(url) {
+            return Err(ApiError::problem(
+                kinds::INVALID_REQUEST,
+                format!("{name} must use https in production"),
+            ));
+        }
     }
     if body.client_id.trim().is_empty() || body.client_secret.is_empty() {
         return Err(ApiError::problem(

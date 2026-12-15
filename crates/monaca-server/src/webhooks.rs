@@ -174,6 +174,7 @@ pub async fn create_webhook(
     )
     .await?;
     let url = check_endpoint(&body.url)?;
+    check_production_https(&state, url)?;
     let events = check_events(&body.events)?;
 
     let secret = new_secret();
@@ -233,6 +234,9 @@ pub async fn update_webhook(
         ));
     }
     let url = body.url.as_deref().map(check_endpoint).transpose()?;
+    if let Some(url) = url {
+        check_production_https(&state, url)?;
+    }
     let events = body.events.as_deref().map(check_events).transpose()?;
 
     let row = state
@@ -504,6 +508,7 @@ pub async fn replay_webhook_delivery(
     let url = hook.url.clone();
     let event_name = row.event.clone();
     let allow_private = state.config.allow_private_outbound || !state.config.production;
+    let require_https = state.config.production;
     tokio::spawn(async move {
         deliver(
             store,
@@ -516,6 +521,7 @@ pub async fn replay_webhook_delivery(
             delivery_id,
             Some(delivery_id),
             allow_private,
+            require_https,
         )
         .await;
     });
@@ -542,22 +548,14 @@ fn check_endpoint(raw: &str) -> Result<&str, ApiError> {
     Ok(url)
 }
 
-/// Refuse an endpoint that resolves somewhere a tenant may not point this server.
-///
-/// The shape check above is not enough: a name that resolves to loopback, a private range or a
-/// cloud metadata address turns a webhook into an internal probe, and the administrator typing it
-/// deserves the refusal at that moment rather than a dead letter later.
-async fn check_endpoint_reachable(url: &str, allow_private: bool) -> Result<(), ApiError> {
-    match crate::outbound::guard(url, 443, allow_private).await {
-        Ok(_) => Ok(()),
-        Err(refusal) => Err(ApiError::problem(
+fn check_production_https(state: &AppState, url: &str) -> Result<(), ApiError> {
+    if state.config.production && !crate::outbound::is_https(url) {
+        return Err(ApiError::problem(
             kinds::INVALID_REQUEST,
-            format!(
-                "{} (private outbound allowed: {allow_private})",
-                refusal.detail()
-            ),
-        )),
+            "webhook endpoints must use https in production",
+        ));
     }
+    Ok(())
 }
 
 /// Trim and de-duplicate a subscription set, and refuse anything outside the catalog.
@@ -670,6 +668,7 @@ pub async fn dispatch(
         let action = event.action.clone();
         let webhook_id = hook.id;
         let allow_private = state.config.allow_private_outbound || !state.config.production;
+        let require_https = state.config.production;
         tokio::spawn(async move {
             deliver(
                 store,
@@ -682,6 +681,7 @@ pub async fn dispatch(
                 delivery_id,
                 None,
                 allow_private,
+                require_https,
             )
             .await;
         });
@@ -705,6 +705,7 @@ async fn deliver(
     delivery_id: Uuid,
     replay_of: Option<Uuid>,
     allow_private: bool,
+    require_https: bool,
 ) {
     // The delivery id is the receiver's deduplication key: it is stable across the internal retries
     // and every replay because it names this delivery, not this attempt.
@@ -719,7 +720,7 @@ async fn deliver(
     // name can resolve to a public address then and to a metadata service now (DNS rebinding), and
     // the shared client follows redirects the registration check never saw. The pinned client
     // refuses both.
-    let screened = match crate::outbound::guard(&url, 443, allow_private).await {
+    let screened = match crate::outbound::guard(&url, 443, allow_private, require_https).await {
         Ok(guarded) => match crate::outbound::client(&guarded, DELIVERY_TIMEOUT) {
             Ok(client) => Some(client),
             Err(err) => {

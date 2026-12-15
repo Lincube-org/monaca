@@ -21,7 +21,12 @@ use crate::social::{SocialUser, provider_error};
 use crate::state::AppState;
 
 async fn guarded_client(state: &AppState, endpoint: &str) -> Result<reqwest::Client, ApiError> {
-    let guarded = crate::outbound::guard(endpoint, 443, state.config.allow_private_outbound)
+    let guarded = crate::outbound::guard(
+        endpoint,
+        443,
+        state.config.allow_private_outbound,
+        state.config.production,
+    )
         .await
         .map_err(|_| provider_error("the provider endpoint was refused"))?;
     crate::outbound::client(&guarded, std::time::Duration::from_secs(10))
