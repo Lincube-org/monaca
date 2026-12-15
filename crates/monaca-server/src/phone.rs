@@ -223,7 +223,20 @@ pub async fn verify_sign_in_code(
                     "phone or code is incorrect",
                 ));
             }
-            create_phone_account(&state, &tenant, &phone, body.email.as_deref()).await?
+            let org = state
+                .store
+                .org_by_slug(&tenant, &interaction.organization)
+                .await?;
+            if !org.is_default {
+                return Err(ApiError::problem(
+                    kinds::INSUFFICIENT_SCOPE,
+                    format!("a phone-first account cannot register directly into `{}`", org.slug),
+                ));
+            }
+            let account =
+                create_phone_account(&state, &tenant, &phone, body.email.as_deref()).await?;
+            crate::protocol::join_default_org_for_signup(&state, &tenant, &org, &account).await?;
+            account
         }
     };
     if account.state != "active" {

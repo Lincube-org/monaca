@@ -1393,19 +1393,9 @@ export const tests: TestCase[] = [
         clientRowId = client.rowId;
 
         await withPhoneChannel(ctx, adminToken, mock.baseUrl, async () => {
-          // A brand-new account is not a member of the org, and `@demo.localhost` is not a
-          // registered domain, so the flow needs a pending invitation naming the address it is
-          // about to create (contract §6.2). The invitation is what admits it.
+          // Phone proof can self-join the tenant's default organization. The optional email is
+          // retained for addressing, but the phone code must not verify that email.
           const accountEmail = ctx.fixtures.prefix("phone") + "@demo.localhost";
-          const invite = await ctx.http.postJson(
-            `/v1/orgs/${encodeURIComponent(ctx.org)}/invitations`,
-            { email: accountEmail, role: "member" },
-            { useJar: false, headers: adminHeaders(adminToken) },
-          );
-          ctx.assert.ok(
-            invite.status === 201 || invite.status === 200,
-            `invitation expected 2xx, got ${invite.status}: ${invite.text}`,
-          );
 
           const auth = await beginAuthorize(ctx, { clientId: client.clientId, scope: "openid profile email phone" });
           const su = await ctx.http.postJson(
@@ -1423,9 +1413,8 @@ export const tests: TestCase[] = [
           ctx.assert.ok(typeof code === "string", "missing phone sign-in OTP");
 
           // The number is unknown, and `phone` is a sign-up identifier, so redeeming the code
-          // creates the account (ADR-0005 §5). A real address is supplied so the new account is
-          // reachable by the invitation just created; a phone-only account would carry the
-          // unroutable placeholder and be refused membership.
+          // creates the account (ADR-0005 §5). A real address becomes the addressing key, but
+          // email_verified remains false until the address itself is proven.
           const verify = await ctx.http.postJson(
             `/t/${ctx.tenant}/interaction/${encodeURIComponent(auth.iid)}/sign-in/phone/verify`,
             { phone, code, email: accountEmail },

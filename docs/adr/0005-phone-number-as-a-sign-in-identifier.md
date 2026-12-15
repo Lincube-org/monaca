@@ -109,11 +109,12 @@ claim this tenant cannot produce.
 ### 7. `phone_number` is not an email substitute for admin surfaces
 
 Admin account listings, invitations and bulk import remain email-addressed. `POST
-/v1/orgs/{org}/invitations` takes an email; a phone-first account can still be invited by its
-placeholder address, but the placeholder is not routable, so the invitation is delivered only
-after the account holder adds a real email. This is stated plainly rather than papered over: the
-domestic consumer flow is phone-first, the enterprise admin flow is email-first, and they meet at
-the account centre.
+/v1/orgs/{org}/invitations` takes an email, and invitation or domain admission requires that email
+to be verified. A phone-first account may self-join the tenant's default organization. To use
+email-based admission in another organization, its holder must add and verify a real address.
+Administrators may also add the account directly. This is stated plainly rather than papered over:
+the domestic consumer flow is phone-first, the enterprise admin flow is email-first, and they meet
+at the account centre.
 
 ## Consequences
 

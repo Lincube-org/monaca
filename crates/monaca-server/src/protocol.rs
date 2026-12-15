@@ -1331,22 +1331,12 @@ async fn admit_org_membership(
         return Ok(());
     }
 
-    // Organization admission is keyed by the primary email. A phone-first sign-up may carry an
-    // optional email for later account recovery, but that address has not been proven yet and must
-    // not satisfy an invitation or an email-domain rule. Such a phone-first account can still join
-    // the tenant's default organization as a member, which preserves the phone sign-up contract
-    // without turning the supplied email into an organization admission credential.
+    // Organization admission is keyed by a verified primary email. An optional phone-first email
+    // is not evidence for either invitation or email-domain membership.
     let email_verified = state
         .store
         .primary_email_verified(tenant, account.account_id())
         .await?;
-    let phone_first = !email_verified
-        && org_slug == state.config.default_org
-        && state
-            .store
-            .account_phone(tenant, account.account_id())
-            .await?
-            .is_some();
 
     let email = account.primary_email.trim().to_ascii_lowercase();
     let invitation = if email_verified {
@@ -1360,10 +1350,8 @@ async fn admit_org_membership(
     let join_role = match &invitation {
         Some((_, invited_role)) => invited_role.clone(),
         None => {
-            if phone_first {
-                "member".to_owned()
-            } else {
-                let admitted = match email_domain(&account.primary_email) {
+            let admitted = if email_verified {
+                match email_domain(&account.primary_email) {
                     Some(domain) => {
                         state
                             .store
@@ -1371,15 +1359,17 @@ async fn admit_org_membership(
                             .await?
                     }
                     None => false,
-                };
-                if !admitted {
-                    return Err(ApiError::problem(
-                        kinds::INSUFFICIENT_SCOPE,
-                        format!("account is not a member of `{org_slug}`"),
-                    ));
                 }
-                "member".to_owned()
+            } else {
+                false
+            };
+            if !admitted {
+                return Err(ApiError::problem(
+                    kinds::INSUFFICIENT_SCOPE,
+                    format!("account is not a member of `{org_slug}`"),
+                ));
             }
+            "member".to_owned()
         }
     };
 
@@ -1425,6 +1415,41 @@ async fn admit_org_membership(
     {
         tracing::warn!(%err, "could not mark the organization invitation accepted");
     }
+    Ok(())
+}
+
+/// Add a new self-service account to the tenant's default organization and audit the membership.
+pub(crate) async fn join_default_org_for_signup(
+    state: &Arc<AppState>,
+    tenant: &TenantRow,
+    org: &OrgRow,
+    account: &AccountRow,
+) -> Result<(), ApiError> {
+    let org_ctx = org.ctx(tenant);
+    let mut tx = state.store.begin_org(&org_ctx).await?;
+    state
+        .store
+        .org_member_add(&mut *tx, account.account_id(), "member")
+        .await?;
+    let event = AuditEvent {
+        id: EventId::new(),
+        at: state.now(),
+        action: "org.member.added".into(),
+        actor_chain: vec![AuditActor::account(account.account_id())],
+        subject: AuditSubject {
+            subject_type: AuditActorType::Account,
+            id: Some(account.account_id().to_typed_string()),
+        },
+        decision: AuditDecision::Allow,
+        grant_id: None,
+        jti: None,
+        payload: json!({ "org": org.slug, "role": "member", "self_service": true }),
+    };
+    state
+        .store
+        .audit_append(&mut *tx, &org_ctx.schema_name, &event)
+        .await?;
+    tx.commit().await?;
     Ok(())
 }
 
@@ -2334,31 +2359,7 @@ async fn complete_sign_up(
     // Open registration may self-join the tenant's default org. Other orgs use the same verified
     // invitation/domain admission as sign-in, so an authorize parameter cannot mint membership.
     if org.is_default {
-        let org_ctx = org.ctx(&tenant);
-        let mut tx = state.store.begin_org(&org_ctx).await?;
-        state
-            .store
-            .org_member_add(&mut *tx, account.account_id(), "member")
-            .await?;
-        let event = AuditEvent {
-            id: EventId::new(),
-            at: state.now(),
-            action: "org.member.added".into(),
-            actor_chain: vec![AuditActor::account(account.account_id())],
-            subject: AuditSubject {
-                subject_type: AuditActorType::Account,
-                id: Some(account.account_id().to_typed_string()),
-            },
-            decision: AuditDecision::Allow,
-            grant_id: None,
-            jti: None,
-            payload: json!({ "org": org.slug, "role": "member", "self_service": true }),
-        };
-        state
-            .store
-            .audit_append(&mut *tx, &org_ctx.schema_name, &event)
-            .await?;
-        tx.commit().await?;
+        join_default_org_for_signup(&state, &tenant, &org, &account).await?;
     } else if let Err(error) =
         admit_org_membership(&state, &tenant, &org, &account, &org.slug).await
     {
