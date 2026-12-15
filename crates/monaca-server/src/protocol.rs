@@ -5192,6 +5192,22 @@ async fn refresh_grant(
         ));
     }
 
+    let org = state
+        .store
+        .org_by_id(&tenant, OrgId::from_uuid(row.org_id))
+        .await?;
+    if !org.is_active()
+        || !state
+            .store
+            .account_is_org_member(&tenant, &org, account.account_id().uuid())
+            .await?
+    {
+        return Err(ApiError::token(
+            TokenErrorCode::InvalidGrant,
+            "the account is no longer a member of the organization",
+        ));
+    }
+
     let scope = match request.scope {
         Some(requested) => {
             if !scope_subset(&requested, &row.scope) {
@@ -5215,6 +5231,7 @@ async fn refresh_grant(
         &scope,
         role_grants_management(account.is_tenant_admin, &roles),
     );
+    check_scope_grants(&state, &tenant, &account, &org, &scope).await?;
 
     // RFC 9449 §5: a token bound to a key may only be refreshed by proving that key. A refresh
     // that starts using DPoP binds the rotated tokens to the proof's key.
@@ -5249,10 +5266,6 @@ async fn refresh_grant(
         ));
     };
 
-    let org = state
-        .store
-        .org_by_id(&tenant, OrgId::from_uuid(row.org_id))
-        .await?;
     let key = state.signing_key(&tenant).await?;
     let now = state.now().unix_timestamp();
     let aud = row
