@@ -1070,7 +1070,7 @@ const UNGOVERNED_SCOPES: &[&str] = &[
 ///
 /// Tenant roles grant a scope everywhere; organization roles grant it only while signing into the
 /// org whose role the account holds (§6.2).
-async fn check_scope_grants(
+pub(crate) async fn check_scope_grants(
     state: &Arc<AppState>,
     tenant: &TenantRow,
     account: &AccountRow,
@@ -4941,6 +4941,17 @@ async fn device_code_grant(
         .store
         .org_by_id(&tenant, OrgId::from_uuid(org_id))
         .await?;
+    if !state
+        .store
+        .client_allows_account(&tenant, client.id, account.account_id(), org.id)
+        .await?
+    {
+        return Err(ApiError::token(
+            TokenErrorCode::InvalidGrant,
+            "the application is no longer available to this account",
+        ));
+    }
+    check_scope_grants(&state, &tenant, &account, &org, &row.scope).await?;
     let roles = state
         .store
         .account_roles(&tenant, account.account_id())
@@ -6189,6 +6200,17 @@ async fn ciba_grant(
         .store
         .org_by_id(&tenant, OrgId::from_uuid(row.org_id.unwrap_or_default()))
         .await?;
+    if !state
+        .store
+        .client_allows_account(&tenant, client.id, account.account_id(), org.id)
+        .await?
+    {
+        return Err(ApiError::token(
+            TokenErrorCode::InvalidGrant,
+            "the application is no longer available to this account",
+        ));
+    }
+    check_scope_grants(&state, &tenant, &account, &org, &row.scope).await?;
     let roles = state
         .store
         .account_roles(&tenant, account.account_id())
