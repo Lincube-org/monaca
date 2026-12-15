@@ -713,7 +713,7 @@ jobs:
             done
             log=".monaca/reports/prod-refuse-$missing.log"
             set +e
-            env -u MONACA_DEV_KEK -u "$missing" "${args[@]}" \
+            env -u MONACA_DEV_KEK -u MONACA_ALLOW_PRIVATE_OUTBOUND -u "$missing" "${args[@]}" \
               .monaca/bin/monaca-server "$command" > "$log" 2>&1
             status=$?
             set -e
@@ -736,7 +736,7 @@ jobs:
           run_refusal MONACA_KEK serve
           run_refusal MONACA_INTERNAL_SECRET serve
 
-          env -u MONACA_DEV_KEK "${base[@]}" \
+          env -u MONACA_DEV_KEK -u MONACA_ALLOW_PRIVATE_OUTBOUND "${base[@]}" \
             MONACA_SERVER_ADDR=127.0.0.1:8082 MONACA_LOG_LEVEL=warn \
             .monaca/bin/monaca-server serve > .monaca/prod-server.log 2>&1 &
           echo $! > .monaca/prod-server.pid
