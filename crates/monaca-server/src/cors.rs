@@ -20,9 +20,9 @@ use axum::http::{HeaderValue, Method, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 
-use monaca_store::TenantRow;
 use crate::clients::normalise_origin;
 use crate::state::AppState;
+use monaca_store::TenantRow;
 
 /// The protocol surface uses `GET` for authorize/userinfo/JWKS and `POST` for everything else.
 const ALLOW_METHODS: &str = "GET, POST, OPTIONS";

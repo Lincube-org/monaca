@@ -396,14 +396,16 @@ impl Store {
     /// Pending claims reserve the hostname for seven days; revoked bindings remain visible for
     /// thirty days before they release the name.
     pub async fn expire_tenant_domains(&self) -> Result<u64, StoreError> {
-        let result = sqlx::query(&format!(
+        let result = sqlx::query(
             "DELETE FROM tenant_domains
              WHERE (state = 'pending'
-                    AND created_at <= now() - make_interval(days => {PENDING_DOMAIN_TTL_DAYS}))
+                    AND created_at <= now() - make_interval(days => $1::double precision))
                 OR (state = 'revoked'
                     AND revoked_at IS NOT NULL
-                    AND revoked_at <= now() - make_interval(days => {REVOKED_DOMAIN_RETENTION_DAYS}))"
-        ))
+                    AND revoked_at <= now() - make_interval(days => $2::double precision))",
+        )
+        .bind(PENDING_DOMAIN_TTL_DAYS)
+        .bind(REVOKED_DOMAIN_RETENTION_DAYS)
         .execute(&self.control)
         .await?;
         Ok(result.rows_affected())

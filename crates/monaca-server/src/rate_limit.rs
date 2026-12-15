@@ -62,11 +62,7 @@ pub fn defaults_with_ip(ip_limit_per_minute: u32) -> Vec<(&'static str, i32, i32
             } else {
                 (*limit).max(i32::try_from(floor).unwrap_or(i32::MAX))
             };
-            (
-                *endpoint,
-                limit,
-                *window,
-            )
+            (*endpoint, limit, *window)
         })
         .collect()
 }
