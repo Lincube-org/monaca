@@ -648,12 +648,15 @@ impl Store {
     /// schema of at least one active tenant. A deployment that skipped the app-role provisioning
     /// therefore fails at startup rather than serving until the first request.
     pub async fn verify_tenant_pool_role(&self) -> Result<(), StoreError> {
+        // Administrative and benchmark control-pool runs explicitly opt into the owner
+        // connection with MONACA_ALLOW_SUPERUSER_TENANT_POOLS=1. The production configuration
+        // rejects that switch before Store construction, so this early return only honors the
+        // documented non-production escape hatch and keeps it consistent with tenant_pool().
+        if self.config.allow_control_db_user {
+            return Ok(());
+        }
         let Some(app_url) = self.config.app_url.as_deref() else {
-            return if self.config.allow_control_db_user {
-                Ok(())
-            } else {
-                Err(StoreError::TenantPoolsNotConfigured)
-            };
+            return Err(StoreError::TenantPoolsNotConfigured);
         };
         let options = PgConnectOptions::from_str(app_url)
             .map_err(|err| StoreError::TenantPoolRole(format!("the DSN is invalid: {err}")))?;
@@ -677,9 +680,6 @@ impl Store {
             return Err(StoreError::TenantPoolRole(format!(
                 "role `{user}` inherits privileges; MONACA_APP_DATABASE_URL must be NOINHERIT so org grants only apply inside SET LOCAL ROLE"
             )));
-        }
-        if self.config.allow_control_db_user {
-            return Ok(());
         }
         for tenant in self
             .tenants()
