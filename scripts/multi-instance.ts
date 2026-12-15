@@ -676,6 +676,14 @@ async function main(): Promise<number> {
     `statuses=${statusSummary(coldBurst)} ` +
       `first=${coldBurst.find((result) => result.status !== 200)?.body.slice(0, 160) ?? "none"}`,
   );
+  if (coldBurst.some((result) => result.status !== 200)) {
+    console.log(
+      `  cold-start server logs:\n${cold
+        .map((server) => server.diagnostics().slice(-2_000))
+        .filter((log) => log.length > 0)
+        .join("\n--- cold instance ---\n")}`,
+    );
+  }
   check(
     "tenant connections stay within the combined N × pool_size bound",
     coldPeakConnections >= INSTANCES && coldPeakConnections <= INSTANCES * POOL_SIZE,
