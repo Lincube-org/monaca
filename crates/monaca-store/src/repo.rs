@@ -1593,6 +1593,46 @@ impl Store {
                 username,
                 username_display,
                 locale,
+                true,
+            )
+            .await?;
+        tx.commit().await?;
+        Ok(row)
+    }
+
+    /// Create an account whose email address still needs independent verification.
+    ///
+    /// Phone-first registration proves the phone number only. The optional email supplied in that
+    /// flow must not become an invitation or domain-membership credential until an email code is
+    /// redeemed.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn create_account_with_unverified_email(
+        &self,
+        tenant: &TenantRow,
+        account_id: AccountId,
+        email: &str,
+        display_name: &str,
+        password_phc: Option<&str>,
+        is_tenant_admin: bool,
+        username: Option<&str>,
+        username_display: Option<&str>,
+        locale: Option<&str>,
+    ) -> Result<AccountRow, StoreError> {
+        let pool = self.tenant_pool(&tenant.db_name).await?;
+        let mut tx = pool.begin().await?;
+        let row = self
+            .create_account_tx(
+                &mut tx,
+                tenant,
+                account_id,
+                email,
+                display_name,
+                password_phc,
+                is_tenant_admin,
+                username,
+                username_display,
+                locale,
+                false,
             )
             .await?;
         tx.commit().await?;
@@ -1617,6 +1657,7 @@ impl Store {
         username: Option<&str>,
         username_display: Option<&str>,
         locale: Option<&str>,
+        email_verified: bool,
     ) -> Result<AccountRow, StoreError> {
         // The tenant is part of the signature so callers read the same way whether they hold a
         // transaction or not; the row, quota and identifiers all live in that tenant's schema.
@@ -1655,13 +1696,15 @@ impl Store {
         // probe caught it as a duplicate `userName` returning 500 instead of 409.
         .map_err(|err| unique_conflict(err, "account"))?;
 
+        let verified_at = email_verified.then_some(OffsetDateTime::now_utc());
         sqlx::query(
             "INSERT INTO tenant.account_identifiers (id, account_id, kind, value, verified_at)
-             VALUES ($1,$2,'email',$3,now())",
+             VALUES ($1,$2,'email',$3,$4)",
         )
         .bind(Uuid::now_v7())
         .bind(account_id.uuid())
         .bind(email)
+        .bind(verified_at)
         .execute(&mut *tx)
         .await?;
 
@@ -1723,6 +1766,7 @@ impl Store {
                 username,
                 username_display,
                 locale,
+                true,
             )
             .await?;
         self.audit_append(&mut *tx, "tenant", event).await?;

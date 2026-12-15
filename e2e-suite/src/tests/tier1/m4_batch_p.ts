@@ -1440,6 +1440,11 @@ export const tests: TestCase[] = [
           createdEmail = typeof tok.claims.email === "string" ? tok.claims.email : undefined;
           ctx.assert.equal(tok.claims.phone_number, phone, "id_token missing phone_number");
           ctx.assert.equal(tok.claims.phone_number_verified, true, "phone_number must be verified");
+          ctx.assert.equal(
+            tok.claims.email_verified,
+            false,
+            "a phone proof must not mark the supplied email as verified",
+          );
           ctx.assert.equal(createdEmail, accountEmail, "the supplied address must address the account");
           const userinfo = await ctx.http.bearerGet(
             `/t/${ctx.tenant}/oauth2/userinfo`,

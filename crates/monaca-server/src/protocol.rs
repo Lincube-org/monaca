@@ -1331,30 +1331,55 @@ async fn admit_org_membership(
         return Ok(());
     }
 
-    let email = account.primary_email.trim().to_ascii_lowercase();
-    let invitation = state
+    // Organization admission is keyed by the primary email. A phone-first sign-up may carry an
+    // optional email for later account recovery, but that address has not been proven yet and must
+    // not satisfy an invitation or an email-domain rule. Such a phone-first account can still join
+    // the tenant's default organization as a member, which preserves the phone sign-up contract
+    // without turning the supplied email into an organization admission credential.
+    let email_verified = state
         .store
-        .pending_org_invitation(tenant, org.org_id(), &email)
+        .primary_email_verified(tenant, account.account_id())
         .await?;
+    let phone_first = !email_verified
+        && org_slug == state.config.default_org
+        && state
+            .store
+            .account_phone(tenant, account.account_id())
+            .await?
+            .is_some();
+
+    let email = account.primary_email.trim().to_ascii_lowercase();
+    let invitation = if email_verified {
+        state
+            .store
+            .pending_org_invitation(tenant, org.org_id(), &email)
+            .await?
+    } else {
+        None
+    };
     let join_role = match &invitation {
         Some((_, invited_role)) => invited_role.clone(),
         None => {
-            let admitted = match email_domain(&account.primary_email) {
-                Some(domain) => {
-                    state
-                        .store
-                        .has_org_email_domain(tenant, org.org_id(), &domain)
-                        .await?
+            if phone_first {
+                "member".to_owned()
+            } else {
+                let admitted = match email_domain(&account.primary_email) {
+                    Some(domain) => {
+                        state
+                            .store
+                            .has_org_email_domain(tenant, org.org_id(), &domain)
+                            .await?
+                    }
+                    None => false,
+                };
+                if !admitted {
+                    return Err(ApiError::problem(
+                        kinds::INSUFFICIENT_SCOPE,
+                        format!("account is not a member of `{org_slug}`"),
+                    ));
                 }
-                None => false,
-            };
-            if !admitted {
-                return Err(ApiError::problem(
-                    kinds::INSUFFICIENT_SCOPE,
-                    format!("account is not a member of `{org_slug}`"),
-                ));
+                "member".to_owned()
             }
-            "member".to_owned()
         }
     };
 

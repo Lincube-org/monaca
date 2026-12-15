@@ -670,6 +670,7 @@ pub async fn create_user(
             None,
             None,
             None,
+            true,
         )
         .await
     {

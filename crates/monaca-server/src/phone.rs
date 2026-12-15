@@ -347,7 +347,7 @@ async fn create_phone_account(
     let display_name = masked_display_name(phone);
     let account = state
         .store
-        .create_account(
+        .create_account_with_unverified_email(
             tenant,
             monaca_types::AccountId::new(),
             email,
