@@ -2551,7 +2551,7 @@ pub async fn sign_up(
         &headers,
         &email,
         &password,
-        true,
+        false,
         username_value,
         username_display,
         display_name,
@@ -2609,6 +2609,7 @@ pub async fn sign_up_verify(
             "an account with this email already exists",
         ));
     }
+    signup_org_admission(&state, &tenant, &interaction, &email, true).await?;
     take_verification_code(&state, &tenant, PURPOSE_SIGN_UP, &email, &body.code).await?;
     complete_sign_up(
         state,

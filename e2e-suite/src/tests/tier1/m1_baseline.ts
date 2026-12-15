@@ -45,6 +45,11 @@ function asStr(val: unknown, label = "string"): string {
   return val;
 }
 
+function asArr(val: unknown, label = "JSON array"): unknown[] {
+  if (!Array.isArray(val)) throw new Error(`Expected ${label}, got ${JSON.stringify(val)}`);
+  return val;
+}
+
 function decodeJwtPayload(jwt: string): Record<string, unknown> {
   const parts = jwt.split(".");
   const payloadB64 = parts[1];
@@ -1081,6 +1086,106 @@ export const tests: TestCase[] = [
       } finally {
         if (createdId) {
           await deleteTempAccount(ctx, adminToken, { id: createdId, email });
+        }
+        await deleteTempClient(ctx, adminToken, client.id);
+      }
+    },
+  },
+  {
+    id: "T1-F04-06",
+    name: "Self-service sign-up cannot join a non-default org without verified admission",
+    featureId: "F04",
+    reqId: "R3 / M1",
+    milestone: "M1",
+    tier: 1,
+    kind: "negative",
+    requires: { devOverrides: true },
+    run: async (ctx: TestContext) => {
+      const adminToken = await ctx.fixtures.getAdminToken(ctx.http);
+      const client = await createTempClient(ctx, adminToken, { label: "f04-org-signup" });
+      const email = ctx.fixtures.email("f04-org-signup");
+      const password = `Pw!${crypto.randomUUID().slice(0, 12)}Bb9`;
+      const slug = ctx.fixtures.prefix("f04-org-signup").slice(0, 28).replace(/-+$/, "");
+      let orgId: string | undefined;
+      let invitationId: string | undefined;
+      let accountId: string | undefined;
+
+      try {
+        const orgRes = await ctx.http.postJson(
+          "/v1/orgs",
+          { slug },
+          { useJar: false, headers: { authorization: `Bearer ${adminToken}` } },
+        );
+        ctx.assert.equal(orgRes.status, 201, `create org failed: ${orgRes.text}`);
+        orgId = asStr(asObj(orgRes.json).id);
+
+        const flow = await startAuthorizeInteraction(ctx, {
+          clientId: client.clientId,
+          redirectUri: client.redirectUri,
+          organization: slug,
+        });
+        const signup = await ctx.http.postJson(
+          `/t/${ctx.tenant}/interaction/${encodeURIComponent(flow.interactionId)}/sign-up`,
+          { email },
+        );
+        ctx.assert.equal(signup.status, 200, `sign-up request failed: ${signup.text}`);
+        const mail = await fetchMailPayload(ctx, email, "sign_up");
+        const code = asStr(mail.code, "sign-up code");
+        const refused = await ctx.http.postJson(
+          `/t/${ctx.tenant}/interaction/${encodeURIComponent(flow.interactionId)}/sign-up/verify`,
+          { email, code, password },
+        );
+        ctx.assert.problem(refused, 403, "MONACA_INSUFFICIENT_SCOPE");
+
+        const invite = await ctx.http.postJson(
+          `/v1/orgs/${encodeURIComponent(slug)}/invitations`,
+          { email, role: "member" },
+          { useJar: false, headers: { authorization: `Bearer ${adminToken}` } },
+        );
+        ctx.assert.equal(invite.status, 201, `create invitation failed: ${invite.text}`);
+        invitationId = asStr(asObj(invite.json).id);
+
+        // The refused request did not consume the proof. The same verified email can continue
+        // after the operator grants the exact admission the requested organization requires.
+        const admitted = await ctx.http.postJson(
+          `/t/${ctx.tenant}/interaction/${encodeURIComponent(flow.interactionId)}/sign-up/verify`,
+          { email, code, password },
+        );
+        ctx.assert.equal(admitted.status, 200, `invited sign-up failed: ${admitted.text}`);
+        const response = asObj(admitted.json);
+        const redirectTo = asStr(response.redirect_to, "sign-up redirect");
+        const token = await exchangeAuthCode(ctx, {
+          code: extractCodeFromRedirect(redirectTo),
+          clientId: client.clientId,
+          clientSecret: client.secret,
+          redirectUri: client.redirectUri,
+          verifier: flow.verifier,
+        });
+        const claims = decodeJwtPayload(asStr(token.id_token, "id_token"));
+        accountId = asStr(claims.sub, "account sub");
+        ctx.assert.equal(claims.email_verified, true, "email code must verify the sign-up address");
+
+        const members = await ctx.http.get(`/v1/orgs/${encodeURIComponent(slug)}/members`, {
+          useJar: false,
+          headers: { authorization: `Bearer ${adminToken}` },
+        });
+        ctx.assert.equal(members.status, 200, `list org members failed: ${members.text}`);
+        const rows = asArr(asObj(members.json).items, "org members").map((item) => asObj(item));
+        ctx.assert.ok(rows.some((row) => row.account_id === accountId && row.role === "member"));
+      } finally {
+        if (invitationId) {
+          await ctx.http.delete(
+            `/v1/orgs/${encodeURIComponent(slug)}/invitations/${encodeURIComponent(invitationId)}`,
+            { useJar: false, headers: { authorization: `Bearer ${adminToken}` } },
+          );
+        }
+        if (accountId) await deleteTempAccount(ctx, adminToken, { id: accountId, email });
+        if (orgId) {
+          await ctx.http.patchJson(
+            `/v1/orgs/${encodeURIComponent(orgId)}`,
+            { state: "archived" },
+            { useJar: false, headers: { authorization: `Bearer ${adminToken}` } },
+          );
         }
         await deleteTempClient(ctx, adminToken, client.id);
       }
