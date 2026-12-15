@@ -1307,6 +1307,16 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn role_verification_accepts_the_explicit_control_pool_escape_hatch() {
+        let mut store = test_store(64);
+        store.config = StoreConfig::default().with_control_tenant_pools();
+        store
+            .verify_tenant_pool_role()
+            .await
+            .expect("the explicit control-pool mode skips app-role checks");
+    }
+
+    #[tokio::test]
     async fn a_separate_cache_does_not_evict_the_request_path() {
         let store = test_store(1);
         let poller = store.separate_tenant_cache(1, 1);
