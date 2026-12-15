@@ -413,6 +413,10 @@ jobs:
       # its dedicated per-IP step. Keep that step meaningful while preventing earlier scenarios
       # from exhausting the shared bucket and cascading into unrelated failures.
       MONACA_IP_RATE_LIMIT_PER_MINUTE: "10000"
+      # The CI postgres service uses its 100-connection default. Keep the main server and
+      # delivery worker's background tenant pools bounded so the dedicated three-process
+      # multi-instance stage can exercise pool size 4 without exhausting the service.
+      MONACA_TENANT_POOL_SIZE: "2"
       MONACA_E2E_BASE_URL: http://127.0.0.1:8081
       # Acceptance step 52 starts a local siteverify mock on this port. The server accepts the
       # override only in dev/CI; a production process always calls the provider's real endpoint.
