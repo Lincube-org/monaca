@@ -439,13 +439,13 @@ async fn post_form(
         state.config.allow_private_outbound,
         state.config.production,
     )
-        .await
-        .map_err(|refusal| {
-            ApiError::problem(
-                kinds::INVALID_REQUEST,
-                format!("oauth.token_endpoint: {}", refusal.detail()),
-            )
-        })?;
+    .await
+    .map_err(|refusal| {
+        ApiError::problem(
+            kinds::INVALID_REQUEST,
+            format!("oauth.token_endpoint: {}", refusal.detail()),
+        )
+    })?;
     let client = crate::outbound::client(&guarded, state.config.mcp_proxy_timeout)
         .map_err(ApiError::internal)?;
     let mut request = client

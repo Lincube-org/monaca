@@ -350,9 +350,9 @@ async fn guard_http_endpoint(state: &AppState, endpoint: &str) -> Result<(), Api
         state.config.allow_private_outbound,
         state.config.production,
     )
-        .await
-        .map(|_| ())
-        .map_err(|refusal| ApiError::problem(kinds::INVALID_REQUEST, refusal.detail()))
+    .await
+    .map(|_| ())
+    .map_err(|refusal| ApiError::problem(kinds::INVALID_REQUEST, refusal.detail()))
 }
 
 /// Seal the submitted credential, validating its shape first.

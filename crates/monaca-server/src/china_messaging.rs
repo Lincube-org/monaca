@@ -505,8 +505,8 @@ async fn guarded_client(state: &AppState, url: &str) -> Result<reqwest::Client, 
         state.config.allow_private_outbound,
         state.config.production,
     )
-        .await
-        .map_err(|refusal| format!("outbound endpoint refused: {}", refusal.detail()))?;
+    .await
+    .map_err(|refusal| format!("outbound endpoint refused: {}", refusal.detail()))?;
     outbound::client(&guarded, std::time::Duration::from_secs(10))
         .map_err(|_| "could not configure guarded outbound client".to_owned())
 }

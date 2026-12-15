@@ -1716,8 +1716,8 @@ async fn guarded_provider_client(
         state.config.allow_private_outbound,
         state.config.production,
     )
-        .await
-        .map_err(|_| provider_error("the provider endpoint was refused"))?;
+    .await
+    .map_err(|_| provider_error("the provider endpoint was refused"))?;
     crate::outbound::client(&guarded, Duration::from_secs(PROVIDER_TIMEOUT_SECS))
         .map_err(|_| provider_error("the provider HTTP client could not be built"))
 }

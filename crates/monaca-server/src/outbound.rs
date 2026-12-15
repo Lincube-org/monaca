@@ -198,9 +198,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_non_http_scheme_is_refused() {
-        let refusal = guard("file:///etc/passwd", 443, false, false)
-            .await
-            .err();
+        let refusal = guard("file:///etc/passwd", 443, false, false).await.err();
         assert_eq!(refusal, Some(OutboundRefusal::NotHttp));
     }
 

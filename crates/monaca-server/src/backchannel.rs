@@ -172,24 +172,18 @@ pub async fn deliver_logout_token(
     // webhook: resolve once, refuse non-public addresses in production, pin the checked addresses
     // and follow no redirects.
     let allow_private = state.config.allow_private_outbound || !state.config.production;
-    let guarded = match crate::outbound::guard(
-        &uri,
-        443,
-        allow_private,
-        state.config.production,
-    )
-    .await
-    {
-        Ok(guarded) => guarded,
-        Err(refusal) => {
-            tracing::warn!(
-                client = client.client_id.as_str(),
-                reason = refusal.detail(),
-                "back-channel logout endpoint refused"
-            );
-            return;
-        }
-    };
+    let guarded =
+        match crate::outbound::guard(&uri, 443, allow_private, state.config.production).await {
+            Ok(guarded) => guarded,
+            Err(refusal) => {
+                tracing::warn!(
+                    client = client.client_id.as_str(),
+                    reason = refusal.detail(),
+                    "back-channel logout endpoint refused"
+                );
+                return;
+            }
+        };
     let http = match crate::outbound::client(&guarded, DELIVERY_TIMEOUT) {
         Ok(client) => client,
         Err(err) => {

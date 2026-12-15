@@ -45,7 +45,9 @@ fn invalid(detail: impl Into<String>) -> ApiError {
 
 fn ensure_production_https(state: &AppState, url: &str) -> Result<(), ApiError> {
     if state.config.production && !crate::outbound::is_https(url) {
-        return Err(invalid("MCP upstream endpoints must use https in production"));
+        return Err(invalid(
+            "MCP upstream endpoints must use https in production",
+        ));
     }
     Ok(())
 }

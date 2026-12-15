@@ -614,11 +614,11 @@ impl AppState {
                 self.config.allow_private_outbound,
                 self.config.production,
             )
-                .await
-                .map_err(|refusal| {
-                    tracing::warn!(reason = refusal.detail(), "JWKS endpoint was refused");
-                    "endpoint refused"
-                })?;
+            .await
+            .map_err(|refusal| {
+                tracing::warn!(reason = refusal.detail(), "JWKS endpoint was refused");
+                "endpoint refused"
+            })?;
             let client = crate::outbound::client(&guarded, std::time::Duration::from_secs(10))
                 .map_err(|_| "client build failed")?;
             let response = client

@@ -127,13 +127,13 @@ pub async fn enforce(
         state.config.allow_private_outbound,
         state.config.production,
     )
-        .await
-        .map_err(|refusal| {
-            ApiError::internal(format!(
-                "the CAPTCHA provider endpoint was refused: {}",
-                refusal.detail()
-            ))
-        })?;
+    .await
+    .map_err(|refusal| {
+        ApiError::internal(format!(
+            "the CAPTCHA provider endpoint was refused: {}",
+            refusal.detail()
+        ))
+    })?;
     let client = crate::outbound::client(&guarded, std::time::Duration::from_secs(10))
         .map_err(ApiError::internal)?;
     let request = client.post(guarded.url.clone());

@@ -27,8 +27,8 @@ async fn guarded_client(state: &AppState, endpoint: &str) -> Result<reqwest::Cli
         state.config.allow_private_outbound,
         state.config.production,
     )
-        .await
-        .map_err(|_| provider_error("the provider endpoint was refused"))?;
+    .await
+    .map_err(|_| provider_error("the provider endpoint was refused"))?;
     crate::outbound::client(&guarded, std::time::Duration::from_secs(10))
         .map_err(|_| provider_error("the provider HTTP client could not be built"))
 }
