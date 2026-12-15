@@ -45,7 +45,10 @@ const RUN = Date.now().toString(36);
 const TENANT = `mnode-${RUN}`;
 const ADMIN_EMAIL = `admin@${TENANT}.localhost`;
 const ADMIN_PASSWORD = "Mnode-Admin-Pass-91";
-const ADMIN_CLIENT = `mnode-admin-${RUN}`;
+// Tenant provisioning reserves this automation client id. Keeping the same id across tenants is
+// safe because client ids are tenant-scoped, and it lets the provisioner apply the same production
+// policy as bootstrap instead of creating a second privileged client shape.
+const ADMIN_CLIENT = "monaca-admin";
 const ADMIN_SECRET = `mnode-admin-secret-${RUN}`;
 const LOGIN_CLIENT = `mnode-login-${RUN}`;
 const REDIRECT_URI = "http://localhost:5173/bff/callback";
