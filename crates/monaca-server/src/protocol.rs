@@ -2265,6 +2265,7 @@ async fn complete_sign_up(
     headers: &HeaderMap,
     email: &str,
     password: &str,
+    email_verified: bool,
     username: Option<String>,
     username_display: Option<String>,
     display_name: Option<String>,
@@ -2272,6 +2273,8 @@ async fn complete_sign_up(
     locale: Option<String>,
     custom_fields: serde_json::Value,
 ) -> Result<Response, ApiError> {
+    let org = signup_org_admission(&state, &tenant, &interaction, email, email_verified).await?;
+
     // A rejected custom-field document must not leave an account behind, so it is validated before
     // any row exists; the write itself needs the account id the creation returns.
     let attributes =
@@ -2281,20 +2284,37 @@ async fn complete_sign_up(
         .map_err(ApiError::internal)?;
     let display_name =
         display_name.unwrap_or_else(|| email.split('@').next().unwrap_or(email).to_owned());
-    let account = state
-        .store
-        .create_account(
-            &tenant,
-            AccountId::new(),
-            email,
-            &display_name,
-            Some(&phc),
-            false,
-            username.as_deref(),
-            username_display.as_deref(),
-            locale.as_deref(),
-        )
-        .await?;
+    let account = if email_verified {
+        state
+            .store
+            .create_account(
+                &tenant,
+                AccountId::new(),
+                email,
+                &display_name,
+                Some(&phc),
+                false,
+                username.as_deref(),
+                username_display.as_deref(),
+                locale.as_deref(),
+            )
+            .await?
+    } else {
+        state
+            .store
+            .create_account_with_unverified_email(
+                &tenant,
+                AccountId::new(),
+                email,
+                &display_name,
+                Some(&phc),
+                false,
+                username.as_deref(),
+                username_display.as_deref(),
+                locale.as_deref(),
+            )
+            .await?
+    };
     let account = match avatar_url.as_deref() {
         Some(url) => {
             state
@@ -2311,37 +2331,43 @@ async fn complete_sign_up(
             .await?;
     }
 
-    // The new account joins the org the interaction issues into, so the flow can complete without
-    // an admin round-trip. The org and tenant chains both record it (§8.1).
-    let org = state
-        .store
-        .org_by_slug(&tenant, &interaction.organization)
-        .await?;
-    let org_ctx = org.ctx(&tenant);
-    let mut tx = state.store.begin_org(&org_ctx).await?;
-    state
-        .store
-        .org_member_add(&mut *tx, account.account_id(), "member")
-        .await?;
-    let event = AuditEvent {
-        id: EventId::new(),
-        at: state.now(),
-        action: "org.member.added".into(),
-        actor_chain: vec![AuditActor::account(account.account_id())],
-        subject: AuditSubject {
-            subject_type: AuditActorType::Account,
-            id: Some(account.account_id().to_typed_string()),
-        },
-        decision: AuditDecision::Allow,
-        grant_id: None,
-        jti: None,
-        payload: json!({ "org": org.slug, "role": "member", "self_service": true }),
-    };
-    state
-        .store
-        .audit_append(&mut *tx, &org_ctx.schema_name, &event)
-        .await?;
-    tx.commit().await?;
+    // Open registration may self-join the tenant's default org. Other orgs use the same verified
+    // invitation/domain admission as sign-in, so an authorize parameter cannot mint membership.
+    if org.is_default {
+        let org_ctx = org.ctx(&tenant);
+        let mut tx = state.store.begin_org(&org_ctx).await?;
+        state
+            .store
+            .org_member_add(&mut *tx, account.account_id(), "member")
+            .await?;
+        let event = AuditEvent {
+            id: EventId::new(),
+            at: state.now(),
+            action: "org.member.added".into(),
+            actor_chain: vec![AuditActor::account(account.account_id())],
+            subject: AuditSubject {
+                subject_type: AuditActorType::Account,
+                id: Some(account.account_id().to_typed_string()),
+            },
+            decision: AuditDecision::Allow,
+            grant_id: None,
+            jti: None,
+            payload: json!({ "org": org.slug, "role": "member", "self_service": true }),
+        };
+        state
+            .store
+            .audit_append(&mut *tx, &org_ctx.schema_name, &event)
+            .await?;
+        tx.commit().await?;
+    } else if let Err(error) = admit_org_membership(&state, &tenant, &org, &account, &org.slug).await {
+        // The admission was checked before account creation. If an invitation or domain was
+        // revoked concurrently, do not leave an account behind after refusing the sign-up.
+        let _ = state
+            .store
+            .delete_account(&tenant, account.account_id(), None)
+            .await;
+        return Err(error);
+    }
 
     let event = AuditEvent {
         id: EventId::new(),
@@ -2366,6 +2392,51 @@ async fn complete_sign_up(
     }
 
     finish_sign_in(state, tenant, interaction, iid, headers, account).await
+}
+
+/// Validate self-service admission before consuming an email code or creating the account.
+async fn signup_org_admission(
+    state: &Arc<AppState>,
+    tenant: &TenantRow,
+    interaction: &Interaction,
+    email: &str,
+    email_verified: bool,
+) -> Result<monaca_store::OrgRow, ApiError> {
+    let org = state
+        .store
+        .org_by_slug(tenant, &interaction.organization)
+        .await?;
+    if org.is_default {
+        return Ok(org);
+    }
+    if !email_verified {
+        return Err(ApiError::problem(
+            kinds::INSUFFICIENT_SCOPE,
+            format!("account is not admitted to `{}`", org.slug),
+        ));
+    }
+    let email_key = email.trim().to_ascii_lowercase();
+    let invited = state
+        .store
+        .pending_org_invitation(tenant, org.org_id(), &email_key)
+        .await?
+        .is_some();
+    let admitted_by_domain = match email_domain(email) {
+        Some(domain) => {
+            state
+                .store
+                .has_org_email_domain(tenant, org.org_id(), &domain)
+                .await?
+        }
+        None => false,
+    };
+    if !invited && !admitted_by_domain {
+        return Err(ApiError::problem(
+            kinds::INSUFFICIENT_SCOPE,
+            format!("account is not admitted to `{}`", org.slug),
+        ));
+    }
+    Ok(org)
 }
 
 /// `POST /t/{tenant}/interaction/{iid}/sign-up` — start self-service registration.
@@ -2478,6 +2549,7 @@ pub async fn sign_up(
         &headers,
         &email,
         &password,
+        false,
         username_value,
         username_display,
         display_name,
@@ -2544,6 +2616,7 @@ pub async fn sign_up_verify(
         &headers,
         &email,
         &body.password,
+        true,
         username_value,
         username_display,
         display_name,
