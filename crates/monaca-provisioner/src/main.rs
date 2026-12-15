@@ -214,6 +214,7 @@ async fn execute_job(
                 "openid".to_owned(),
                 "profile".to_owned(),
                 "email".to_owned(),
+                "offline_access".to_owned(),
             ],
             &["authorization_code".to_owned(), "refresh_token".to_owned()],
             std::slice::from_ref(&request.login_redirect_uri),
