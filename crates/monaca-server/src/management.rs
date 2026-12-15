@@ -2983,7 +2983,9 @@ pub async fn reset_account_password(
     let (tenant, admin) = authorize_admin_family(
         &state,
         &headers,
-        ManagementAccess::Write,
+        // Password reset revokes sessions and creates a credential that can enter every surface
+        // the target account can reach. ADR 0020 therefore makes this a full administrator action.
+        ManagementAccess::Full,
         ManagementFamily::Accounts,
     )
     .await?;
@@ -3121,7 +3123,9 @@ pub async fn reset_account_mfa(
     let (tenant, admin) = authorize_admin_family(
         &state,
         &headers,
-        ManagementAccess::Write,
+        // Clearing another account's factors is credential recovery. Keep it at the full tier so a
+        // write-tier operator cannot remove a full administrator's second factor.
+        ManagementAccess::Full,
         ManagementFamily::Accounts,
     )
     .await?;

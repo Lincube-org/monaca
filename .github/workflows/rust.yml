@@ -696,6 +696,7 @@ jobs:
           base=(
             MONACA_ENV=prod
             MONACA_KEK=2222222222222222222222222222222222222222222222222222222222222222
+            MONACA_IP_RATE_LIMIT_KEY=prod-ip-rate-limit-key-for-ci
             MONACA_INTERNAL_SECRET=prod-internal-secret
             MONACA_DELIVERY_WORKER_ENABLED=1
             MONACA_BOOTSTRAP_ADMIN_PASSWORD=prod-admin-password
@@ -736,6 +737,7 @@ jobs:
           # already-provisioned deployment must not depend on it (contract §2.2).
           run_refusal MONACA_BOOTSTRAP_ADMIN_PASSWORD bootstrap
           run_refusal MONACA_KEK serve
+          run_refusal MONACA_IP_RATE_LIMIT_KEY serve
           run_refusal MONACA_INTERNAL_SECRET serve
 
           env -u MONACA_DEV_KEK -u MONACA_ALLOW_PRIVATE_OUTBOUND "${base[@]}" \
