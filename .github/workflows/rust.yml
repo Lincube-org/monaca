@@ -696,6 +696,7 @@ jobs:
             MONACA_ENV=prod
             MONACA_KEK=00000000000000000000000000000000000000000000000000000000000000ff
             MONACA_INTERNAL_SECRET=prod-internal-secret
+            MONACA_DELIVERY_WORKER_ENABLED=1
             MONACA_BOOTSTRAP_ADMIN_PASSWORD=prod-admin-password
             MONACA_BOOTSTRAP_ADMIN_CLIENT_SECRET=prod-admin-client-secret
             MONACA_CONSOLE_CLIENT_SECRET=prod-console-client-secret
