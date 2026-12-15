@@ -297,10 +297,11 @@ async function main(): Promise<number> {
   let poolObserverDb: Bun.SQL | undefined;
   const poolObserverSamples: { at: number; connections: number }[] = [];
   if (process.env.MONACA_APP_DATABASE_URL !== undefined) {
-    poolObserverDb = new Bun.SQL(CONTROL_URL, { max: 1 });
+    const observer = new Bun.SQL(CONTROL_URL, { max: 1 });
+    poolObserverDb = observer;
     poolObserver = setInterval(() => {
       void raw(
-        poolObserverDb,
+        observer,
         "SELECT count(*)::bigint AS connections FROM pg_stat_activity WHERE usename = $1",
         [new URL(process.env.MONACA_APP_DATABASE_URL!).username],
       )
