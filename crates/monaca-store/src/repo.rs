@@ -9216,7 +9216,8 @@ impl Store {
     /// `bucket_hash` is an HMAC digest computed by the server; this method deliberately accepts
     /// only the digest and never a raw address. The unique current-key index makes the upsert
     /// atomic across server instances, while the primary key retains the window start as part of
-    /// the row identity. Expired rows are removed in a small opportunistic batch.
+    /// the row identity. The upsert reuses the current row when a window rolls over, so the hot
+    /// path does not need a competing cleanup delete.
     pub async fn auth_ip_rate_hit(
         &self,
         bucket_hash: &[u8],
@@ -9225,19 +9226,6 @@ impl Store {
         limit: u32,
         window_secs: u32,
     ) -> Result<Option<u64>, StoreError> {
-        sqlx::query(
-            "WITH expired AS (
-                 SELECT ctid FROM auth_ip_rate_buckets
-                 WHERE expires_at <= $1
-                 LIMIT 256
-             )
-             DELETE FROM auth_ip_rate_buckets
-             WHERE ctid IN (SELECT ctid FROM expired)",
-        )
-        .bind(now)
-        .execute(self.app_control())
-        .await?;
-
         let (count, expires_at): (i32, OffsetDateTime) = sqlx::query_as(
             "INSERT INTO auth_ip_rate_buckets
                  (bucket_hash, endpoint, window_start, count, expires_at)
