@@ -775,12 +775,11 @@ impl Store {
         for org in &orgs {
             let role = quote_ident(&org.role_name);
 
-            let exists: bool = sqlx::query_scalar(
-                "SELECT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = $1)",
-            )
-            .bind(&org.role_name)
-            .fetch_one(&pool)
-            .await?;
+            let exists: bool =
+                sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = $1)")
+                    .bind(&org.role_name)
+                    .fetch_one(&pool)
+                    .await?;
             if !exists {
                 return Err(StoreError::Database(format!(
                     "organization role `{}` is missing",
@@ -792,9 +791,7 @@ impl Store {
                 format!("REVOKE ALL PRIVILEGES ON ALL TABLES IN SCHEMA tenant FROM {role}"),
                 format!("REVOKE ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA tenant FROM {role}"),
                 format!("GRANT USAGE ON SCHEMA tenant TO {role}"),
-                format!(
-                    "GRANT EXECUTE ON FUNCTION tenant.register_org_agent(uuid) TO {role}"
-                ),
+                format!("GRANT EXECUTE ON FUNCTION tenant.register_org_agent(uuid) TO {role}"),
                 format!(
                     "GRANT EXECUTE ON FUNCTION tenant.publish_org_revocation(text, uuid) TO {role}"
                 ),

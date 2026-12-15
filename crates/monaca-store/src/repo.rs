@@ -5616,11 +5616,11 @@ impl Store {
         &self,
         conn: &mut PgConnection,
     ) -> Result<Vec<(Uuid, String)>, StoreError> {
-        Ok(sqlx::query_as(
-            "SELECT account_id, role FROM members ORDER BY created_at",
+        Ok(
+            sqlx::query_as("SELECT account_id, role FROM members ORDER BY created_at")
+                .fetch_all(&mut *conn)
+                .await?,
         )
-        .fetch_all(&mut *conn)
-        .await?)
     }
 
     /// Read the contact addresses for an already-authorized set of organization members.
@@ -5637,12 +5637,11 @@ impl Store {
             return Ok(HashMap::new());
         }
         let pool = self.tenant_pool(&tenant.db_name).await?;
-        let rows: Vec<(Uuid, String)> = sqlx::query_as(
-            "SELECT id, primary_email FROM tenant.accounts WHERE id = ANY($1)",
-        )
-        .bind(account_ids)
-        .fetch_all(&pool)
-        .await?;
+        let rows: Vec<(Uuid, String)> =
+            sqlx::query_as("SELECT id, primary_email FROM tenant.accounts WHERE id = ANY($1)")
+                .bind(account_ids)
+                .fetch_all(&pool)
+                .await?;
         Ok(rows.into_iter().collect())
     }
 

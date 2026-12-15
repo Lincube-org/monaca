@@ -516,8 +516,7 @@ async fn setup_db_env(
 async fn organization_roles_cannot_read_or_write_tenant_account_tables() {
     use monaca_types::{AgentId, OrgId};
 
-    let Some((state, tenant, org, admin, _admin_token)) = setup_db_env("orgisolation").await
-    else {
+    let Some((state, tenant, org, admin, _admin_token)) = setup_db_env("orgisolation").await else {
         return;
     };
 
@@ -584,7 +583,10 @@ async fn organization_roles_cannot_read_or_write_tenant_account_tables() {
         .account_emails(&tenant, &[admin.id])
         .await
         .expect("tenant account addresses");
-    assert_eq!(emails.get(&admin.id).map(String::as_str), Some(admin.primary_email.as_str()));
+    assert_eq!(
+        emails.get(&admin.id).map(String::as_str),
+        Some(admin.primary_email.as_str())
+    );
 
     let agent_id = AgentId::new();
     state
