@@ -9945,7 +9945,10 @@ async function sdkFlow(base: string, adminToken: string): Promise<StepResult> {
     checks.push([
       "the typed client reads the rate-limit document",
       limits.response.status === 200 &&
-        limits.data?.defaults.length === 4 &&
+        limits.data?.defaults.length === 5 &&
+        limits.data.defaults.some(
+          (item) => item.endpoint === "sms" && item.limit === 100 && item.window_secs === 86_400,
+        ) &&
         Array.isArray(limits.data?.items),
     ]);
 
