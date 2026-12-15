@@ -483,6 +483,9 @@ impl Store {
                     "GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA tenant TO {role}"
                 ),
                 format!(
+                    "REVOKE ALL PRIVILEGES ON tenant._migrations, tenant.module_migrations FROM {role}"
+                ),
+                format!(
                     "ALTER DEFAULT PRIVILEGES IN SCHEMA tenant \
                      GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO {role}"
                 ),
@@ -554,6 +557,9 @@ impl Store {
             format!("GRANT USAGE ON SCHEMA tenant TO {role}"),
             format!(
                 "GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA tenant TO {role}"
+            ),
+            format!(
+                "REVOKE ALL PRIVILEGES ON tenant._migrations, tenant.module_migrations FROM {role}"
             ),
             format!(
                 "ALTER DEFAULT PRIVILEGES IN SCHEMA tenant GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO {role}"
@@ -760,22 +766,44 @@ impl Store {
     /// `DELETE /v1/orgs/{org}/grants/{id}` on an upgraded database while a fresh one worked.
     ///
     /// Called from `migrate` after the migrations, so bringing a deployment up to date is one
-    /// command. Idempotent: `GRANT` on an already-granted privilege is a no-op.
+    /// command. Rebuild the tenant-schema grant list on every role so older broad grants are
+    /// removed as well as new ones added.
     pub async fn regrant_org_roles(&self, tenant: &TenantRow) -> Result<usize, StoreError> {
-        let pool = self.tenant_pool(&tenant.db_name).await?;
-        let orgs = self.orgs(tenant).await?;
+        let orgs = self.all_orgs(tenant).await?;
+        let pool = self.provisioning_pool(&tenant.db_name).await?;
         let mut granted = 0usize;
         for org in &orgs {
             let role = quote_ident(&org.role_name);
+
+            let exists: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = $1)",
+            )
+            .bind(&org.role_name)
+            .fetch_one(&pool)
+            .await?;
+            if !exists {
+                return Err(StoreError::Database(format!(
+                    "organization role `{}` is missing",
+                    org.role_name
+                )));
+            }
+
             for statement in [
+                format!("REVOKE ALL PRIVILEGES ON ALL TABLES IN SCHEMA tenant FROM {role}"),
+                format!("REVOKE ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA tenant FROM {role}"),
+                format!("GRANT USAGE ON SCHEMA tenant TO {role}"),
+                format!("GRANT SELECT (id, primary_email) ON tenant.accounts TO {role}"),
+                format!("GRANT SELECT ON tenant.organizations TO {role}"),
+                format!(
+                    "GRANT SELECT, INSERT, DELETE ON tenant.agent_directory TO {role}"
+                ),
                 format!("GRANT SELECT, INSERT ON tenant.revocation_log TO {role}"),
-                format!("GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA tenant TO {role}"),
+                format!(
+                    "GRANT USAGE, SELECT ON SEQUENCE tenant.revocation_log_seq_seq TO {role}"
+                ),
             ] {
-                // Best-effort per org: one organization whose role was dropped by hand must not
-                // stop the rest of the deployment from being re-granted.
-                if sqlx::query(q(statement)).execute(&pool).await.is_ok() {
-                    granted += 1;
-                }
+                sqlx::query(q(statement)).execute(&pool).await?;
+                granted += 1;
             }
         }
         Ok(granted)
@@ -836,8 +864,15 @@ impl Store {
                 quote_ident(&role_name)
             ),
             format!(
-                "GRANT SELECT, INSERT, UPDATE, DELETE ON tenant.accounts, tenant.account_identifiers,
-                        tenant.credentials, tenant.sessions TO {}",
+                "REVOKE ALL PRIVILEGES ON ALL TABLES IN SCHEMA tenant FROM {}",
+                quote_ident(&role_name)
+            ),
+            format!(
+                "REVOKE ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA tenant FROM {}",
+                quote_ident(&role_name)
+            ),
+            format!(
+                "GRANT SELECT (id, primary_email) ON tenant.accounts TO {}",
                 quote_ident(&role_name)
             ),
             format!(
@@ -861,7 +896,7 @@ impl Store {
                 quote_ident(&role_name)
             ),
             format!(
-                "GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA tenant TO {}",
+                "GRANT USAGE, SELECT ON SEQUENCE tenant.revocation_log_seq_seq TO {}",
                 quote_ident(&role_name)
             ),
             format!(
