@@ -233,6 +233,19 @@ function serverEnv(args: Args, kek: string, previous?: string): Record<string, s
 
 function deliveryWorkerEnv(args: Args, kek: string, previous?: string): Record<string, string> {
   const env = serverEnv(args, kek, previous);
+  // The worker is deliberately started with the least-privilege app login. A local operations
+  // drill without MONACA_APP_DATABASE_URL may use the explicit control-pool escape hatch, but it
+  // must still pass one DSN to the worker because the worker refuses an implicit admin fallback.
+  if (!env.MONACA_APP_DATABASE_URL) {
+    const controlUrl = env.MONACA_CONTROL_DATABASE_URL;
+    if (controlUrl === undefined) fail("MONACA_CONTROL_DATABASE_URL is required for the delivery worker");
+    env.MONACA_APP_DATABASE_URL = controlUrl;
+    env.MONACA_ALLOW_SUPERUSER_TENANT_POOLS = "1";
+  }
+  const appUrl = env.MONACA_APP_DATABASE_URL;
+  if (appUrl === undefined) fail("MONACA_APP_DATABASE_URL is required for the delivery worker");
+  env.MONACA_CONTROL_DATABASE_URL = appUrl;
+  env.MONACA_ADMIN_DATABASE_URL = appUrl;
   env.MONACA_DELIVERY_WORKER_ENABLED = "1";
   return env;
 }
