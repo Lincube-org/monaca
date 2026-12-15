@@ -211,12 +211,18 @@ async function signIn(base: string, email: string, password: string, tag: string
   );
   const location = authorize.headers.get("location") ?? "";
   const interaction = new URL(location, base).searchParams.get("interaction");
+  const interactionCookie = /^monaca_interaction=[^;]+/.exec(
+    authorize.headers.get("set-cookie") ?? "",
+  )?.[0];
   if (authorize.status !== 302 || interaction === null) {
     throw new Error(`authorize(${tag}) answered ${authorize.status}: ${authorize.body.slice(0, 200)}`);
   }
   const sign = await request(`${base}/t/${TENANT}/interaction/${encodeURIComponent(interaction)}/sign-in`, {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: {
+      "content-type": "application/json",
+      ...(interactionCookie === undefined ? {} : { cookie: interactionCookie }),
+    },
     body: JSON.stringify({ identifier: email, password }),
   });
   const redirectTo = jsonBody(sign).redirect_to;
