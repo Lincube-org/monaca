@@ -1,10 +1,10 @@
 // A real KEK rotation: create data under the current key, rotate to a new one, re-wrap, remove
 // the old key, and prove the data still works (docs/contracts/m0.md §10.7).
 //
-// The drill owns its own server process on port 8087 and uses the CI database after the
-// acceptance walk-through has migrated and bootstrapped it. It does not change the deployed key
-// of any running server: it only moves the sealed rows in `demo`, which the walk-through leaves
-// disposable.
+// The drill owns a server and a separate delivery worker on port 8087 and uses the CI database
+// after the acceptance walk-through has migrated and bootstrapped it. It does not change the
+// deployed key of any running server: it only moves the sealed rows in `demo`, which the walk-
+// through leaves disposable.
 //
 //   MONACA_CONTROL_DATABASE_URL=… MONACA_ADMIN_DATABASE_URL=… \
 //   MONACA_DEV_KEK=<current> MONACA_SERVER_BIN=.monaca/bin/monaca-server \
@@ -89,7 +89,28 @@ function serverEnv(kek: string, previous?: string): Record<string, string> {
   return env;
 }
 
+function deliveryWorkerEnv(kek: string, previous?: string): Record<string, string> {
+  const env = serverEnv(kek, previous);
+  if (!env.MONACA_APP_DATABASE_URL) {
+    const localControlUrl = env.MONACA_CONTROL_DATABASE_URL;
+    if (localControlUrl === undefined) {
+      fail("MONACA_CONTROL_DATABASE_URL is required for the delivery worker");
+    }
+    env.MONACA_APP_DATABASE_URL = localControlUrl;
+    env.MONACA_ALLOW_SUPERUSER_TENANT_POOLS = "1";
+  }
+  const appUrl = env.MONACA_APP_DATABASE_URL;
+  if (appUrl === undefined) fail("MONACA_APP_DATABASE_URL is required for the delivery worker");
+  env.MONACA_CONTROL_DATABASE_URL = appUrl;
+  env.MONACA_ADMIN_DATABASE_URL = appUrl;
+  env.MONACA_DELIVERY_WORKER_ENABLED = "1";
+  return env;
+}
+
 let server: ReturnType<typeof Bun.spawn> | undefined;
+let deliveryWorker: ReturnType<typeof Bun.spawn> | undefined;
+let deliveryWorkerReader: Promise<void> | undefined;
+let deliveryWorkerLog: string[] = [];
 let provider: ReturnType<typeof Bun.serve> | undefined;
 let captchaSiteverifyUrl = "";
 let socialProviderBaseUrl = "";
@@ -101,19 +122,53 @@ async function startServer(kek: string, previous?: string): Promise<void> {
     stdout: "ignore",
     stderr: "ignore",
   });
+  let started = false;
   for (let i = 0; i < 120; i++) {
     try {
       const response = await fetch(`${BASE}/healthz`, { signal: AbortSignal.timeout(2_000) });
-      if (response.ok) return;
+      if (response.ok) {
+        started = true;
+        break;
+      }
     } catch {
       // not listening yet
     }
     await Bun.sleep(250);
   }
-  fail(`the server did not answer /healthz with KEK ${kek.slice(0, 4)}…`);
+  if (!started) fail(`the server did not answer /healthz with KEK ${kek.slice(0, 4)}…`);
+
+  deliveryWorkerLog = [];
+  deliveryWorker = Bun.spawn([serverBin, "delivery-worker"], {
+    cwd: ROOT,
+    env: deliveryWorkerEnv(kek, previous),
+    stdout: "ignore",
+    stderr: "pipe",
+  });
+  deliveryWorkerReader = (async (): Promise<void> => {
+    const stderr = deliveryWorker!.stderr as ReadableStream<Uint8Array>;
+    for await (const chunk of stderr) {
+      deliveryWorkerLog.push(String(chunk));
+      while (deliveryWorkerLog.join("").length > 8_000) deliveryWorkerLog.shift();
+    }
+  })().catch(() => undefined);
+  await Bun.sleep(250);
+  if (deliveryWorker.exitCode !== null) {
+    const code = await deliveryWorker.exited;
+    await deliveryWorkerReader;
+    deliveryWorker = undefined;
+    deliveryWorkerReader = undefined;
+    fail(`the delivery worker exited during startup with code ${code}\n${deliveryWorkerLog.join("")}`);
+  }
 }
 
 async function stopServer(): Promise<void> {
+  if (deliveryWorker !== undefined) {
+    deliveryWorker.kill();
+    await deliveryWorker.exited;
+    deliveryWorker = undefined;
+    await deliveryWorkerReader;
+    deliveryWorkerReader = undefined;
+  }
   if (server === undefined) return;
   server.kill();
   await server.exited;
@@ -784,7 +839,7 @@ try {
   check(
     "the rewrapped connector secret is used for delivery",
     mail !== undefined && mail.authorization === "Bearer drill-connector-secret",
-    mail === undefined ? "no mail was delivered" : mail.authorization,
+    mail === undefined ? `no mail was delivered; worker: ${deliveryWorkerLog.join("")}` : mail.authorization,
   );
 
   const read = await call(`${BASE}/v1/email-connector`, { headers: { authorization: `Bearer ${rotated}` } });
