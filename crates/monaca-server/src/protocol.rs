@@ -2359,7 +2359,9 @@ async fn complete_sign_up(
             .audit_append(&mut *tx, &org_ctx.schema_name, &event)
             .await?;
         tx.commit().await?;
-    } else if let Err(error) = admit_org_membership(&state, &tenant, &org, &account, &org.slug).await {
+    } else if let Err(error) =
+        admit_org_membership(&state, &tenant, &org, &account, &org.slug).await
+    {
         // The admission was checked before account creation. If an invitation or domain was
         // revoked concurrently, do not leave an account behind after refusing the sign-up.
         let _ = state
