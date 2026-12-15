@@ -1487,15 +1487,54 @@ export const tests: TestCase[] = [
       ctx.assert.equal(body.client_secret, undefined, "public DCR client must not receive client_secret");
 
       try {
-        const tokens = await signInWithPassword(ctx, {
-          clientId,
-          redirectUri,
-          email: account.email,
-          password: account.password,
-          scope: "openid profile email",
-        });
-        ctx.assert.ok(tokens.accessToken.length > 0);
-        ctx.assert.ok(tokens.idToken && decodeJwt(tokens.idToken).sub === account.id);
+        const pkce = generatePkce();
+        const state = crypto.randomUUID();
+        const authUrl = new URL(`${ctx.baseUrl}/t/${ctx.tenant}/oauth2/authorize`);
+        authUrl.searchParams.set("response_type", "code");
+        authUrl.searchParams.set("client_id", clientId);
+        authUrl.searchParams.set("redirect_uri", redirectUri);
+        authUrl.searchParams.set("scope", "openid profile email");
+        authUrl.searchParams.set("state", state);
+        authUrl.searchParams.set("code_challenge", pkce.challenge);
+        authUrl.searchParams.set("code_challenge_method", "S256");
+        const auth = await ctx.http.get(authUrl.toString());
+        ctx.assert.equal(auth.status, 302, `DCR authorize failed: ${auth.text}`);
+        const interactionId = new URL(auth.location ?? "", ctx.baseUrl).searchParams.get("interaction");
+        ctx.assert.ok(interactionId, "DCR authorize must start an interaction");
+
+        const signIn = await ctx.http.postJson(
+          `/t/${ctx.tenant}/interaction/${encodeURIComponent(interactionId)}/sign-in`,
+          { email: account.email, password: account.password },
+        );
+        ctx.assert.equal(signIn.status, 200, `DCR sign-in failed: ${signIn.text}`);
+        const signInBody = asRecord(signIn.json);
+        ctx.assert.equal(signInBody.consent_required, true, "DCR clients must require user consent");
+
+        const consent = await ctx.http.postJson(
+          `/t/${ctx.tenant}/interaction/${encodeURIComponent(interactionId)}/consent`,
+          { decision: "allow", remember: false },
+        );
+        ctx.assert.equal(consent.status, 200, `DCR consent failed: ${consent.text}`);
+        const redirectTo = String(asRecord(consent.json).redirect_to ?? "");
+        const code = new URL(redirectTo).searchParams.get("code") ?? "";
+        ctx.assert.ok(code, "DCR consent must return an authorization code");
+
+        const token = await ctx.http.postForm(
+          `/t/${ctx.tenant}/oauth2/token`,
+          {
+            grant_type: "authorization_code",
+            code,
+            redirect_uri: redirectUri,
+            code_verifier: pkce.verifier,
+            client_id: clientId,
+          },
+          { useJar: false },
+        );
+        ctx.assert.equal(token.status, 200, `DCR token failed: ${token.text}`);
+        const tokens = asRecord(token.json);
+        const accessToken = String(tokens.access_token ?? "");
+        ctx.assert.ok(accessToken.length > 0, "DCR authorization must mint an access token");
+        ctx.assert.ok(tokens.id_token && decodeJwt(String(tokens.id_token)).sub === account.id);
       } finally {
         await ctx.http.delete(`/v1/clients/${encodeURIComponent(deleteId)}`, {
           useJar: false,

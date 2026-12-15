@@ -257,7 +257,10 @@ pub async fn register(
             &validated.redirect_uris,
             &validated.post_logout_redirect_uris,
             &[],
-            false,
+            // Dynamic registration is initiated by an untrusted party. The resulting client must
+            // show the user consent before it can receive an authorization code, even when the
+            // metadata omits an explicit first-party declaration.
+            true,
             // A dynamically registered client gets no hosted-page CSS. RFC 7591 registration is
             // open to anyone the tenant's policy admits, and the CSS appears on the *tenant's*
             // sign-in page — letting an anonymous registrant restyle it is an attack on every user
