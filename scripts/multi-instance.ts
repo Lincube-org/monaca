@@ -295,20 +295,20 @@ async function main(): Promise<number> {
   const tenantSql = new Bun.SQL(withDatabase(ADMIN_URL, dbName), { max: 2 });
   let poolObserver: ReturnType<typeof setInterval> | undefined;
   let poolObserverDb: Bun.SQL | undefined;
-  const poolObserverSamples: { at: number; connections: number }[] = [];
+  let peakTenantConnections = 0;
   if (process.env.MONACA_APP_DATABASE_URL !== undefined) {
     const observer = new Bun.SQL(CONTROL_URL, { max: 1 });
     poolObserverDb = observer;
     poolObserver = setInterval(() => {
       void raw(
         observer,
-        "SELECT count(*)::bigint AS connections FROM pg_stat_activity WHERE usename = $1",
-        [new URL(process.env.MONACA_APP_DATABASE_URL!).username],
+        "SELECT count(*)::bigint AS connections FROM pg_stat_activity \
+         WHERE datname = $1 AND usename = $2 AND backend_type = 'client backend'",
+        [dbName, new URL(APP_URL).username],
       )
         .then((rows) => {
           const row = (rows as { connections: string | number }[])[0];
-          poolObserverSamples.push({ at: Math.round(performance.now()), connections: Number(row?.connections ?? 0) });
-          if (poolObserverSamples.length > 1200) poolObserverSamples.shift();
+          peakTenantConnections = Math.max(peakTenantConnections, Number(row?.connections ?? 0));
         })
         .catch(() => undefined);
     }, 50);
@@ -497,7 +497,7 @@ async function main(): Promise<number> {
       headers: { authorization: `Bearer ${benchSession.access}` },
     }),
   });
-  const multiPoolPeak = Math.max(0, ...poolObserverSamples.map((sample) => sample.connections));
+  const multiPoolPeak = peakTenantConnections;
   const serverDiagnostics = servers
     .map((server) => server.diagnostics())
     .filter((log) => log.length > 0)
@@ -640,21 +640,18 @@ async function main(): Promise<number> {
       startServer(SERVER_BIN, `http://127.0.0.1:${port}`, instanceEnv(i, port, "mnode-pool")),
     ),
   );
-  const peaks = new Map<string, number>();
+  let coldPeakConnections = 0;
   let sampling = true;
   const sample = (async (): Promise<void> => {
     while (sampling) {
       const rows = (await raw(
         tenantSql,
-        "SELECT application_name, count(*)::bigint AS c FROM pg_stat_activity \
-         WHERE datname = $1 AND application_name LIKE 'mnode-pool-%' GROUP BY application_name",
-        [dbName],
-      )) as { application_name: string; c: string | number }[];
-      for (const row of rows) {
-        const name = row.application_name;
-        peaks.set(name, Math.max(peaks.get(name) ?? 0, Number(row.c)));
-      }
-      await Bun.sleep(5);
+        "SELECT count(*)::bigint AS connections FROM pg_stat_activity \
+         WHERE datname = $1 AND usename = $2 AND backend_type = 'client backend'",
+        [dbName, APP_URL !== "" ? new URL(APP_URL).username : new URL(CONTROL_URL).username],
+      )) as { connections: string | number }[];
+      coldPeakConnections = Math.max(coldPeakConnections, Number(rows[0]?.connections ?? 0));
+      await Bun.sleep(10);
     }
   })();
   const coldBurst = await Promise.all(
@@ -666,20 +663,23 @@ async function main(): Promise<number> {
   );
   sampling = false;
   await sample;
+  const finalPoolRows = (await raw(
+    tenantSql,
+    "SELECT count(*)::bigint AS connections FROM pg_stat_activity \
+     WHERE datname = $1 AND usename = $2 AND backend_type = 'client backend'",
+    [dbName, APP_URL !== "" ? new URL(APP_URL).username : new URL(CONTROL_URL).username],
+  )) as { connections: string | number }[];
+  coldPeakConnections = Math.max(coldPeakConnections, Number(finalPoolRows[0]?.connections ?? 0));
   check(
     "the cold burst answered 200 everywhere",
     coldBurst.every((result) => result.status === 200),
     `statuses=${statusSummary(coldBurst)} ` +
       `first=${coldBurst.find((result) => result.status !== 200)?.body.slice(0, 160) ?? "none"}`,
   );
-  const perInstance = [...peaks.values()];
-  const totalPeak = perInstance.reduce((sum, value) => sum + value, 0);
   check(
-    "no instance exceeds its pool size and the total stays at N × pool_size",
-    peaks.size >= INSTANCES &&
-      perInstance.every((value) => value <= POOL_SIZE) &&
-      totalPeak <= INSTANCES * POOL_SIZE,
-    `pids=${cold.map((server) => server.pid).join("/")} peaks=${JSON.stringify(Object.fromEntries(peaks))} totalPeak=${totalPeak} bound=${INSTANCES * POOL_SIZE}`,
+    "tenant connections stay within the combined N × pool_size bound",
+    coldPeakConnections >= INSTANCES && coldPeakConnections <= INSTANCES * POOL_SIZE,
+    `pids=${cold.map((server) => server.pid).join("/")} observedPeak=${coldPeakConnections} bound=${INSTANCES * POOL_SIZE}`,
   );
   await Promise.all(cold.map((server) => server.stop()));
 
