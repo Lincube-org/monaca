@@ -134,7 +134,7 @@ async function provisionTenant(): Promise<void> {
 }
 
 async function adminToken(base: string): Promise<string> {
-  const result = await request(`${base}/t/${TENANT}/oauth2/token`, {
+  let result = await request(`${base}/t/${TENANT}/oauth2/token`, {
     method: "POST",
     headers: {
       "content-type": "application/x-www-form-urlencoded",
@@ -142,6 +142,18 @@ async function adminToken(base: string): Promise<string> {
     },
     body: new URLSearchParams({ grant_type: "client_credentials", scope: "monaca:admin" }).toString(),
   });
+  const deadline = performance.now() + 30_000;
+  while (result.status !== 200 && performance.now() < deadline) {
+    await Bun.sleep(250);
+    result = await request(`${base}/t/${TENANT}/oauth2/token`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/x-www-form-urlencoded",
+        authorization: `Basic ${btoa(`${ADMIN_CLIENT}:${ADMIN_SECRET}`)}`,
+      },
+      body: new URLSearchParams({ grant_type: "client_credentials", scope: "monaca:admin" }).toString(),
+    });
+  }
   const token = jsonBody(result).access_token;
   if (result.status !== 200 || typeof token !== "string") {
     throw new Error(`admin token answered ${result.status}: ${result.body.slice(0, 200)}`);
