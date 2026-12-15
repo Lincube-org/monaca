@@ -278,8 +278,8 @@ async function renew(base: string, refresh: string): Promise<number> {
 
 async function requestDuringColdStart(url: string, init: RequestInit): Promise<HttpResult> {
   let result = await request(url, init);
-  for (let attempt = 0; attempt < 4 && (result.status === 500 || result.status === 503); attempt += 1) {
-    await Bun.sleep(100);
+  for (let attempt = 0; attempt < 20 && (result.status === 500 || result.status === 503); attempt += 1) {
+    await Bun.sleep(250);
     result = await request(url, init);
   }
   return result;
