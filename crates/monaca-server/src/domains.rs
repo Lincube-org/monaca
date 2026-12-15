@@ -229,7 +229,7 @@ fn query_of(request: &Request<axum::body::Body>) -> String {
 /// every custom-host request and returns the same [`denied`] body as every other failed host.
 pub async fn custom_host_gate(
     State(state): State<Arc<AppState>>,
-    request: Request<axum::body::Body>,
+    mut request: Request<axum::body::Body>,
     next: axum::middleware::Next,
 ) -> Response {
     let Some(marker) = request.extensions().get::<CustomHost>().cloned() else {
