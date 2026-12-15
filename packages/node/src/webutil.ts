@@ -107,6 +107,9 @@ export function appendSetCookie(headers: Headers, cookie: string): void {
  */
 export function safeReturnTo(raw: string | null, fallback = "/"): string {
   if (raw === null || raw === "") return fallback;
+  // WHATWG URL parsing removes tabs, newlines and other C0 controls before resolving a URL. Reject
+  // them before a browser turns a path such as `/\t//evil.example` into a network-path reference.
+  if (/[\u0000-\u001f\u007f]/.test(raw)) return fallback;
   // A leading `//` or `/\` is treated as a host by browsers even without a scheme.
   if (!raw.startsWith("/") || raw.startsWith("//") || raw.startsWith("/\\")) return fallback;
   // Browsers normalise backslashes to slashes in the path, so `/\/evil` would become `//evil`.

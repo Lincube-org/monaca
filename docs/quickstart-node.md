@@ -157,10 +157,18 @@ const auth = createMonacaAuth({
 });
 
 export const GET = auth.handler;
+export const POST = auth.handler;
 ```
 
 That is the whole integration: `GET /auth/sign-in` starts the flow, `/auth/callback` finishes it and
-sets a sealed `HttpOnly` session cookie, `/auth/sign-out` clears it. Hono is the same shape:
+sets a sealed `HttpOnly` session cookie. Sign-out is a same-origin `POST /auth/sign-out` so a link
+on another site cannot clear the user's session; render it as a form:
+
+```html
+<form method="post" action="/auth/sign-out"><button>Sign out</button></form>
+```
+
+Hono is the same shape:
 
 ```ts
 import { Hono } from "hono";

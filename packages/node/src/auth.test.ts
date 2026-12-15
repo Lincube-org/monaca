@@ -783,7 +783,10 @@ describe("requireSession", () => {
 describe("sign-out", () => {
   test("clears both cookies and answers 303", async () => {
     const response = await auth.handler(
-      new Request("http://app.localhost/auth/sign-out?returnTo=/bye"),
+      new Request("http://app.localhost/auth/sign-out?returnTo=/bye", {
+        method: "POST",
+        headers: { origin: "http://app.localhost" },
+      }),
     );
     expect(response.status).toBe(303);
     expect(response.headers.get("location")).toBe("/bye");
@@ -793,9 +796,37 @@ describe("sign-out", () => {
 
   test("a foreign returnTo is replaced with /", async () => {
     const response = await auth.handler(
-      new Request("http://app.localhost/auth/sign-out?returnTo=https%3A%2F%2Fevil.example"),
+      new Request("http://app.localhost/auth/sign-out?returnTo=https%3A%2F%2Fevil.example", {
+        method: "POST",
+        headers: { origin: "http://app.localhost" },
+      }),
     );
     expect(response.headers.get("location")).toBe("/");
+  });
+
+  test("a GET sign-out does not clear cookies", async () => {
+    const response = await auth.handler(
+      new Request("http://app.localhost/auth/sign-out", {
+        headers: { origin: "http://app.localhost" },
+      }),
+    );
+    expect(response.status).toBe(405);
+    expect(response.headers.get("set-cookie")).toBeNull();
+  });
+
+  test.each([
+    [undefined, "http://app.localhost", "missing Origin"],
+    ["http://evil.example", "http://app.localhost", "foreign Origin"],
+    ["http://app.localhost", "cross-site", "cross-site fetch metadata"],
+  ])("refuses sign-out with %s", async (origin, fetchSite, _label) => {
+    const headers = new Headers();
+    if (origin !== undefined) headers.set("origin", origin);
+    if (fetchSite !== "http://app.localhost") headers.set("sec-fetch-site", fetchSite);
+    const response = await auth.handler(
+      new Request("http://app.localhost/auth/sign-out", { method: "POST", headers }),
+    );
+    expect(response.status).toBe(403);
+    expect(response.headers.get("set-cookie")).toBeNull();
   });
 });
 
@@ -926,6 +957,9 @@ describe("safeReturnTo", () => {
     ["", "/"],
     ["javascript:alert(1)", "/"],
     ["/a\\b", "/"],
+    ["/\tevil.example", "/"],
+    ["/path\n//evil.example", "/"],
+    ["/path\u0000segment", "/"],
   ])("%s becomes %s", (input: string, expected: string) => {
     expect(safeReturnTo(input)).toBe(expected);
   });

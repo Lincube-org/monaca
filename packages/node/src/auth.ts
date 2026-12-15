@@ -238,6 +238,23 @@ export class MonacaAuth {
   /** Clear the session cookie and send the browser somewhere safe. */
   async signOut(request: Request): Promise<Response> {
     const url = new URL(request.url);
+    if (request.method !== "POST") {
+      return problemResponse(
+        405,
+        "method_not_allowed",
+        "Method not allowed",
+        "sign-out requires a same-origin POST request",
+      );
+    }
+    const origin = request.headers.get("origin");
+    if (origin === null || origin !== url.origin || request.headers.get("sec-fetch-site") === "cross-site") {
+      return problemResponse(
+        403,
+        "forbidden",
+        "Forbidden",
+        "sign-out requires a same-origin POST request",
+      );
+    }
     const returnTo = safeReturnTo(url.searchParams.get("returnTo"), "/");
     // `303` so a POST sign-out turns into a GET for the destination, which is what a browser and
     // every HTTP client expect after a form submission.
