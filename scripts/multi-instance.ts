@@ -293,6 +293,26 @@ async function main(): Promise<number> {
   await control.close();
   if (dbName === undefined) throw new Error(`tenant ${TENANT} has no database row`);
   const tenantSql = new Bun.SQL(withDatabase(ADMIN_URL, dbName), { max: 2 });
+  let poolObserver: ReturnType<typeof setInterval> | undefined;
+  let poolObserverDb: Bun.SQL | undefined;
+  const poolObserverSamples: { at: number; connections: number }[] = [];
+  if (process.env.MONACA_APP_DATABASE_URL !== undefined) {
+    poolObserverDb = new Bun.SQL(CONTROL_URL, { max: 1 });
+    poolObserver = setInterval(() => {
+      void raw(
+        poolObserverDb,
+        "SELECT count(*)::bigint AS connections FROM pg_stat_activity WHERE usename = $1",
+        [new URL(process.env.MONACA_APP_DATABASE_URL!).username],
+      )
+        .then((rows) => {
+          const row = (rows as { connections: string | number }[])[0];
+          poolObserverSamples.push({ at: Math.round(performance.now()), connections: Number(row?.connections ?? 0) });
+          if (poolObserverSamples.length > 1200) poolObserverSamples.shift();
+        })
+        .catch(() => undefined);
+    }, 50);
+    poolObserver.unref();
+  }
 
   const ports = Array.from({ length: INSTANCES }, (_, i) => 8083 + i);
   let servers = await Promise.all(
@@ -476,6 +496,12 @@ async function main(): Promise<number> {
       headers: { authorization: `Bearer ${benchSession.access}` },
     }),
   });
+  const multiPoolPeak = Math.max(0, ...poolObserverSamples.map((sample) => sample.connections));
+  const serverDiagnostics = servers
+    .map((server) => server.diagnostics())
+    .filter((log) => log.length > 0)
+    .map((log) => log.slice(-2_000))
+    .join("\n--- instance ---\n");
   await Promise.all(servers.map((server) => server.stop()));
   const single = await startServer(SERVER_BIN, "http://127.0.0.1:8089", instanceEnv(0, 8089, "mnode-single"));
   console.log(`  single instance: ${single.base} pid=${single.pid}`);
@@ -510,9 +536,13 @@ async function main(): Promise<number> {
         multi.errors === 0 && one.errors === 0,
         `single errors=${one.errors} first=${one.first_error || "none"} ` +
           `p95/p99=${one.latency.p95_ms}/${one.latency.p99_ms} rps=${one.throughput_rps}; ` +
-          `multi errors=${multi.errors} first=${multi.first_error || "none"} ` +
+        `multi errors=${multi.errors} first=${multi.first_error || "none"} ` +
+          `pool peak=${multiPoolPeak} ` +
           `p95/p99=${multi.latency.p95_ms}/${multi.latency.p99_ms} rps=${multi.throughput_rps}`,
       );
+    }
+    if (multiManagement.errors > 0 || multiUserinfo.errors > 0) {
+      console.log(`  multi-instance server logs:\n${serverDiagnostics}`);
     }
   } finally {
     await single.stop();
@@ -652,6 +682,8 @@ async function main(): Promise<number> {
   );
   await Promise.all(cold.map((server) => server.stop()));
 
+  if (poolObserver !== undefined) clearInterval(poolObserver);
+  await poolObserverDb?.close();
   await tenantSql.close();
 
   const failed = checks.filter((entry) => !entry.ok);
