@@ -634,6 +634,13 @@ async function main(): Promise<number> {
   // --- d. cold-start pool bound ------------------------------------------------------------
   console.log("\nd. cold-start pool single-flight");
   await Promise.all(servers.map((server) => server.stop()));
+  const coldBaselineRows = (await raw(
+    tenantSql,
+    "SELECT count(*)::bigint AS connections FROM pg_stat_activity \
+     WHERE datname = $1 AND usename = $2 AND backend_type = 'client backend'",
+    [dbName, APP_URL !== "" ? new URL(APP_URL).username : new URL(CONTROL_URL).username],
+  )) as { connections: string | number }[];
+  const coldBaselineConnections = Number(coldBaselineRows[0]?.connections ?? 0);
   const coldPorts = Array.from({ length: INSTANCES }, (_, i) => 8086 + i);
   const cold = await Promise.all(
     coldPorts.map((port, i) =>
@@ -686,8 +693,11 @@ async function main(): Promise<number> {
   }
   check(
     "tenant connections stay within the combined N × pool_size bound",
-    coldPeakConnections >= INSTANCES && coldPeakConnections <= INSTANCES * POOL_SIZE,
-    `pids=${cold.map((server) => server.pid).join("/")} observedPeak=${coldPeakConnections} bound=${INSTANCES * POOL_SIZE}`,
+    coldPeakConnections - coldBaselineConnections >= INSTANCES &&
+      coldPeakConnections - coldBaselineConnections <= INSTANCES * POOL_SIZE,
+    `pids=${cold.map((server) => server.pid).join("/")} baseline=${coldBaselineConnections} ` +
+      `observedPeak=${coldPeakConnections} delta=${coldPeakConnections - coldBaselineConnections} ` +
+      `bound=${INSTANCES * POOL_SIZE}`,
   );
   await Promise.all(cold.map((server) => server.stop()));
 
