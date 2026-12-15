@@ -397,6 +397,10 @@ jobs:
       # this switch through Config::validate, while CI needs it to exercise the real outbound
       # request shapes without contacting external providers.
       MONACA_ALLOW_PRIVATE_OUTBOUND: "1"
+      # The full acceptance walk intentionally drives hundreds of interaction requests before
+      # its dedicated per-IP step. Keep that step meaningful while preventing earlier scenarios
+      # from exhausting the shared bucket and cascading into unrelated failures.
+      MONACA_IP_RATE_LIMIT_PER_MINUTE: "2000"
       MONACA_E2E_BASE_URL: http://127.0.0.1:8081
       # Acceptance step 52 starts a local siteverify mock on this port. The server accepts the
       # override only in dev/CI; a production process always calls the provider's real endpoint.
