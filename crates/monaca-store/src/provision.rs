@@ -8,6 +8,7 @@
 //! and the directory row either all exist or none do.
 
 use monaca_types::{OrgId, TenantId};
+use serde::{Deserialize, Serialize};
 use sqlx::FromRow;
 use time::OffsetDateTime;
 use uuid::Uuid;
@@ -65,6 +66,23 @@ pub struct ProvisionJobRow {
     pub status: String,
     pub attempts: i32,
     pub last_error: Option<String>,
+    /// Platform-KEK sealed tenant-create parameters, when this is a create request.
+    pub request_enc: Option<Vec<u8>>,
+}
+
+/// Parameters captured by `tenant create` and consumed by the asynchronous provisioner.
+///
+/// The value is serialized and sealed before it is stored in `control.provision_jobs`. Keeping the
+/// type in the store crate gives the CLI and worker one contract without putting plaintext
+/// credentials in the queue.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TenantProvisionRequest {
+    pub admin_email: String,
+    pub admin_password: String,
+    pub admin_client_id: String,
+    pub admin_client_secret: String,
+    pub login_client_id: String,
+    pub login_redirect_uri: String,
 }
 
 /// An organization as stored in its tenant's `tenant.organizations`.
@@ -118,6 +136,7 @@ impl Store {
         slug: &str,
         public_base_url: &str,
         cluster_id: Uuid,
+        request_enc: &[u8],
     ) -> Result<(TenantRow, ProvisionJobRow), StoreError> {
         let id = TenantId::new();
         let short = short_from_uuid(id.uuid(), 8);
@@ -151,17 +170,18 @@ impl Store {
         }
         let job_id = Uuid::now_v7();
         sqlx::query(
-            "INSERT INTO provision_jobs (id, tenant_id, cluster_id, kind, status)
-             VALUES ($1,$2,$3,'tenant.create','pending')
+            "INSERT INTO provision_jobs (id, tenant_id, cluster_id, kind, status, request_enc)
+             VALUES ($1,$2,$3,'tenant.create','pending',$4)
              ON CONFLICT (tenant_id, kind) WHERE status IN ('pending','running') DO NOTHING",
         )
         .bind(job_id)
         .bind(tenant.id)
         .bind(tenant.cluster_id)
+        .bind(request_enc)
         .execute(&mut *tx)
         .await?;
         let job = sqlx::query_as::<_, ProvisionJobRow>(
-            "SELECT id, tenant_id, cluster_id, kind, status, attempts, last_error
+            "SELECT id, tenant_id, cluster_id, kind, status, attempts, last_error, request_enc
              FROM provision_jobs WHERE tenant_id = $1 AND kind = 'tenant.create'
              ORDER BY created_at DESC LIMIT 1",
         )
@@ -196,7 +216,7 @@ impl Store {
              ) UPDATE provision_jobs j SET status='running', attempts=attempts+1,
                  locked_at=now(), lock_owner=$1, updated_at=now()
                FROM candidate c WHERE j.id=c.id
-               RETURNING j.id,j.tenant_id,j.cluster_id,j.kind,j.status,j.attempts,j.last_error",
+               RETURNING j.id,j.tenant_id,j.cluster_id,j.kind,j.status,j.attempts,j.last_error,j.request_enc",
         )
         .bind(worker_id)
         .bind(cluster_id)

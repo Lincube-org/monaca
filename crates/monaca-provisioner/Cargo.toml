@@ -17,6 +17,7 @@ path = "src/main.rs"
 monaca-store = { workspace = true }
 monaca-crypto = { workspace = true }
 monaca-types = { workspace = true }
+serde_json = { workspace = true }
 tokio = { workspace = true }
 anyhow = { workspace = true }
 tracing = { workspace = true }

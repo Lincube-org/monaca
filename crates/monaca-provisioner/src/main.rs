@@ -2,9 +2,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, bail};
-use monaca_crypto::{EnvKeyProvider, KeyProvider, open_any};
-use monaca_store::{Store, StoreConfig};
-use monaca_types::OrgId;
+use monaca_crypto::{Argon2Params, EnvKeyProvider, KeyProvider, hash_password, open_any};
+use monaca_store::{Store, StoreConfig, TenantProvisionRequest};
+use monaca_types::{AccountId, OrgId};
 use tracing::{error, info, warn};
 use uuid::Uuid;
 
@@ -115,6 +115,15 @@ async fn execute_job(
     executor_config.allow_control_db_user = false;
     let executor = Store::connect(executor_config).await?;
 
+    let sealed_request = job
+        .request_enc
+        .as_deref()
+        .ok_or_else(|| anyhow::anyhow!("tenant provisioning job has no encrypted request"))?;
+    let request_json = open_any(keys, sealed_request)
+        .context("tenant provisioning request could not be opened")?;
+    let request: TenantProvisionRequest = serde_json::from_slice(&request_json)
+        .context("tenant provisioning request is malformed")?;
+
     executor.prepare_tenant_database(&tenant).await?;
     let app_user = std::env::var("MONACA_APP_DB_USER").unwrap_or_else(|_| "monaca_app".into());
     let app_password = app_password()?;
@@ -138,6 +147,78 @@ async fn execute_job(
     // `provision_org` may have created the app-role membership after the first grant pass.
     executor
         .provision_app_role_for_tenant(&tenant, &app_user, &app_password)
+        .await?;
+
+    let password_phc = hash_password(request.admin_password.clone(), Argon2Params::from_env())
+        .await
+        .context("hashing tenant administrator password")?;
+    let account = match executor
+        .account_by_email(&tenant, &request.admin_email)
+        .await?
+    {
+        Some((account, _)) => account,
+        None => {
+            executor
+                .create_account(
+                    &tenant,
+                    AccountId::new(),
+                    &request.admin_email,
+                    "Tenant Admin",
+                    Some(&password_phc),
+                    true,
+                    None,
+                    None,
+                    None,
+                )
+                .await?
+        }
+    };
+    let org = executor.org_by_slug(&tenant, "acme").await?;
+    let mut org_tx = executor.begin_org(&org.ctx(&tenant)).await?;
+    executor
+        .org_member_add(&mut *org_tx, account.account_id(), "owner")
+        .await?;
+    org_tx.commit().await?;
+
+    let admin_phc = hash_password(
+        request.admin_client_secret.clone(),
+        Argon2Params::from_env(),
+    )
+    .await
+    .context("hashing tenant administrator client secret")?;
+    executor
+        .create_client(
+            &tenant,
+            &request.admin_client_id,
+            "Tenant Automation",
+            "confidential",
+            Some(&admin_phc),
+            "client_secret_basic",
+            None,
+            &["monaca:admin".to_owned()],
+            &["client_credentials".to_owned()],
+            &[],
+            &[],
+        )
+        .await?;
+    executor
+        .create_client(
+            &tenant,
+            &request.login_client_id,
+            "Tenant Login",
+            "public",
+            None,
+            "none",
+            None,
+            &[
+                "openid".to_owned(),
+                "profile".to_owned(),
+                "email".to_owned(),
+            ],
+            &["authorization_code".to_owned(), "refresh_token".to_owned()],
+            std::slice::from_ref(&request.login_redirect_uri),
+            &[],
+        )
         .await?;
     info!(tenant_id = %tenant.id, org_id = %org.id, attempts = job.attempts, "tenant schema and default org ready");
     coordinator

@@ -56,7 +56,7 @@ pub use mcp::{
 };
 pub use migrate::{MigrationReport, apply_control, apply_tenant};
 pub use module_migrations::{ModuleMigrationReport, ModuleScope, apply_module_migrations};
-pub use provision::{OrgRow, ProvisionJobRow, TenantRow};
+pub use provision::{OrgRow, ProvisionJobRow, TenantProvisionRequest, TenantRow};
 pub use repo::{
     AccountLivenessRow, AccountPasswordStateRow, AccountRow, AgentKeyRow, AgentRow, ApiKeyRow,
     ApiKeySecretRow, ApiResourceRow, AuditFilter, AuditRow, AuthCodeRow, AuthorizedAppRow,
@@ -533,7 +533,7 @@ impl Store {
         tenant_id: uuid::Uuid,
     ) -> Result<Option<ProvisionJobRow>, StoreError> {
         Ok(sqlx::query_as::<_, ProvisionJobRow>(
-            "SELECT id, tenant_id, cluster_id, kind, status, attempts, last_error
+            "SELECT id, tenant_id, cluster_id, kind, status, attempts, last_error, request_enc
              FROM provision_jobs WHERE tenant_id=$1 AND kind='tenant.create'
              ORDER BY created_at DESC LIMIT 1",
         )
@@ -560,6 +560,14 @@ impl Store {
     /// The configuration this store was built with.
     pub fn config(&self) -> &StoreConfig {
         &self.config
+    }
+
+    /// The active platform KEK used to seal control-plane provisioning payloads.
+    pub fn platform_kek(&self) -> Result<[u8; 32], StoreError> {
+        self.platform_keys
+            .as_ref()
+            .and_then(|keys| keys.first().copied())
+            .ok_or(StoreError::ClusterDsnKeyUnavailable)
     }
 
     /// The pool for one tenant database, created on first use and cached.

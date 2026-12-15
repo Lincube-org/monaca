@@ -83,6 +83,11 @@ const CONTROL: &[(i64, &str, &str)] = &[
         "module capability replay functions with clock skew tolerance (§9)",
         include_str!("../migrations/control_10.sql"),
     ),
+    (
+        11,
+        "encrypted tenant provisioning requests",
+        include_str!("../migrations/control_11.sql"),
+    ),
 ];
 
 /// The tenant set (§5.6). Applied to each tenant database after `CREATE DATABASE`.
@@ -803,11 +808,11 @@ mod tests {
     }
 
     #[test]
-    fn control_migrations_are_sequential_through_ten() {
+    fn control_migrations_are_sequential_through_eleven() {
         for (idx, (version, _, _)) in CONTROL.iter().enumerate() {
             assert_eq!(*version, (idx + 1) as i64);
         }
-        assert_eq!(CONTROL.last().map(|migration| migration.0), Some(10));
+        assert_eq!(CONTROL.last().map(|migration| migration.0), Some(11));
         assert!(CONTROL[5].2.contains("auth_ip_rate_buckets"));
         assert!(
             CONTROL[5]
@@ -825,6 +830,7 @@ mod tests {
         assert!(CONTROL[8].2.contains("FORCE ROW LEVEL SECURITY"));
         assert!(CONTROL[8].2.contains("expires_at <= now()"));
         assert!(CONTROL[9].2.contains("claim_module_capability"));
+        assert!(CONTROL[10].2.contains("request_enc"));
     }
 
     #[test]

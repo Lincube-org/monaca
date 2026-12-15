@@ -11,6 +11,8 @@
 use std::sync::Arc;
 
 use monaca_audit::{AuditActor, AuditActorType, AuditDecision, AuditEvent, AuditSubject};
+use monaca_crypto::{KeyProvider, seal};
+use monaca_oidc::is_absolute_http_url;
 use monaca_types::{EventId, TypedId};
 use serde_json::json;
 
@@ -84,8 +86,43 @@ async fn create(args: TenantCreateArgs) -> anyhow::Result<()> {
     }
 
     let cluster_id = store.cluster_id_by_name("local").await?;
+    for (name, value) in [
+        ("--admin-client-id", args.admin_client_id.as_str()),
+        ("--login-client-id", args.login_client_id.as_str()),
+    ] {
+        if !valid_client_id(value) {
+            anyhow::bail!(
+                "{name} must be 2-32 lowercase letters, digits or `-`, not starting or ending with `-`"
+            );
+        }
+    }
+    if args.admin_client_id != "monaca-admin" {
+        anyhow::bail!("--admin-client-id must be `monaca-admin`, the reserved automation client");
+    }
+    if args.login_redirect_uri.trim().is_empty() {
+        anyhow::bail!("--login-redirect-uri must not be empty");
+    }
+    if !is_absolute_http_url(args.login_redirect_uri.trim()) {
+        anyhow::bail!("--login-redirect-uri must be an absolute http(s) URL");
+    }
+    let request = monaca_store::TenantProvisionRequest {
+        admin_email: args.admin_email.clone(),
+        admin_password: args.admin_password.clone(),
+        admin_client_id: args.admin_client_id.clone(),
+        admin_client_secret: args.admin_client_secret.clone(),
+        login_client_id: args.login_client_id.clone(),
+        login_redirect_uri: args.login_redirect_uri.clone(),
+    };
+    let request_json = serde_json::to_vec(&request)?;
+    let request_enc = seal(state.keys.platform_kek(), &request_json)
+        .map_err(|err| anyhow::anyhow!("sealing tenant provisioning request: {err}"))?;
     let (tenant, job) = store
-        .enqueue_tenant_provisioning(&args.slug, &state.config.public_base_url, cluster_id)
+        .enqueue_tenant_provisioning(
+            &args.slug,
+            &state.config.public_base_url,
+            cluster_id,
+            &request_enc,
+        )
         .await?;
     println!(
         "{}",
@@ -109,6 +146,16 @@ async fn create(args: TenantCreateArgs) -> anyhow::Result<()> {
         }))?
     );
     Ok(())
+}
+
+fn valid_client_id(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    (2..=32).contains(&bytes.len())
+        && bytes
+            .iter()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || *byte == b'-')
+        && !value.starts_with('-')
+        && !value.ends_with('-')
 }
 
 /// Clear the owner override. There is deliberately no HTTP endpoint for this: a tenant
