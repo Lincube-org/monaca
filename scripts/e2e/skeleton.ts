@@ -4782,7 +4782,6 @@ async function scopeGrantFlow(
       headers,
       body: JSON.stringify({ account_id: accountId, role: "member" }),
     });
-
     // --- without a role the sign-in is refused before anything is minted -------------------------
     const deniedFlow = await begin("denied");
     if (deniedFlow === undefined) return fail("");
@@ -17034,6 +17033,20 @@ async function roleTierFlow(
       headers,
       body: JSON.stringify({ account_id: accountId, role: "member" }),
     });
+    const victimEmail = `tier-victim-${runId}@demo.localhost`;
+    const victimCreated = await call(`${base}/v1/accounts`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        email: victimEmail,
+        display_name: "Credential recovery target",
+        password: `Victim-${runId}-Password9!`,
+      }),
+    });
+    const victimId = (victimCreated.body as { id?: string })?.id;
+    if (victimCreated.status !== 201 || victimId === undefined) {
+      return fail(`POST /v1/accounts recovery target → ${victimCreated.status} ${text(victimCreated.body)}`);
+    }
 
     const signedIn = await consoleSignIn(
       base,
@@ -17082,6 +17095,21 @@ async function roleTierFlow(
       "write tier cannot create a role (privilege escalation is full-only)",
       (await createRole(token0, `escalate-${runId}`, ["monaca:admin"])).status === 403,
     ]);
+    checks.push([
+      "write tier cannot reset an account password",
+      (await call(`${base}/v1/accounts/${victimId}/password-reset`, {
+        method: "POST",
+        headers: managementHeaders(token0),
+        body: JSON.stringify({ password: `Reset-${runId}-Password9!` }),
+      })).status === 403,
+    ]);
+    checks.push([
+      "write tier cannot reset an account's MFA",
+      (await call(`${base}/v1/accounts/${victimId}/mfa`, {
+        method: "DELETE",
+        headers: managementHeaders(token0),
+      })).status === 403,
+    ]);
 
     // --- full tier ------------------------------------------------------------------------------
     checks.push([
@@ -17113,6 +17141,22 @@ async function roleTierFlow(
     checks.push([
       "issuance keeps monaca:admin for an account whose role grants it",
       Array.isArray(scope1) && scope1.map(String).includes("monaca:admin"),
+    ]);
+    const recoveryPassword = `Recovered-${runId}-Password9!`;
+    checks.push([
+      "full tier can reset an account password",
+      (await call(`${base}/v1/accounts/${victimId}/password-reset`, {
+        method: "POST",
+        headers: managementHeaders(token1),
+        body: JSON.stringify({ password: recoveryPassword }),
+      })).status === 200,
+    ]);
+    checks.push([
+      "full tier can reset an account's MFA",
+      (await call(`${base}/v1/accounts/${victimId}/mfa`, {
+        method: "DELETE",
+        headers: managementHeaders(token1),
+      })).status === 204,
     ]);
 
     const tempRole = await createRole(token1, `temp-${runId}`, []);

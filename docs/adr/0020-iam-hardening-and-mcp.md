@@ -38,7 +38,9 @@ interaction that did not authenticate the password cannot change one.
 `POST /v1/accounts/{id}/password-reset` is the administrative counterpart: it rotates with no history
 (the reset is not "the user chose this"), sets `password_must_change`, revokes sessions and refresh
 tokens, and appends `account.password_reset`. It is full-tier administrator surface — a `Me` key that
-can reset any account's password is a full-tier key wearing a smaller name.
+can reset any account's password is a full-tier key wearing a smaller name. The matching
+`DELETE /v1/accounts/{id}/mfa` recovery operation also requires full tier: a write-tier operator must
+not clear another administrator's second factor and then use a known or reset password.
 
 *Trade-off*: a reused password is rejected with `MONACA_WEAK_PASSWORD`, which is distinguishable from
 "too short". That is deliberate. The user is authenticated, the history is theirs, and an unusable

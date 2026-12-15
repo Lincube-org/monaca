@@ -3330,4 +3330,127 @@ export const tests: TestCase[] = [
       }
     },
   },
+  {
+    id: "T3-AP-28",
+    name: "F06: Write-tier account cannot reset another account's password or MFA",
+    featureId: "F06",
+    reqId: "R2-03",
+    milestone: "M2",
+    tier: 3,
+    kind: "negative",
+    async run(ctx: TestContext) {
+      const adminToken = await ctx.fixtures.getAdminToken(ctx.http);
+      const operator = await createTempAccount(ctx, adminToken, "ap28-operator");
+      const fullAdmin = await createTempAccount(ctx, adminToken, "ap28-full");
+      const victim = await createTempAccount(ctx, adminToken, "ap28-victim");
+      const client = await createTempClient(ctx, adminToken, "ap28-recovery", {
+        scopes: ["openid", "profile", "email"],
+      });
+      const writeRoleName = ctx.fixtures.prefix("ap28-write");
+      const fullRoleName = ctx.fixtures.prefix("ap28-full");
+      let writeRoleId: string | undefined;
+      let fullRoleId: string | undefined;
+
+      try {
+        for (const account of [operator, fullAdmin, victim]) {
+          const member = await ctx.http.postJson(
+            `/v1/orgs/${ctx.org}/members`,
+            { account_id: account.id, role: "member" },
+            { useJar: false, headers: { authorization: `Bearer ${adminToken}` } },
+          );
+          ctx.assert.equal(member.status, 201, `add account to default org failed: ${member.text}`);
+        }
+
+        const writeRole = await ctx.http.postJson(
+          "/v1/roles",
+          { name: writeRoleName, permissions: ["management:read", "management:write"] },
+          { useJar: false, headers: { authorization: `Bearer ${adminToken}` } },
+        );
+        ctx.assert.equal(writeRole.status, 201, `create write role failed: ${writeRole.text}`);
+        writeRoleId = asStr(asRecord(writeRole.json, ctx, "write role").id, ctx, "write role id");
+
+        const fullRole = await ctx.http.postJson(
+          "/v1/roles",
+          { name: fullRoleName, permissions: ["monaca:admin"] },
+          { useJar: false, headers: { authorization: `Bearer ${adminToken}` } },
+        );
+        ctx.assert.equal(fullRole.status, 201, `create full role failed: ${fullRole.text}`);
+        fullRoleId = asStr(asRecord(fullRole.json, ctx, "full role").id, ctx, "full role id");
+
+        for (const [account, roleId] of [
+          [operator, writeRoleId],
+          [fullAdmin, fullRoleId],
+        ] as const) {
+          const assigned = await ctx.http.postJson(
+            `/v1/accounts/${encodeURIComponent(account.id)}/roles/${encodeURIComponent(roleId)}`,
+            {},
+            { useJar: false, headers: { authorization: `Bearer ${adminToken}` } },
+          );
+          ctx.assert.equal(assigned.status, 204, `assign role failed: ${assigned.text}`);
+        }
+
+        const operatorTokens = await performAuthCodeFlow(ctx, new HttpClient(ctx.baseUrl), {
+          clientId: client.clientId,
+          clientSecret: client.clientSecret,
+          redirectUri: client.redirectUri,
+          email: operator.email,
+          password: operator.password,
+          scope: "openid profile email",
+          resource: `${ctx.baseUrl}/v1`,
+        });
+        const fullTokens = await performAuthCodeFlow(ctx, new HttpClient(ctx.baseUrl), {
+          clientId: client.clientId,
+          clientSecret: client.clientSecret,
+          redirectUri: client.redirectUri,
+          email: fullAdmin.email,
+          password: fullAdmin.password,
+          scope: "openid profile email",
+          resource: `${ctx.baseUrl}/v1`,
+        });
+
+        const resetPassword = `Reset!${crypto.randomUUID().slice(0, 10)}Aa9`;
+        const deniedPassword = await ctx.http.postJson(
+          `/v1/accounts/${encodeURIComponent(victim.id)}/password-reset`,
+          { password: resetPassword },
+          { useJar: false, headers: { authorization: `Bearer ${operatorTokens.accessToken}` } },
+        );
+        ctx.assert.problem(deniedPassword, 403, "MONACA_INSUFFICIENT_SCOPE");
+
+        const deniedMfa = await ctx.http.delete(`/v1/accounts/${encodeURIComponent(victim.id)}/mfa`, {
+          useJar: false,
+          headers: { authorization: `Bearer ${operatorTokens.accessToken}` },
+        });
+        ctx.assert.problem(deniedMfa, 403, "MONACA_INSUFFICIENT_SCOPE");
+
+        const allowedPassword = await ctx.http.postJson(
+          `/v1/accounts/${encodeURIComponent(victim.id)}/password-reset`,
+          { password: resetPassword },
+          { useJar: false, headers: { authorization: `Bearer ${fullTokens.accessToken}` } },
+        );
+        ctx.assert.equal(allowedPassword.status, 200, `full account cannot reset password: ${allowedPassword.text}`);
+        const allowedMfa = await ctx.http.delete(`/v1/accounts/${encodeURIComponent(victim.id)}/mfa`, {
+          useJar: false,
+          headers: { authorization: `Bearer ${fullTokens.accessToken}` },
+        });
+        ctx.assert.equal(allowedMfa.status, 204, `full account cannot reset MFA: ${allowedMfa.text}`);
+      } finally {
+        if (fullRoleId) {
+          await ctx.http.delete(`/v1/roles/${encodeURIComponent(fullRoleId)}`, {
+            useJar: false,
+            headers: { authorization: `Bearer ${adminToken}` },
+          });
+        }
+        if (writeRoleId) {
+          await ctx.http.delete(`/v1/roles/${encodeURIComponent(writeRoleId)}`, {
+            useJar: false,
+            headers: { authorization: `Bearer ${adminToken}` },
+          });
+        }
+        await client.remove();
+        await operator.remove();
+        await fullAdmin.remove();
+        await victim.remove();
+      }
+    },
+  },
 ];
