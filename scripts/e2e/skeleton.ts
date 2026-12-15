@@ -985,6 +985,36 @@ async function tokenCall(
   });
 }
 
+/** Wait for an asynchronously provisioned tenant's admin client to become usable. */
+async function tenantManagementToken(
+  base: string,
+  slug: string,
+  secret: string,
+  timeoutMs = 30_000,
+): Promise<HttpResult> {
+  let result = await call(`${base}/t/${slug}/oauth2/token`, {
+    method: "POST",
+    headers: {
+      "content-type": "application/x-www-form-urlencoded",
+      authorization: `Basic ${btoa(`monaca-admin:${secret}`)}`,
+    },
+    body: "grant_type=client_credentials&scope=monaca:admin",
+  });
+  const deadline = performance.now() + timeoutMs;
+  while (result.status !== 200 && performance.now() < deadline) {
+    await Bun.sleep(250);
+    result = await call(`${base}/t/${slug}/oauth2/token`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/x-www-form-urlencoded",
+        authorization: `Basic ${btoa(`monaca-admin:${secret}`)}`,
+      },
+      body: "grant_type=client_credentials&scope=monaca:admin",
+    });
+  }
+  return result;
+}
+
 function managementHeaders(accessToken: string): Record<string, string> {
   return { authorization: `Bearer ${accessToken}`, "content-type": "application/json" };
 }
@@ -13407,6 +13437,14 @@ async function consentSemanticsFlow(
 
   const interactionOf = (response: HttpResult): string | null =>
     new URL(response.headers.get("location") ?? "", base).searchParams.get("interaction");
+  const interactionCookieOf = (response: HttpResult): string | undefined =>
+    /^monaca_interaction=[^;]+/.exec(response.headers.get("set-cookie") ?? "")?.[0];
+  const flowCookie = (response: HttpResult, session?: string): string | undefined => {
+    const values = [interactionCookieOf(response), session].filter(
+      (value): value is string => value !== undefined && value !== "",
+    );
+    return values.length > 0 ? values.join("; ") : undefined;
+  };
   const codeOf = (response: HttpResult): string | null => {
     const redirect =
       response.headers.get("location") ??
@@ -13432,10 +13470,14 @@ async function consentSemanticsFlow(
     iid: string,
     remember: boolean,
     allowedScopes?: string[],
+    cookie?: string,
   ): Promise<HttpResult> =>
     call(`${base}/t/${TENANT}/interaction/${encodeURIComponent(iid)}/consent`, {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: {
+        "content-type": "application/json",
+        ...(cookie === undefined ? {} : { cookie }),
+      },
       body: JSON.stringify(
         allowedScopes === undefined
           ? { decision: "allow", remember }
@@ -13528,13 +13570,20 @@ async function consentSemanticsFlow(
       ? undefined
       : await call(`${base}/t/${TENANT}/interaction/${encodeURIComponent(firstIid)}/sign-in`, {
           method: "POST",
-          headers: { "content-type": "application/json" },
+          headers: {
+            "content-type": "application/json",
+            ...(interactionCookieOf(opened) === undefined
+              ? {}
+              : { cookie: interactionCookieOf(opened) }),
+          },
           body: JSON.stringify({ identifier: email, password }),
         });
     const sessionCookie = /monaca_session=([0-9a-f-]{36})/.exec(
       signedIn?.headers.get("set-cookie") ?? "",
     )?.[1];
-    const firstConsent = firstIid === null ? undefined : await consent(firstIid, true);
+    const firstConsent = firstIid === null
+      ? undefined
+      : await consent(firstIid, true, undefined, flowCookie(opened, `monaca_session=${sessionCookie}`));
     const firstCode = firstConsent === undefined ? null : codeOf(firstConsent);
     checks.push([
       "the first approval needs a screen and needs no offline access",
@@ -13547,7 +13596,7 @@ async function consentSemanticsFlow(
         `first flow: authorize=${opened.status}, iid=${firstIid}, signin=${signedIn?.status} ${text(signedIn?.body)}, cookie=${sessionCookie}, consent=${firstConsent?.status} ${text(firstConsent?.body)}`,
       );
     }
-    const cookie = `monaca_session=${sessionCookie}`;
+    const cookie = flowCookie(opened, `monaca_session=${sessionCookie}`)!;
     const firstToken = await tokenCall(base, {
       grant_type: "authorization_code",
       code: firstCode,
@@ -13589,9 +13638,11 @@ async function consentSemanticsFlow(
     const offlineDetails = offlineIid === null
       ? undefined
       : await call(`${base}/t/${TENANT}/interaction/${encodeURIComponent(offlineIid)}`, {
-          headers: { cookie },
+        headers: { cookie: flowCookie(offlineOpened, cookie)! },
         });
-    const offlineConsent = offlineIid === null ? undefined : await consent(offlineIid, true);
+    const offlineConsent = offlineIid === null
+      ? undefined
+      : await consent(offlineIid, true, undefined, flowCookie(offlineOpened, cookie));
     const offlineCode = offlineConsent === undefined ? null : codeOf(offlineConsent);
     checks.push([
       "the offline_access screen names only the new scope and grants a refresh token",
@@ -13633,9 +13684,11 @@ async function consentSemanticsFlow(
     const incrementalDetails = incrementalIid === null
       ? undefined
       : await call(`${base}/t/${TENANT}/interaction/${encodeURIComponent(incrementalIid)}`, {
-          headers: { cookie },
+        headers: { cookie: flowCookie(incrementalOpened, cookie)! },
         });
-    const incrementalConsent = incrementalIid === null ? undefined : await consent(incrementalIid, true);
+    const incrementalConsent = incrementalIid === null
+      ? undefined
+      : await consent(incrementalIid, true, undefined, flowCookie(incrementalOpened, cookie));
     checks.push([
       "the incremental screen carries only the newly requested scope",
       incrementalOpened.status === 302 && incrementalIid !== null &&
@@ -13662,7 +13715,12 @@ async function consentSemanticsFlow(
     const partialIid = interactionOf(partialOpened);
     const partialConsent = partialIid === null
       ? undefined
-      : await consent(partialIid, true, ["openid", "profile"]);
+      : await consent(
+          partialIid,
+          true,
+          ["openid", "profile"],
+          flowCookie(partialOpened, cookie),
+        );
     const partialCode = partialConsent === undefined ? null : codeOf(partialConsent);
     checks.push([
       "a partial approval issues a code for the approved subset only",
@@ -13702,7 +13760,12 @@ async function consentSemanticsFlow(
       ? undefined
       : await call(`${base}/t/${TENANT}/interaction/${encodeURIComponent(freshIid)}/sign-in`, {
           method: "POST",
-          headers: { "content-type": "application/json" },
+          headers: {
+            "content-type": "application/json",
+            ...(interactionCookieOf(freshOpened) === undefined
+              ? {}
+              : { cookie: interactionCookieOf(freshOpened) }),
+          },
           body: JSON.stringify({ identifier: email, password }),
         });
     const freshSession = /monaca_session=([0-9a-f-]{36})/.exec(
@@ -13712,7 +13775,7 @@ async function consentSemanticsFlow(
     const freshDetails = freshIid === null || freshCookie === undefined
       ? undefined
       : await call(`${base}/t/${TENANT}/interaction/${encodeURIComponent(freshIid)}`, {
-          headers: { cookie: freshCookie },
+        headers: { cookie: flowCookie(freshOpened, freshCookie)! },
         });
     checks.push([
       "a fresh sign-in exposes only the scopes the remembered approval does not cover",
@@ -13733,13 +13796,17 @@ async function consentSemanticsFlow(
       cookie,
     );
     const allDenyIid = interactionOf(allDenyOpened);
-    const allDeny = allDenyIid === null ? undefined : await consent(allDenyIid, true, []);
+    const allDeny = allDenyIid === null
+      ? undefined
+      : await consent(allDenyIid, true, [], flowCookie(allDenyOpened, cookie));
     checks.push([
       "refusing every scope answers access_denied and mints no code",
       allDenyOpened.status === 302 && allDenyIid !== null && allDeny?.status === 200 &&
         errorOf(allDeny) === "access_denied" && codeOf(allDeny) === null,
     ]);
-    const allDenyReplay = allDenyIid === null ? undefined : await consent(allDenyIid, true, []);
+    const allDenyReplay = allDenyIid === null
+      ? undefined
+      : await consent(allDenyIid, true, [], flowCookie(allDenyOpened, cookie));
     checks.push([
       "a refused interaction is consumed, so a replay cannot half-issue a code",
       allDenyReplay !== undefined && allDenyReplay.status >= 400 && codeOf(allDenyReplay) === null,
@@ -13755,7 +13822,7 @@ async function consentSemanticsFlow(
     const badSubsetIid = interactionOf(badSubsetOpened);
     const badSubset = badSubsetIid === null
       ? undefined
-      : await consent(badSubsetIid, true, ["email"]);
+      : await consent(badSubsetIid, true, ["email"], flowCookie(badSubsetOpened, cookie));
     checks.push([
       "an allowed scope outside the request is rejected",
       badSubsetOpened.status === 302 && badSubsetIid !== null && badSubset?.status === 400,
@@ -13764,7 +13831,9 @@ async function consentSemanticsFlow(
     // --- one-shot: approved once, listed, revocable, and never covers the next request ----------
     const oneOpened = await authorize(client2, "one", scopes, {}, cookie);
     const oneIid = interactionOf(oneOpened);
-    const oneConsent = oneIid === null ? undefined : await consent(oneIid, false);
+    const oneConsent = oneIid === null
+      ? undefined
+      : await consent(oneIid, false, undefined, flowCookie(oneOpened, cookie));
     const oneCode = oneConsent === undefined ? null : codeOf(oneConsent);
     checks.push([
       "a one-shot approval issues a code without remembering",
@@ -13789,7 +13858,9 @@ async function consentSemanticsFlow(
     // --- one client holding both a remembered and a one-shot approval ---------------------------
     const mixedOpened = await authorize(client1, "mixed", scopes, { prompt: "consent" }, cookie);
     const mixedIid = interactionOf(mixedOpened);
-    const mixedConsent = mixedIid === null ? undefined : await consent(mixedIid, false);
+    const mixedConsent = mixedIid === null
+      ? undefined
+      : await consent(mixedIid, false, undefined, flowCookie(mixedOpened, cookie));
     checks.push([
       "a forced screen records a one-shot approval beside the remembered one",
       mixedOpened.status === 302 && mixedIid !== null && mixedConsent?.status === 200 &&
@@ -17423,14 +17494,7 @@ async function samlFlow(base: string): Promise<StepResult> {
     ]);
     if (created.code !== 0) throw new Error(created.stderr || created.stdout);
 
-    const minted = await call(`${base}/t/${slug}/oauth2/token`, {
-      method: "POST",
-      headers: {
-        "content-type": "application/x-www-form-urlencoded",
-        authorization: `Basic ${btoa(`monaca-admin:${adminSecret}`)}`,
-      },
-      body: "grant_type=client_credentials&scope=monaca:admin",
-    });
+    const minted = await tenantManagementToken(base, slug, adminSecret);
     const token = (minted.body as { access_token?: string })?.access_token ?? "";
     if (minted.status !== 200 || token === "") throw new Error("no management token");
     const headers = { authorization: `Bearer ${token}`, "content-type": "application/json" };
@@ -17929,14 +17993,7 @@ async function domainFlow(base: string, adminToken: string, adminSecret: string)
     checks.push(["a tenant for the archived case is provisioned", created.code === 0]);
     if (created.code !== 0) throw new Error(created.stderr || created.stdout);
 
-    const archivedTokenResponse = await call(`${base}/t/${archivedSlug}/oauth2/token`, {
-      method: "POST",
-      headers: {
-        "content-type": "application/x-www-form-urlencoded",
-        authorization: `Basic ${btoa(`monaca-admin:${archivedSecret}`)}`,
-      },
-      body: "grant_type=client_credentials&scope=monaca:admin",
-    });
+    const archivedTokenResponse = await tenantManagementToken(base, archivedSlug, archivedSecret);
     const archivedToken = (archivedTokenResponse.body as { access_token?: string }).access_token ?? "";
     if (archivedTokenResponse.status !== 200 || archivedToken === "") {
       throw new Error("the archived-case tenant has no management token");
@@ -18134,14 +18191,7 @@ async function sloFlow(base: string): Promise<StepResult> {
     checks.push(["a SLO test tenant is provisioned", created.code === 0]);
     if (created.code !== 0) throw new Error(created.stderr || created.stdout);
 
-    const minted = await call(`${base}/t/${slug}/oauth2/token`, {
-      method: "POST",
-      headers: {
-        "content-type": "application/x-www-form-urlencoded",
-        authorization: `Basic ${btoa(`monaca-admin:${adminSecret}`)}`,
-      },
-      body: "grant_type=client_credentials&scope=monaca:admin",
-    });
+    const minted = await tenantManagementToken(base, slug, adminSecret);
     const token = (minted.body as { access_token?: string })?.access_token ?? "";
     if (minted.status !== 200 || token === "") throw new Error("no management token");
     const headers = { authorization: `Bearer ${token}`, "content-type": "application/json" };

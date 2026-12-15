@@ -412,7 +412,7 @@ jobs:
       # The full acceptance walk intentionally drives hundreds of interaction requests before
       # its dedicated per-IP step. Keep that step meaningful while preventing earlier scenarios
       # from exhausting the shared bucket and cascading into unrelated failures.
-      MONACA_IP_RATE_LIMIT_PER_MINUTE: "2000"
+      MONACA_IP_RATE_LIMIT_PER_MINUTE: "10000"
       MONACA_E2E_BASE_URL: http://127.0.0.1:8081
       # Acceptance step 52 starts a local siteverify mock on this port. The server accepts the
       # override only in dev/CI; a production process always calls the provider's real endpoint.
@@ -427,6 +427,7 @@ jobs:
       MONACA_SMS_CODE_TTL_SECS: "15"
       MONACA_SMS_RESEND_SECS: "3"
       MONACA_SMS_CAPTURE_PORT: "38300"
+      MONACA_MAILER_POLL_SECS: "1"
       # Step 79 starts the local DNS TXT mock on this port and points custom-domain verification
       # at it; a production process always uses the system resolver. The one-second refresh makes
       # the archived-tenant propagation check quick without sleeping for the default.
@@ -630,6 +631,20 @@ jobs:
           tail -n 200 .monaca/server.log
           exit 1
 
+      # Delivery is a separate runtime process in production. Start the same least-privilege
+      # worker in acceptance so HTTP and SMTP connector checks exercise the real outbox path rather
+      # than only proving that rows were queued. The worker uses the app DSN for both its control
+      # directory and tenant pools, and therefore cannot open the owner connection used by the
+      # server's migrate/bootstrap commands.
+      - name: Start the delivery worker
+        run: |
+          env \
+            MONACA_CONTROL_DATABASE_URL="$MONACA_APP_DATABASE_URL" \
+            MONACA_ADMIN_DATABASE_URL="$MONACA_APP_DATABASE_URL" \
+            MONACA_DELIVERY_WORKER_ENABLED=1 \
+            .monaca/bin/monaca-server delivery-worker > .monaca/delivery-worker.log 2>&1 &
+          echo $! > .monaca/delivery-worker.pid
+
       - name: Stage 1 — bun run e2e:skeleton
         run: |
           # This used to warn-and-skip while the suite was being written. It exists now, is tracked in
@@ -787,9 +802,12 @@ jobs:
         if: always()
         run: |
           if [ -f .monaca/server.pid ]; then kill "$(cat .monaca/server.pid)" 2>/dev/null || true; fi
+          if [ -f .monaca/delivery-worker.pid ]; then kill "$(cat .monaca/delivery-worker.pid)" 2>/dev/null || true; fi
           if [ -f .monaca/provisioner.pid ]; then kill "$(cat .monaca/provisioner.pid)" 2>/dev/null || true; fi
           echo "--- server log (tail) ---"
           tail -n 200 .monaca/server.log 2>/dev/null || true
+          echo "--- delivery worker log (tail) ---"
+          tail -n 200 .monaca/delivery-worker.log 2>/dev/null || true
           echo "--- provisioner log (tail) ---"
           tail -n 200 .monaca/provisioner.log 2>/dev/null || true
 
@@ -818,6 +836,8 @@ jobs:
           path: |
             .monaca/reports/
             .monaca/server.log
+            .monaca/delivery-worker.log
+            .monaca/provisioner.log
           if-no-files-found: warn
           overwrite: true
           retention-days: 14

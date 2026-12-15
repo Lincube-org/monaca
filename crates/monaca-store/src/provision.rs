@@ -449,6 +449,15 @@ impl Store {
                 quote_ident(&control_database)
             ),
             format!("GRANT USAGE ON SCHEMA public TO {role}"),
+            // The delivery worker and request-path tenant-pool resolver need only the tenant
+            // directory and the encrypted app DSN. Keep the platform and admin DSNs out of this
+            // role's view while allowing a worker configured with the app DSN to enumerate its
+            // delivery work and open the cluster's app database.
+            format!(
+                "GRANT SELECT (id, slug, short, cluster_id, db_name, issuer, state) \
+                 ON public.tenants TO {role}"
+            ),
+            format!("GRANT SELECT (id, app_dsn_enc) ON public.clusters TO {role}"),
             format!(
                 "GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.auth_ip_rate_buckets TO {role}"
             ),
