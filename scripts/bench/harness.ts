@@ -215,7 +215,7 @@ export async function startServer(
   });
   const reader = (async (): Promise<void> => {
     for await (const chunk of proc.stderr) {
-      const text = String(chunk);
+      const text = new TextDecoder().decode(chunk);
       log.push(text);
       while (log.join("").length > 8_000) log.shift();
     }

@@ -285,7 +285,7 @@ async function main(): Promise<number> {
   const tenantSql = new Bun.SQL(withDatabase(ADMIN_URL, dbName), { max: 2 });
 
   const ports = Array.from({ length: INSTANCES }, (_, i) => 8083 + i);
-  const servers = await Promise.all(
+  let servers = await Promise.all(
     ports.map((port, i) => startServer(SERVER_BIN, `http://127.0.0.1:${port}`, instanceEnv(i, port, "mnode"))),
   );
   console.log(
@@ -385,61 +385,44 @@ async function main(): Promise<number> {
   if (patchedLimits.status !== 200) {
     throw new Error(`rate-limit PATCH answered ${patchedLimits.status}: ${patchedLimits.body.slice(0, 200)}`);
   }
-  const burst = await Promise.all(
-    Array.from({ length: INSTANCES * limit }, (_, i) =>
-      request(`${servers[i % servers.length]!.base}/t/${TENANT}/oauth2/token`, {
-        method: "POST",
-        headers: {
-          "content-type": "application/x-www-form-urlencoded",
-          authorization: `Basic ${btoa(`${rateClient}:${clientSecret}`)}`,
-        },
-        body: new URLSearchParams({ grant_type: "client_credentials", scope: "openid" }).toString(),
-      }),
-    ),
-  );
-  const immediatePassed = burst.filter((result) => result.status === 200).length;
-  console.log(
-    `  immediate burst after PATCH: passed=${immediatePassed}/${INSTANCES * limit} ` +
-      `(the 5 s configuration cache is per instance; only the writer invalidates its own copy)`,
-  );
-
-  // Re-apply the same limit: the write resets the shared counters, and one request per instance
-  // loads the new configuration into that instance's cache. The burst below is therefore testing
-  // the shared counter, not the documented configuration-cache delay.
-  const reapplied = await dispatch("/v1/rate-limits", {
-    method: "PATCH",
-    headers: managementHeaders(token),
-    body: JSON.stringify({
-      items: [{ endpoint: "token", client_id: rateClient, limit, window_secs: 60 }],
-    }),
-  });
-  if (reapplied.status !== 200) throw new Error(`rate-limit re-apply answered ${reapplied.status}`);
-  // The configuration is cached per process for 5 s; wait it out before priming so every
-  // instance actually reloads the new row instead of reusing its pre-write cache entry.
+  // The configuration is cached per process for 5 s. Let every process reload the row written
+  // above before testing the shared counter.
   await Bun.sleep(5_500);
   await Promise.all(
     servers.map((server) =>
       request(`${server.base}/v1/accounts?limit=1`, { headers: managementHeaders(token) }),
     ),
   );
-  const primedBurst = await Promise.all(
-    Array.from({ length: INSTANCES * limit }, (_, i) =>
-      request(`${servers[i % servers.length]!.base}/t/${TENANT}/oauth2/token`, {
-        method: "POST",
-        headers: {
-          "content-type": "application/x-www-form-urlencoded",
-          authorization: `Basic ${btoa(`${rateClient}:${clientSecret}`)}`,
-        },
-        body: new URLSearchParams({ grant_type: "client_credentials", scope: "openid" }).toString(),
+  const primedBurst: HttpResult[] = [];
+  const requestsPerWave = Math.min(INSTANCES * POOL_SIZE, INSTANCES * 2);
+  for (let offset = 0; offset < INSTANCES * limit; offset += requestsPerWave) {
+    const waveSize = Math.min(requestsPerWave, INSTANCES * limit - offset);
+    const wave = await Promise.all(
+      Array.from({ length: waveSize }, (_, index) => {
+        const requestIndex = offset + index;
+        return request(`${servers[requestIndex % servers.length]!.base}/t/${TENANT}/oauth2/token`, {
+          method: "POST",
+          headers: {
+            "content-type": "application/x-www-form-urlencoded",
+            authorization: `Basic ${btoa(`${rateClient}:${clientSecret}`)}`,
+          },
+          body: new URLSearchParams({ grant_type: "client_credentials", scope: "openid" }).toString(),
+        });
       }),
-    ),
-  );
+    );
+    primedBurst.push(...wave);
+  }
   const passed = primedBurst.filter((result) => result.status === 200).length;
   const throttled = primedBurst.filter((result) => result.status === 429).length;
+  const statusCounts = primedBurst.reduce<Record<string, number>>((counts, result) => {
+    const status = String(result.status);
+    counts[status] = (counts[status] ?? 0) + 1;
+    return counts;
+  }, {});
   check(
     "the shared limit passes exactly the configured number after every instance loads it",
     passed === limit && throttled === INSTANCES * limit - limit,
-    `requests=${primedBurst.length} passed=${passed} 429=${throttled}`,
+    `requests=${primedBurst.length} passed=${passed} 429=${throttled} statuses=${JSON.stringify(statusCounts)}`,
   );
   const retryAfter = primedBurst
     .filter((result) => result.status === 429)
@@ -488,6 +471,7 @@ async function main(): Promise<number> {
       headers: { authorization: `Bearer ${benchSession.access}` },
     }),
   });
+  await Promise.all(servers.map((server) => server.stop()));
   const single = await startServer(SERVER_BIN, "http://127.0.0.1:8089", instanceEnv(0, 8089, "mnode-single"));
   console.log(`  single instance: ${single.base} pid=${single.pid}`);
   try {
@@ -526,6 +510,11 @@ async function main(): Promise<number> {
   } finally {
     await single.stop();
   }
+  servers = await Promise.all(
+    ports.map((port, index) =>
+      startServer(SERVER_BIN, `http://127.0.0.1:${port}`, instanceEnv(index, port, "mnode")),
+    ),
+  );
   check("the benchmark account exists", typeof benchId === "string", benchId);
 
   // --- usage must equal the real rows, not a second estimate --------------------------------
