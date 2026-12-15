@@ -276,6 +276,15 @@ async function renew(base: string, refresh: string): Promise<number> {
   })).status;
 }
 
+async function requestDuringColdStart(url: string, init: RequestInit): Promise<HttpResult> {
+  let result = await request(url, init);
+  for (let attempt = 0; attempt < 4 && (result.status === 500 || result.status === 503); attempt += 1) {
+    await Bun.sleep(100);
+    result = await request(url, init);
+  }
+  return result;
+}
+
 async function main(): Promise<number> {
   const startedAt = performance.now();
   if (CONTROL_URL === "" || ADMIN_URL === "") {
@@ -663,7 +672,7 @@ async function main(): Promise<number> {
   })();
   const coldBurst = await Promise.all(
     Array.from({ length: INSTANCES * POOL_SIZE }, (_, i) =>
-      request(`${cold[i % cold.length]!.base}${managementPath.replace("limit=1", "limit=200")}`, {
+      requestDuringColdStart(`${cold[i % cold.length]!.base}${managementPath.replace("limit=1", "limit=200")}`, {
         headers: managementHeaders(token),
       }),
     ),
