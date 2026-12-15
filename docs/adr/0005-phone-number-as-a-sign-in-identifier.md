@@ -41,11 +41,14 @@ mode that would touch every mail path, every invitation path and every admin lis
 The placeholder is not routable, which matters at exactly one place: organization admission. A
 non-member joins an org through a pending invitation naming their primary email, or through a
 registered email domain (§6.2 of the contract). Neither can reach `@phone.invalid`. The sign-in
-flow therefore accepts an **optional real address** alongside the number: when the caller supplies
-one it becomes the account's addressing key and the account behaves like any other; when it does
-not, the account is created with the placeholder and the operator must have the holder add an
-address before the account can join an org. Both outcomes are honest — the flow never invents an
-address the user did not give, and it never claims an unroutable account is invitable.
+flow therefore accepts an **optional real address** alongside the number. When the caller supplies
+one it becomes the account's addressing key but stays unverified until an email verification flow
+proves it. A phone-first account may join the tenant's default organization as a member, while an
+unverified address cannot satisfy an invitation or email-domain rule for another organization. When
+no address is supplied, the account is created with the placeholder and the operator must have the
+holder add an address before email-based organization admission. Both outcomes are honest — the
+flow never invents an address the user did not give, and it never treats a phone proof as proof of
+an email.
 
 ### 2. Normalisation is E.164, enforced at the boundary
 
