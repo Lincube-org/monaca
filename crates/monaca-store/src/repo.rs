@@ -5,6 +5,8 @@
 //! the search_path (§5.1). The dynamic `{schema}` fragments below are built only from rows the
 //! provisioner created and are validated before use.
 
+use std::collections::HashMap;
+
 use monaca_audit::{
     AuditActorType, AuditDecision, AuditEvent, AuditSubject, ChainFields, ChainHead, StoredEvent,
     VerifyReport, chain_hash, verify_chain,
@@ -5613,14 +5615,35 @@ impl Store {
     pub async fn org_members(
         &self,
         conn: &mut PgConnection,
-    ) -> Result<Vec<(Uuid, String, String)>, StoreError> {
+    ) -> Result<Vec<(Uuid, String)>, StoreError> {
         Ok(sqlx::query_as(
-            "SELECT m.account_id, a.primary_email, m.role
-             FROM members m JOIN tenant.accounts a ON a.id = m.account_id
-             ORDER BY m.created_at",
+            "SELECT account_id, role FROM members ORDER BY created_at",
         )
         .fetch_all(&mut *conn)
         .await?)
+    }
+
+    /// Read the contact addresses for an already-authorized set of organization members.
+    ///
+    /// Organization roles may inspect membership in their own schema, but they do not receive
+    /// direct access to the tenant-wide account table. Resolve addresses through the tenant pool
+    /// after the organization transaction has returned the member ids.
+    pub async fn account_emails(
+        &self,
+        tenant: &TenantRow,
+        account_ids: &[Uuid],
+    ) -> Result<HashMap<Uuid, String>, StoreError> {
+        if account_ids.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let pool = self.tenant_pool(&tenant.db_name).await?;
+        let rows: Vec<(Uuid, String)> = sqlx::query_as(
+            "SELECT id, primary_email FROM tenant.accounts WHERE id = ANY($1)",
+        )
+        .bind(account_ids)
+        .fetch_all(&pool)
+        .await?;
+        Ok(rows.into_iter().collect())
     }
 
     // ------------------------------------------------------------ organizations
@@ -8745,14 +8768,21 @@ impl Store {
         .fetch_one(&mut *tx)
         .await?;
 
-        sqlx::query(
-            "INSERT INTO tenant.agent_directory (agent_id, org_id) VALUES ($1,$2)
-             ON CONFLICT (agent_id) DO NOTHING",
-        )
-        .bind(agent_id.uuid())
-        .bind(org.org_id.uuid())
-        .execute(&mut *tx)
-        .await?;
+        if self.config.org_role_enforcement {
+            sqlx::query("SELECT tenant.register_org_agent($1)")
+                .bind(agent_id.uuid())
+                .execute(&mut *tx)
+                .await?;
+        } else {
+            sqlx::query(
+                "INSERT INTO tenant.agent_directory (agent_id, org_id) VALUES ($1,$2)
+                 ON CONFLICT (agent_id) DO NOTHING",
+            )
+            .bind(agent_id.uuid())
+            .bind(org.org_id.uuid())
+            .execute(&mut *tx)
+            .await?;
+        }
 
         tx.commit().await?;
         Ok(row)
@@ -8779,13 +8809,20 @@ impl Store {
         if affected > 0 && state == "disabled" {
             // Delegated tokens have a fixed five-minute maximum TTL. Publish the agent identity
             // itself so resource servers can reject every actor-chain token immediately.
-            sqlx::query(
-                "INSERT INTO tenant.revocation_log (kind, target, expires_at)
-                 VALUES ('agent', $1, now() + interval '300 seconds')",
-            )
-            .bind(id)
-            .execute(&mut *conn)
-            .await?;
+            if self.config.org_role_enforcement {
+                sqlx::query("SELECT tenant.publish_org_revocation('agent', $1)")
+                    .bind(id)
+                    .execute(&mut *conn)
+                    .await?;
+            } else {
+                sqlx::query(
+                    "INSERT INTO tenant.revocation_log (kind, target, expires_at)
+                     VALUES ('agent', $1, now() + interval '300 seconds')",
+                )
+                .bind(id)
+                .execute(&mut *conn)
+                .await?;
+            }
         }
         Ok(affected > 0)
     }
@@ -8994,13 +9031,20 @@ impl Store {
         // org schema, and `grants` lives there. An unqualified `revocation_log` would fall through
         // to `tenant` only because `tenant` is also on the path, which is a coincidence of the org
         // connection setup rather than a guarantee.
-        sqlx::query(
-            "INSERT INTO tenant.revocation_log (kind, target, expires_at)
-             VALUES ('grant', $1, now() + interval '300 seconds')",
-        )
-        .bind(grant_id.uuid())
-        .execute(&mut *conn)
-        .await?;
+        if self.config.org_role_enforcement {
+            sqlx::query("SELECT tenant.publish_org_revocation('grant', $1)")
+                .bind(grant_id.uuid())
+                .execute(&mut *conn)
+                .await?;
+        } else {
+            sqlx::query(
+                "INSERT INTO tenant.revocation_log (kind, target, expires_at)
+                 VALUES ('grant', $1, now() + interval '300 seconds')",
+            )
+            .bind(grant_id.uuid())
+            .execute(&mut *conn)
+            .await?;
+        }
         Ok(true)
     }
 

@@ -3307,11 +3307,21 @@ pub async fn list_members(
     let mut tx = state.store.begin_org(&ctx).await?;
     let members = state.store.org_members(&mut *tx).await?;
     tx.rollback().await?;
+    let account_ids = members
+        .iter()
+        .map(|(account_id, _)| *account_id)
+        .collect::<Vec<_>>();
+    let emails = state.store.account_emails(&tenant, &account_ids).await?;
 
     let items: Vec<Value> = members
         .into_iter()
-        .map(|(account_id, email, role)| {
-            json!({ "account_id": AccountId::from_uuid(account_id).to_typed_string(), "email": email, "role": role })
+        .filter_map(|(account_id, role)| {
+            let email = emails.get(&account_id)?;
+            Some(json!({
+                "account_id": AccountId::from_uuid(account_id).to_typed_string(),
+                "email": email,
+                "role": role,
+            }))
         })
         .collect();
     Ok(Json(json!({ "items": items, "next": null })))

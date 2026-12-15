@@ -105,7 +105,7 @@
 - **P2-7 全局 JWKS 互斥锁跨越 DNS + HTTP 抓取**【复核】— `state.rs:504-560`：`self.jwks_cache.lock().await` 一直持有到 10 秒抓取与 JSON 解析结束；`jwks_uri` 来自租户配置的 IdP 发现文档。一个租户的慢/黑洞 JWKS 端点会让所有租户的 Google/OIDC/工作负载登录排队；缓存 Map 无上限、无淘汰。
 - **P2-8 社交登录回调对每个垃圾请求写一条审计链并触发 webhook，无 IP 限流**【复核】— `social.rs:739-770` 五处 `audit_failed(... "state_invalid")` 在任何凭证检查之前执行；`social.rs`/`sso.rs`/`saml.rs` 均不调用 `enforce_ip_rate_limit`。
 - **P2-9 WeCom corpsecret / access_token 进入日志**【抽查】— `china_social.rs:326-338, 363-374, 412-424`：密钥放在查询串，失败时 `tracing::warn!(%err, ...)`；reqwest 的 `Error` Display 带完整 URL。同文件微信路径已用 `map_err(|_| ...)` 规避。`mcp_proxy.rs:457-462`、`mcp_connect.rs:446-452`、`hooks.rs:345` 把同类错误文本返回给调用方【抽查】。
-- **P2-10 组织角色对租户级身份表拥有完整 DML**【复核】— `provision.rs:812-822`：`GRANT SELECT, INSERT, UPDATE, DELETE ON tenant.accounts, tenant.account_identifiers, tenant.credentials, tenant.sessions TO <org role>`。威胁模型 §3.3 把每组织角色当作「漏写 `org_id` 过滤」的防线，但对这些表它不比 app 登录多任何限制。`ON ALL TABLES IN SCHEMA tenant`（`provision.rs:453-456`）还把 `_migrations`、`module_migrations` 账本一并授权【抽查】。
+- **P2-10 组织角色对租户级身份表拥有完整 DML**【复核，已修复于当前主线】— `provision.rs` 曾把 `tenant.accounts`、`account_identifiers`、`credentials`、`sessions` 的完整 DML 授予每个 org role，并经 `ON ALL TABLES IN SCHEMA tenant` 授权迁移账本。org roles 现在对这些身份表、`organizations`、`agent_directory`、`revocation_log` 及 `_migrations`、`module_migrations` 均无表权限；组织成员查询先在自己的 org schema 读取成员 ID，再由 tenant pool 读取这些成员的邮箱。安全定义函数会校验 agent 注册和吊销 target 属于当前 SET ROLE 对应的组织。
 - **P2-11 MCP 代理**【抽查】— (a) `mcp_proxy.rs:165-169`：`tools/call` 但 `jsonrpc != "2.0"` 的条目不进入授权/审计，原样转发（上游是否执行取决于其解析器，Python SDK 会默认补齐）；(b) `mcp_proxy.rs:439-452`：调用方的 `x-monaca-*`、`forwarded`、静态头名先被转发，代理自己的值以 append 方式追加；(c) `mcp_proxy.rs:416-423`：`{ *path }` 中的 `..` 可逃出配置的上游 base path，非 JSON-RPC 的方法/路径带凭证转发且不审计，响应 `bytes()` 全量缓冲无上限。
 - **P2-12 生产接受 `http://` 的租户外连端点**【抽查】— `authorize.rs:353-361`、`outbound.rs:96-98`：webhook、hook、MCP 上游、SSO `token_url`/`issuer`、邮件/短信连接器在生产可用明文 HTTP，承载验证码、client_secret、 bearer token。
 - **P2-13 账号合并在评估租户侧拒绝条件之前就逐组织提交**【抽查】— `account_merge.rs:48-82` 先对每个 org 提交 `merge_account_in_org`，之后 `merge_accounts`（`repo.rs:7768-7874`）才检查 `WouldEscalate`/`IdentifierCollision` 并返回 400。
@@ -164,15 +164,15 @@ Token/Authorize、Management、Federation、SCIM/Accounts、Store core、Store p
 ## 第二批（Perimeter、Crypto/Core）
 
 ### 安全 / 可用性
-- **P2-23 审计链用 IDENTITY 序列，任何一次 append 后回滚都会留下永久的 `seq_gap`**【复核】— `org.sql:72`、`tenant.sql:131`：`seq bigint GENERATED ALWAYS AS IDENTITY`；`repo.rs:9265-9301` 的 `audit_append` 不显式给 seq；`monaca-audit/src/verify.rs:136-150` 遇到 `seq != expected` 即报 `SeqGap`、`valid:false`。调用方事务在 append 之后回滚（提交失败、死锁、部署时进程被杀）就烧掉一个序列值，此后 `/v1/orgs/{org}/audit/verify` 与 `audit verify` 永远失败，且与删行无法区分。修复：`seq = head.seq + 1`（head 已 `FOR UPDATE`），去掉 `GENERATED ALWAYS`。
-- **P2-24 网关 JWKS 同步在任一租户停用后永久卡死**【复核】— `apps/gateway/src/jwks.ts:135-141`：对离开活跃列表的 issuer 调 `verifier.setKeys(issuer, {"keys":[]})`，而 `monaca-core/src/jwks.rs:122-127` 对空集合返回 `JwksInvalid` → 抛错 → `statuses.delete` 不执行 → 每个周期在同一处抛错，后续 `load(tenant)`、`setKnownIssuers`、`onTenantsChanged` 都不再运行。之后密钥轮换与新租户对 MCP 守卫一律验签失败，直到网关重启。修复：napi 提供 `removeKeys(issuer)`，并把清理循环包在单独的 try 里。
-- **P2-25 吊销流 poller 任务在客户端断开后泄漏**【复核】— `crates/monaca-server/src/revocations.rs:99-155`：`tokio::spawn` 的循环只在 `for row in &rows` 里的 `tx.send` 失败时退出；安静租户每次轮询 0 行，断开后任务永远每秒执行一次 `revocations_since`。错误分支 `let _ = tx.send(...)` 丢弃结果并 `continue`，读持续失败时同样永不退出。网关每次重连（`revocation-stream.ts` 遇 `event: error` 即抛出并退避重连）都会多泄漏一个。修复：每轮 `select!` 监听 `tx.closed()`；错误分支把发送失败当作退出。
-- **P2-26 生产拓扑下 per-IP 限流可能退化成全站共用一个桶**【抽查】— `config.rs:283-301`：生产环境 `MONACA_TRUSTED_PROXY_CIDRS` 为空只告警；`client_ip.rs:83-93` 此时把网关容器的地址当作每个客户端的地址 → `authorize`/`token`/`interaction`/`sms` 全站合计 600 次/分钟。`remote-deploy.sh` 与 `compose.dev.yml` 都没有要求该变量。另外租户级默认限额（600/分钟）等于单个 IP 的限额，一个 IP 就能锁死一个租户的登录。修复：非 loopback 绑定且可信代理列表为空时拒绝启动；租户级默认至少是 per-IP 的 20 倍。
-- **P2-27 `/v1/*` 与 `/readyz` 没有认证前的限流**【抽查】— `management.rs:290-340`：伪造的 bearer 在验签之前就触发 `tenant_by_id`（控制库）与 `jwks_signing_keys`（租户库，无密钥的租户还会顺带生成一把）；`routes.rs` 的 `management_routes` 没有限流层，nginx 也没有 `limit_req`。
-- **P2-28 CORS 中间件对每个带 `Origin` 的 `/t/*` 请求做两次不缓存的 DB 查询**【抽查】— `cors.rs:34-62`、`repo.rs:7157-7170`：`state.tenant()` + `tenant_cors_origins`（unnest 全部客户端的 origin），位于 host gate 与限流之前；一个 `OPTIONS` 预检即可触发。修复：按租户缓存 origin 集合（客户端写入时失效），并把 CORS 层放到 host gate 之内。
-- **P2-29 短信端点：按攻击者给的手机号建计数行且每次都入队一条计费短信**【抽查】— `sms.rs:53-115`：`POST /t/{tenant}/verification/sms` 无账号、无 interaction、无 captcha，只有 per-IP 层；每个新号码各插一行 `rate_limit_counters` 与 `verification_codes`（明文号码）并发一条真实短信。修复：加租户级日发送预算与租户级计数层。
-- **P2-30 自定义域名的 `pending`/`revoked` 记录永不过期，且阻塞其他租户**【抽查】— `domains.rs:326-350`、`store/src/domains.rs:135-150, 199-220`：`UNIQUE(host)` + 创建时不要求 DNS 证明 + 无每租户上限 → 任一租户可先把 `login.<别家>.com` 占为 pending，真正的所有者永远 409。修复：只有 `verified` 才保留名字，pending 几天后过期。
-- **P2-31 一次 DNS 解析错误会让全部自定义域名降级 24 小时**【抽查】— `domains.rs:717-748, 885-913`：`recheck_one` 把解析出错与记录不存在同等对待，直接把 `verified/active` 置为 `degraded`（停止服务）；下次自动复查在 `MONACA_DOMAIN_RECHECK_SECS`（默认 86400）之后。修复：解析错误跳过状态变更，并要求连续 N 次失败。
+- **P2-23 审计链用 IDENTITY 序列，任何一次 append 后回滚都会留下永久的 `seq_gap`**【复核，已修复于当前主线】— `org.sql`、`tenant.sql` 移除 identity 默认值，`audit_append` 在锁定链头后写入 `head.seq + 1`，回滚会同时回滚事件和链头。
+- **P2-24 网关 JWKS 同步在任一租户停用后永久卡死**【复核，已修复于当前主线】— 网关调用 N-API `removeKeys(issuer)` 清理密钥，清理失败会单独记录并继续处理其他 issuer。
+- **P2-25 吊销流 poller 任务在客户端断开后泄漏**【复核，已修复于当前主线】— poll、错误发送和间隔等待均监听 `tx.closed()`；发送失败立即结束任务。
+- **P2-26 生产拓扑下 per-IP 限流可能退化成全站共用一个桶**【抽查，已修复于当前主线】— 生产绑定非 loopback 且 `MONACA_TRUSTED_PROXY_CIDRS` 为空时拒绝启动，租户级认证默认限额至少为 per-IP 限额的 20 倍；部署脚本要求可信代理配置。
+- **P2-27 `/v1/*` 与 `/readyz` 没有认证前的限流**【抽查，已修复于当前主线】— router 外围在 management 认证和 readiness 数据库探测前按 client IP 限流，`/v1` 与 `/readyz` 使用独立桶。
+- **P2-28 CORS 中间件对每个带 `Origin` 的 `/t/*` 请求做两次不缓存的 DB 查询**【抽查，已修复于当前主线】— 租户 origin 集合按租户缓存并在 client 变更时失效，host gate 在 CORS 之前执行。
+- **P2-29 短信端点：按攻击者给的手机号建计数行且每次都入队一条计费短信**【抽查，已修复于当前主线】— 号码冷却之外，短信发送通过原子租户级日预算和 per-IP 层共同限制。
+- **P2-30 自定义域名的 `pending`/`revoked` 记录永不过期，且阻塞其他租户**【抽查，已修复于当前主线】— pending 认领 7 天、revoked 记录 30 天后可原子替换，后台清理过期记录。
+- **P2-31 一次 DNS 解析错误会让全部自定义域名降级 24 小时**【抽查，已修复于当前主线】— 临时解析错误不改变状态，连续 3 次权威 DNS 不匹配才降级 serving binding。
 - **P2-2 补充**：KEK 轮换漏列的后果还包括 `fail_open` hook 在密钥打不开时被无密钥调用（`hooks.rs:180-182` 对 `open_tenant_id(...).ok()` 后继续），属静默降级。`scripts/verify-kek-rotation.ts` 只覆盖最初的 7 列，CI 不会发现。
 
 ### P3（第二批）

@@ -15,6 +15,7 @@ Monaca serves multiple SaaS tenants, each containing multiple organizations. Ten
 2. **One schema and one PostgreSQL role per organization (`org_<oshort>`, `t<tshort>_o<oshort>`):**
    - Each organization receives its own schema `org_<oshort>` (members, agents, agent keys, grants, policies, org audit chain) and a dedicated PostgreSQL role `t<tshort>_o<oshort>` inside a single atomic DDL transaction.
    - Queries inside `Store::with_org_tx` / `Store::begin_org` execute `SET LOCAL search_path = <org_schema>` and `SET LOCAL ROLE <org_role>`, keeping org SQL unqualified.
+   - An org role cannot read tenant-wide account, identifier, credential, session, organization, revocation or migration-ledger tables. Organization member IDs are read under the org role, then email addresses are resolved through the tenant pool. Security-definer functions validate writes to the shared agent directory and revocation log against the organization selected by `SET LOCAL ROLE`.
 3. **`monaca_app` uses `WITH INHERIT FALSE` (`NOINHERIT`):**
    - The request-path database login `monaca_app` is granted membership in each `t<tshort>_o<oshort>` role, **but** is created with `NOINHERIT`. Without `NOINHERIT`, PostgreSQL grants the union of all org privileges immediately on connect.
    - Startup verification (`StoreConfig` + role check) ensures `monaca_app` cannot bypass `SET LOCAL ROLE`, and all new org/tenant migrations explicitly grant required privileges to `monaca_app` / org roles (`docs/contracts/m0.md §5.5`).

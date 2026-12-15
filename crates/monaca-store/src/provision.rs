@@ -792,14 +792,11 @@ impl Store {
                 format!("REVOKE ALL PRIVILEGES ON ALL TABLES IN SCHEMA tenant FROM {role}"),
                 format!("REVOKE ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA tenant FROM {role}"),
                 format!("GRANT USAGE ON SCHEMA tenant TO {role}"),
-                format!("GRANT SELECT (id, primary_email) ON tenant.accounts TO {role}"),
-                format!("GRANT SELECT ON tenant.organizations TO {role}"),
                 format!(
-                    "GRANT SELECT, INSERT, DELETE ON tenant.agent_directory TO {role}"
+                    "GRANT EXECUTE ON FUNCTION tenant.register_org_agent(uuid) TO {role}"
                 ),
-                format!("GRANT SELECT, INSERT ON tenant.revocation_log TO {role}"),
                 format!(
-                    "GRANT USAGE, SELECT ON SEQUENCE tenant.revocation_log_seq_seq TO {role}"
+                    "GRANT EXECUTE ON FUNCTION tenant.publish_org_revocation(text, uuid) TO {role}"
                 ),
             ] {
                 sqlx::query(q(statement)).execute(&pool).await?;
@@ -872,31 +869,11 @@ impl Store {
                 quote_ident(&role_name)
             ),
             format!(
-                "GRANT SELECT (id, primary_email) ON tenant.accounts TO {}",
+                "GRANT EXECUTE ON FUNCTION tenant.register_org_agent(uuid) TO {}",
                 quote_ident(&role_name)
             ),
             format!(
-                "GRANT SELECT ON tenant.organizations TO {}",
-                quote_ident(&role_name)
-            ),
-            format!(
-                "GRANT SELECT, INSERT, DELETE ON tenant.agent_directory TO {}",
-                quote_ident(&role_name)
-            ),
-            // The revocation log is written by `revoke_grant`, which runs inside an **org**
-            // transaction — `grants` lives in the org schema, so that is where the revoke happens.
-            // Publishing the revocation from elsewhere would mean the write and its publication
-            // are no longer one transaction, which is the property the whole design leans on.
-            //
-            // The sequence grant is separate because a `bigserial` INSERT needs `nextval`, and
-            // table rights do not imply sequence rights: omitting it surfaces as
-            // `permission denied for sequence revocation_log_seq_seq`.
-            format!(
-                "GRANT SELECT, INSERT ON tenant.revocation_log TO {}",
-                quote_ident(&role_name)
-            ),
-            format!(
-                "GRANT USAGE, SELECT ON SEQUENCE tenant.revocation_log_seq_seq TO {}",
+                "GRANT EXECUTE ON FUNCTION tenant.publish_org_revocation(text, uuid) TO {}",
                 quote_ident(&role_name)
             ),
             format!(

@@ -513,6 +513,113 @@ async fn setup_db_env(
 }
 
 #[tokio::test]
+async fn organization_roles_cannot_read_or_write_tenant_account_tables() {
+    use monaca_types::{AgentId, OrgId};
+
+    let Some((state, tenant, org, admin, _admin_token)) = setup_db_env("orgisolation").await
+    else {
+        return;
+    };
+
+    let mut tx = state
+        .store
+        .begin_org(&org.ctx(&tenant))
+        .await
+        .expect("organization transaction");
+    let has_sensitive_access: bool = sqlx::query_scalar(
+        "SELECT EXISTS (
+            SELECT 1
+              FROM unnest(ARRAY[
+                  'tenant.accounts',
+                  'tenant.account_identifiers',
+                  'tenant.credentials',
+                  'tenant.sessions',
+                  'tenant._migrations',
+                  'tenant.module_migrations',
+                  'tenant.organizations',
+                  'tenant.revocation_log'
+              ]::text[]) AS table_names(table_name)
+              CROSS JOIN unnest(ARRAY['SELECT', 'INSERT', 'UPDATE', 'DELETE']::text[])
+                  AS permission_names(privilege_name)
+             WHERE has_table_privilege(current_user, table_name, privilege)
+        )",
+    )
+    .fetch_one(&mut *tx)
+    .await
+    .expect("organization-role table privileges");
+    assert!(!has_sensitive_access);
+
+    let agent_directory_privileges: (bool, bool, bool, bool) = sqlx::query_as(
+        "SELECT has_table_privilege(current_user, 'tenant.agent_directory', 'SELECT'),
+                has_table_privilege(current_user, 'tenant.agent_directory', 'INSERT'),
+                has_table_privilege(current_user, 'tenant.agent_directory', 'UPDATE'),
+                has_table_privilege(current_user, 'tenant.agent_directory', 'DELETE')",
+    )
+    .fetch_one(&mut *tx)
+    .await
+    .expect("organization-role directory privileges");
+    assert_eq!(agent_directory_privileges, (false, false, false, false));
+
+    let can_publish_org_functions: (bool, bool) = sqlx::query_as(
+        "SELECT has_function_privilege(
+                    current_user, 'tenant.register_org_agent(uuid)', 'EXECUTE'),
+                has_function_privilege(
+                    current_user, 'tenant.publish_org_revocation(text,uuid)', 'EXECUTE')",
+    )
+    .fetch_one(&mut *tx)
+    .await
+    .expect("organization-role function privileges");
+    assert_eq!(can_publish_org_functions, (true, true));
+
+    let members = state
+        .store
+        .org_members(&mut *tx)
+        .await
+        .expect("organization role can read its own members");
+    tx.rollback().await.expect("end organization transaction");
+
+    assert_eq!(members, vec![(admin.id, "owner".to_owned())]);
+    let emails = state
+        .store
+        .account_emails(&tenant, &[admin.id])
+        .await
+        .expect("tenant account addresses");
+    assert_eq!(emails.get(&admin.id).map(String::as_str), Some(admin.primary_email.as_str()));
+
+    let agent_id = AgentId::new();
+    state
+        .store
+        .create_agent(
+            &org.ctx(&tenant),
+            agent_id,
+            "org-isolation-agent",
+            "",
+            admin.account_id(),
+        )
+        .await
+        .expect("agent in the first organization");
+    let other_org = state
+        .store
+        .provision_org(&tenant, "other", OrgId::new(), false)
+        .await
+        .expect("second organization");
+    let mut other_tx = state
+        .store
+        .begin_org(&other_org.ctx(&tenant))
+        .await
+        .expect("second organization transaction");
+    let cross_org_registration = sqlx::query("SELECT tenant.register_org_agent($1)")
+        .bind(agent_id.uuid())
+        .execute(&mut *other_tx)
+        .await;
+    assert!(cross_org_registration.is_err());
+    other_tx
+        .rollback()
+        .await
+        .expect("end second organization transaction");
+}
+
+#[tokio::test]
 async fn public_metadata_client_cannot_mint_or_use_a_management_token() {
     use monaca_oidc::AccessTokenClaims;
     use monaca_types::{ClientId, TypedId};
