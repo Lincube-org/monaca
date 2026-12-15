@@ -208,6 +208,7 @@ async function runScript(command: string[], label: string): Promise<string> {
 
 let server: ReturnType<typeof Bun.spawn> | undefined;
 let serverReader: Promise<void> | undefined;
+let deliveryWorker: ReturnType<typeof Bun.spawn> | undefined;
 
 function base(args: Args): string {
   return `http://127.0.0.1:${args.port}`;
@@ -230,6 +231,12 @@ function serverEnv(args: Args, kek: string, previous?: string): Record<string, s
   return env;
 }
 
+function deliveryWorkerEnv(args: Args, kek: string, previous?: string): Record<string, string> {
+  const env = serverEnv(args, kek, previous);
+  env.MONACA_DELIVERY_WORKER_ENABLED = "1";
+  return env;
+}
+
 async function startServer(args: Args, kek: string, previous?: string): Promise<void> {
   const log: string[] = [];
   server = Bun.spawn([args.serverBin, "serve"], {
@@ -245,19 +252,41 @@ async function startServer(args: Args, kek: string, previous?: string): Promise<
       while (log.join("").length > 8_000) log.shift();
     }
   })().catch(() => undefined);
+  let started = false;
   for (let i = 0; i < 120; i++) {
     try {
       const response = await fetch(`${base(args)}/healthz`, { signal: AbortSignal.timeout(2_000) });
-      if (response.ok) return;
+      if (response.ok) {
+        started = true;
+        break;
+      }
     } catch {
       // not listening yet
     }
     await Bun.sleep(250);
   }
-  fail(`the server never answered /healthz\n${log.join("")}`);
+  if (!started) fail(`the server never answered /healthz\n${log.join("")}`);
+
+  deliveryWorker = Bun.spawn([args.serverBin, "delivery-worker"], {
+    cwd: ROOT,
+    env: deliveryWorkerEnv(args, kek, previous),
+    stdout: "ignore",
+    stderr: "pipe",
+  });
+  await Bun.sleep(250);
+  if (deliveryWorker.exitCode !== null) {
+    const code = await deliveryWorker.exited;
+    deliveryWorker = undefined;
+    fail(`the delivery worker exited during startup with code ${code}`);
+  }
 }
 
 async function stopServer(): Promise<void> {
+  if (deliveryWorker !== undefined) {
+    deliveryWorker.kill();
+    await deliveryWorker.exited;
+    deliveryWorker = undefined;
+  }
   if (server === undefined) return;
   server.kill();
   await server.exited;
