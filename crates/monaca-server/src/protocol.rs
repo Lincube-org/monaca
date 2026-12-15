@@ -2549,7 +2549,7 @@ pub async fn sign_up(
         &headers,
         &email,
         &password,
-        false,
+        true,
         username_value,
         username_display,
         display_name,
