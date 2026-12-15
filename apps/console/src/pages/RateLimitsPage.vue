@@ -28,7 +28,7 @@ import { useUiStore } from "@/stores/ui";
  * Request gates — §6.2.
  *
  * The page shows three things the API returns in one document:
- * - the four built-in endpoint defaults and the per-IP layer (server settings);
+ * - the five built-in endpoint defaults and the per-IP layer (server settings);
  * - every configured tenant or client override, editable here;
  * - the live counters, so "is this layer rejecting right now?" has an answer in the UI instead
  *   of a `curl` against `/v1/rate-limits`.
@@ -68,6 +68,13 @@ watch(
   },
   { immediate: true },
 );
+
+watch(endpoint, (selected) => {
+  const defaults = limits.data.value?.defaults.find((item) => item.endpoint === selected);
+  if (defaults === undefined) return;
+  limitValue.value = String(defaults.limit);
+  windowValue.value = String(defaults.window_secs);
+});
 
 const stats = computed(() => [
   `${t("rateLimits.statsDefaults")} ${limits.data.value?.defaults.length ?? 0}`,

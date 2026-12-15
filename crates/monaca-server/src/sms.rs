@@ -73,6 +73,10 @@ pub async fn request_code(
         ));
     }
 
+    // Refuse an exhausted tenant before making a counter row for an attacker-chosen phone number.
+    // The later atomic hit enforces the same budget if concurrent requests pass this read.
+    state.check_tenant_rate_limit(&tenant, "sms").await?;
+
     let now = state.now();
     let code = generate_numeric_code(DEFAULT_CODE_DIGITS);
     let expires_at = now + Duration::seconds(state.config.sms_code_ttl_secs);
@@ -110,6 +114,10 @@ pub async fn request_code(
             "a code was requested moments ago; try again shortly",
         ));
     }
+
+    // SMS is billable, so all numbers share a configurable tenant-wide daily budget in addition
+    // to the per-address cooldown and deployment-wide per-IP gate.
+    state.enforce_rate_limit(&tenant, "sms", None).await?;
 
     state
         .store

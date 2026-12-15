@@ -31,6 +31,8 @@ use crate::rate_limit::RateLimiter;
 /// Upper bound on the decoded signing keys kept in memory. One entry is a few kilobytes and the
 /// cache is a speed-up, not a source of truth, so evicting the oldest loaded tenant is safe.
 const SIGNING_CACHE_CAP: usize = 256;
+const CORS_CACHE_CAP: usize = 1_024;
+const CORS_CACHE_TTL_SECS: i64 = 5;
 
 /// How long Google's JWKS is reused before a scheduled refresh. An unknown `kid` forces a refresh
 /// immediately, which is the rotation path that matters.
@@ -40,6 +42,11 @@ const GOOGLE_JWKS_TTL_SECS: i64 = 3_600;
 struct GoogleJwksCache {
     keys: Arc<Vec<Value>>,
     fetched_at: time::OffsetDateTime,
+}
+
+struct TenantCorsCache {
+    origins: Arc<Vec<String>>,
+    loaded_at: OffsetDateTime,
 }
 
 /// Everything a handler needs.
@@ -88,6 +95,8 @@ pub struct AppState {
     domain_routes: RwLock<HashMap<String, String>>,
     /// The lazily built system DNS resolver used by custom-domain verification.
     dns: tokio::sync::OnceCell<hickory_resolver::TokioResolver>,
+    /// Tenant-wide CORS origin unions, cached independently of the request-path pool.
+    cors_cache: Mutex<HashMap<Uuid, TenantCorsCache>>,
 }
 
 impl AppState {
@@ -134,6 +143,7 @@ impl AppState {
             jwks_cache: Mutex::new(HashMap::new()),
             domain_routes: RwLock::new(HashMap::new()),
             dns: tokio::sync::OnceCell::new(),
+            cors_cache: Mutex::new(HashMap::new()),
         }))
     }
 
@@ -185,6 +195,43 @@ impl AppState {
                     .map_err(|err| err.to_string())
             })
             .await
+    }
+
+    /// Return the tenant's CORS origin union, refreshed after the short cache TTL.
+    pub async fn cors_origins(&self, tenant: &TenantRow) -> Result<Arc<Vec<String>>, ApiError> {
+        let now = self.now();
+        {
+            let cache = self.cors_cache.lock().await;
+            if let Some(entry) = cache.get(&tenant.id)
+                && (now - entry.loaded_at).whole_seconds() < CORS_CACHE_TTL_SECS
+            {
+                return Ok(Arc::clone(&entry.origins));
+            }
+        }
+        let origins = Arc::new(self.store.tenant_cors_origins(tenant).await?);
+        let mut cache = self.cors_cache.lock().await;
+        if cache.len() >= CORS_CACHE_CAP && !cache.contains_key(&tenant.id) {
+            let oldest = cache
+                .iter()
+                .min_by_key(|(_, entry)| entry.loaded_at)
+                .map(|(id, _)| *id);
+            if let Some(oldest) = oldest {
+                cache.remove(&oldest);
+            }
+        }
+        cache.insert(
+            tenant.id,
+            TenantCorsCache {
+                origins: Arc::clone(&origins),
+                loaded_at: now,
+            },
+        );
+        Ok(origins)
+    }
+
+    /// Invalidate the CORS union after a client create/update/delete in this process.
+    pub async fn invalidate_cors_origins(&self, tenant: &TenantRow) {
+        self.cors_cache.lock().await.remove(&tenant.id);
     }
 
     /// A tenant by slug that is allowed to serve requests.
@@ -261,6 +308,51 @@ impl AppState {
                     .record_rejection(&tenant.slug, endpoint, "client", Some(client));
                 return Err(ApiError::rate_limited(rejection.retry_after));
             }
+        }
+        Ok(())
+    }
+
+    /// Check the tenant layer without consuming a request from its window.
+    ///
+    /// Billable endpoints use this before creating attacker-controlled per-recipient state, then
+    /// call `enforce_rate_limit` at the point where they commit the billable action.
+    pub async fn check_tenant_rate_limit(
+        &self,
+        tenant: &TenantRow,
+        endpoint: &str,
+    ) -> Result<(), ApiError> {
+        let now = self.now();
+        let rows = match self.rate_limit.cached(tenant.id, now).await {
+            Some(rows) => rows,
+            None => {
+                let loaded = Arc::new(self.store.rate_limits(tenant).await?);
+                self.rate_limit
+                    .remember(tenant.id, Arc::clone(&loaded), now)
+                    .await;
+                loaded
+            }
+        };
+        let ((limit, window_secs), _) = crate::rate_limit::layer_limits_with_ip(
+            &rows,
+            endpoint,
+            None,
+            self.config.ip_rate_limit_per_minute,
+        );
+        let key = format!("{endpoint}|tenant");
+        let (count, window_start) = self
+            .store
+            .rate_limit_count(tenant, &key, window_secs, now)
+            .await?;
+        if let Some(rejection) = crate::rate_limit::rejection(
+            count.saturating_add(1),
+            limit,
+            window_start,
+            window_secs,
+            now,
+        ) {
+            self.metrics
+                .record_rejection(&tenant.slug, endpoint, "tenant", None);
+            return Err(ApiError::rate_limited(rejection.retry_after));
         }
         Ok(())
     }

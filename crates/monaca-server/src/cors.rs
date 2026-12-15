@@ -20,6 +20,7 @@ use axum::http::{HeaderValue, Method, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 
+use monaca_store::TenantRow;
 use crate::clients::normalise_origin;
 use crate::state::AppState;
 
@@ -46,8 +47,12 @@ pub async fn tenant_cors(
         return next.run(request).await;
     };
 
-    let allowed = match state.tenant(slug).await {
-        Ok(tenant) => match state.store.tenant_cors_origins(&tenant).await {
+    let tenant = match request.extensions().get::<TenantRow>() {
+        Some(tenant) => Ok(tenant.clone()),
+        None => state.tenant(slug).await,
+    };
+    let allowed = match tenant {
+        Ok(tenant) => match state.cors_origins(&tenant).await {
             Ok(origins) => origins.iter().any(|registered| registered == &origin),
             Err(err) => {
                 tracing::warn!(%err, "could not read the tenant's CORS origins");

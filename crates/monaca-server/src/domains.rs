@@ -242,7 +242,10 @@ pub async fn custom_host_gate(
         return denied();
     };
     match state.store.tenant_by_slug(slug).await {
-        Ok(tenant) if tenant.serving().is_ok() => next.run(request).await,
+        Ok(tenant) if tenant.serving().is_ok() => {
+            request.extensions_mut().insert(tenant);
+            next.run(request).await
+        }
         _ => denied(),
     }
 }
@@ -680,7 +683,7 @@ pub async fn renew_domain(
 }
 
 /// Run one DNS check now. Pending verifies, degraded recovers, serving refreshes the timestamp
-/// and degrades on failure. This is exactly what the daily job does for every binding.
+/// and degrades after three authoritative mismatches. This is what the daily job does as well.
 #[utoipa::path(
     post,
     path = "/v1/tenant-domains/{host}/recheck",
@@ -724,8 +727,8 @@ async fn recheck_one(
     let matched = match txt_matches(state, host, &expected).await {
         Ok(matched) => matched,
         Err(err) => {
-            tracing::warn!(%err, %host, "custom-domain DNS check failed");
-            false
+            tracing::warn!(%err, %host, "custom-domain DNS lookup failed");
+            return Err(err);
         }
     };
     if matched {
@@ -823,8 +826,8 @@ async fn audit_admin(
 /// Resolve `_monaca-verify.<host>` TXT records and compare one to `expected`.
 ///
 /// A lookup error is a `503`, not a "no match": an operator needs to know whether the record is
-/// wrong or DNS itself failed. The daily job treats both as a failed check (degrade to
-/// not-serving), which is the safe reading; a successful later check restores service.
+/// wrong or DNS itself failed. Background checks leave the binding unchanged on resolver errors
+/// and only count a failure when DNS returned a successful answer without the expected TXT.
 async fn txt_matches(state: &Arc<AppState>, host: &str, expected: &str) -> Result<bool, ApiError> {
     let name = verification_name(host);
     let records = txt_records(state, &name).await.map_err(|err| {
@@ -883,6 +886,11 @@ async fn txt_records(state: &Arc<AppState>, name: &str) -> Result<Vec<String>, S
 
 /// Re-check every live binding once and refresh the routing cache when any state changed.
 pub async fn recheck_all(state: &Arc<AppState>) {
+    match state.store.expire_tenant_domains().await {
+        Ok(expired) if expired > 0 => tracing::info!(expired, "expired custom-domain claims"),
+        Ok(_) => {}
+        Err(err) => tracing::warn!(%err, "custom-domain expiry cleanup failed"),
+    }
     let domains = match state.store.domains_for_recheck().await {
         Ok(domains) => domains,
         Err(err) => {

@@ -250,7 +250,7 @@ export interface MonacaApi {
   updateSignInExperience(body: UpdateSignInExperienceRequest): Promise<SignInExperience>;
 
   /**
-   * The request gates (§6.2): the four built-in endpoint defaults, every configured tenant or
+   * The request gates (§6.2): the five built-in endpoint defaults, every configured tenant or
    * client row, the per-IP layer and the live counters. A patch replaces the whole item list.
    */
   getRateLimits(): Promise<RateLimits>;

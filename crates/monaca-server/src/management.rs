@@ -4449,7 +4449,7 @@ fn validate_public_jwk(jwk: &Value) -> Result<(), ApiError> {
 /// One configured layer in `PATCH /v1/rate-limits` — §6.2.
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
 pub struct RateLimitItem {
-    /// `authorize` | `token` | `userinfo` | `management`.
+    /// `authorize` | `token` | `userinfo` | `management` | `sms`.
     pub endpoint: String,
     /// The protocol client id for a per-client layer; absent for the tenant-wide layer.
     pub client_id: Option<String>,
@@ -4543,7 +4543,7 @@ pub struct RateLimitsDocument {
     path = "/v1/rate-limits",
     tag = "management",
     summary = "Read the request gates",
-    description = "Returns the four built-in defaults and every configured tenant or client layer.",
+    description = "Returns the five built-in defaults and every configured tenant or client layer.",
     responses(
         (status = 200, description = "The effective gates.", body = RateLimitsDocument)
     )
@@ -4596,7 +4596,7 @@ pub async fn update_rate_limits(
         if !crate::rate_limit::ENDPOINTS.contains(&item.endpoint.as_str()) {
             return Err(ApiError::problem(
                 kinds::INVALID_REQUEST,
-                "endpoint must be authorize, token, userinfo or management",
+                "endpoint must be authorize, token, userinfo, management or sms",
             ));
         }
         if !(1..=1_000_000).contains(&item.limit) {
@@ -4666,7 +4666,7 @@ fn rate_limits_document(
         ip: IpLimitView {
             limit: state.config.ip_rate_limit_per_minute as i32,
             window_secs: crate::ip_limit::WINDOW.as_secs() as i32,
-            scope: "per address (IPv6: /64), per server instance".to_owned(),
+            scope: "per address (IPv6: /64), across server instances".to_owned(),
         },
         status: counters
             .iter()

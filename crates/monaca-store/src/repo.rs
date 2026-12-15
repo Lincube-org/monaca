@@ -1540,7 +1540,7 @@ async fn usage_snapshot(conn: &mut PgConnection) -> Result<UsageSummaryRow, Stor
 pub struct RateLimitRow {
     /// Row id.
     pub id: Uuid,
-    /// `authorize` | `token` | `userinfo` | `management`.
+    /// `authorize` | `token` | `userinfo` | `management` | `sms`.
     pub endpoint: String,
     /// The protocol client id for a per-client layer; `None` for the tenant-wide layer.
     pub client_id: Option<String>,
@@ -9146,6 +9146,36 @@ impl Store {
         )
         .fetch_all(&pool)
         .await?)
+    }
+
+    /// Read a fixed-window counter without creating or incrementing its row.
+    ///
+    /// SMS uses this before the per-address cooldown so an exhausted tenant budget rejects new
+    /// numbers before their cooldown rows are created. `rate_limit_hit` remains the atomic
+    /// enforcement point under concurrency.
+    pub async fn rate_limit_count(
+        &self,
+        tenant: &TenantRow,
+        bucket_key: &str,
+        window_secs: u32,
+        now: OffsetDateTime,
+    ) -> Result<(i64, OffsetDateTime), StoreError> {
+        let pool = self.tenant_pool(&tenant.db_name).await?;
+        let row: Option<(i64, OffsetDateTime)> = sqlx::query_as(
+            "SELECT count, window_start
+             FROM tenant.rate_limit_counters WHERE bucket_key = $1",
+        )
+        .bind(bucket_key)
+        .fetch_optional(&pool)
+        .await?;
+        let Some((count, window_start)) = row else {
+            return Ok((0, now));
+        };
+        if window_start + time::Duration::seconds(i64::from(window_secs)) <= now {
+            Ok((0, now))
+        } else {
+            Ok((count, window_start))
+        }
     }
 
     /// Count one request in a shared fixed window, returning `(count, window_start)`.

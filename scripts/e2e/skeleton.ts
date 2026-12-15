@@ -667,7 +667,7 @@ const ACCEPTANCE_STEPS: { step: string; title: string; assertion: string }[] = [
     step: "61",
     title: "rate limits",
     assertion:
-      "GET /v1/rate-limits reports the four built-in defaults; an unknown endpoint, a zero limit, a window " +
+      "GET /v1/rate-limits reports five defaults including sms at 100/day; an unknown endpoint, a zero limit, a window " +
       "outside 1–86400 and an unknown client_id are 400; a per-client token row at 2 lets two client_credentials " +
       "requests through and answers the third 429 MONACA_TOO_MANY_ATTEMPTS with Retry-After; a tenant-wide " +
       "authorize row at 1 lets one authorize through and refuses the next with the same shape; items:[] restores " +
@@ -707,7 +707,7 @@ const ACCEPTANCE_STEPS: { step: string; title: string; assertion: string }[] = [
     title: "generated SDK against the real server",
     assertion:
       "the committed @monaca/sdk client, generated from spec/openapi.json, calls the running server: " +
-      "GET /healthz returns status ok, GET /v1/rate-limits returns the four defaults, and a typed PATCH " +
+      "GET /healthz returns status ok, GET /v1/rate-limits returns the five defaults, and a typed PATCH " +
       "of the same path restores an empty item list",
   },
   {
@@ -737,7 +737,8 @@ const ACCEPTANCE_STEPS: { step: string; title: string; assertion: string }[] = [
       "connector is configured, a zh-CN request reaches the local capture as a form POST to " +
       "`/2010-04-01/Accounts/<sid>/Messages.json` with basic auth and a Chinese body containing the " +
       "code; an immediate resend is 429, a wrong code is 401, the right code verifies, and a code " +
-      "left past its TTL is 401 MONACA_VERIFICATION_CODE_EXPIRED",
+      "left past its TTL is 401 MONACA_VERIFICATION_CODE_EXPIRED; a tenant-wide daily SMS budget " +
+      "rejects a different number after the budget is exhausted",
   },
   {
     step: "69",
@@ -8455,14 +8456,17 @@ async function rateLimitFlow(
 
   try {
     const read = await call(`${base}/v1/rate-limits`, { headers });
-    const defaults = (read.body as { defaults?: { endpoint?: string }[] } | undefined)?.defaults ?? [];
+    const defaults =
+      (read.body as { defaults?: { endpoint?: string; limit?: number; window_secs?: number }[] } | undefined)
+        ?.defaults ?? [];
     checks.push([
-      "GET /v1/rate-limits reports the four built-in defaults",
+      "GET /v1/rate-limits reports all five built-in defaults",
       read.status === 200 &&
-        defaults.length === 4 &&
-        ["authorize", "token", "userinfo", "management"].every((endpoint) =>
+        defaults.length === 5 &&
+        ["authorize", "token", "userinfo", "management", "sms"].every((endpoint) =>
           defaults.some((item) => item.endpoint === endpoint),
         ) &&
+        defaults.some((item) => item.endpoint === "sms" && item.limit === 100 && item.window_secs === 86_400) &&
         ((read.body as { items?: unknown[] } | undefined)?.items ?? []).length === 0,
     ]);
 
@@ -9119,11 +9123,43 @@ async function smsVerificationFlow(base: string, adminToken: string): Promise<St
         (expired.body as { monaca_error_code?: unknown })?.monaca_error_code ===
           "MONACA_VERIFICATION_CODE_EXPIRED",
     ]);
+
+    const budget = await call(`${base}/v1/rate-limits`, {
+      method: "PATCH",
+      headers,
+      body: JSON.stringify({ items: [{ endpoint: "sms", limit: 1, window_secs: 86_400 }] }),
+    });
+    const budgetFirstPhone = `+3${String(Date.now()).slice(-10)}`;
+    const budgetSecondPhone = `+4${String(Date.now()).slice(-10)}`;
+    const budgetFirst = await call(`${base}/t/${TENANT}/verification/sms`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ phone: budgetFirstPhone, locale: "en" }),
+    });
+    const budgetSecond = await call(`${base}/t/${TENANT}/verification/sms`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ phone: budgetSecondPhone, locale: "en" }),
+    });
+    checks.push([
+      "the tenant-wide daily SMS budget stops sends to additional phone numbers",
+      budget.status === 200 &&
+        budgetFirst.status === 200 &&
+        budgetSecond.status === 429 &&
+        (budgetSecond.body as { monaca_error_code?: unknown })?.monaca_error_code ===
+          "MONACA_TOO_MANY_ATTEMPTS",
+    ]);
   } catch (error) {
     detail = error instanceof Error ? error.message : String(error);
     checks.push([`the flow completed without an exception (${detail})`, false]);
   } finally {
     capture.stop();
+    const limits = await call(`${base}/v1/rate-limits`, {
+      method: "PATCH",
+      headers,
+      body: JSON.stringify({ items: [] }),
+    });
+    if (limits.status !== 200) detail = detail || `clear rate-limit overrides answered ${limits.status}`;
     const removed = await call(`${base}/v1/sms-connector`, { method: "DELETE", headers });
     if (removed.status !== 204) detail = detail || `delete sms connector answered ${removed.status}`;
   }
@@ -18028,8 +18064,18 @@ async function domainFlow(base: string, adminToken: string, adminSecret: string)
         bodyText(unverified.body) === bodyText(archivedAnswer?.body ?? ""),
     ]);
 
-    // --- degrade on a failed re-check, recover on a later success ---------------------------
+    // --- require three authoritative mismatches before degrading, recover on a later success --
     records.delete(`_monaca-verify.${primaryHost}`);
+    const firstMismatch = await domainAction(primaryHost, "recheck", adminToken);
+    const secondMismatch = await domainAction(primaryHost, "recheck", adminToken);
+    checks.push([
+      "one or two successful DNS lookups without the TXT value leave the binding serving",
+      firstMismatch.status === 200 &&
+        domain(firstMismatch.body).state === "active" &&
+        secondMismatch.status === 200 &&
+        domain(secondMismatch.body).state === "active" &&
+        (domain(secondMismatch.body).check_failures ?? 0) === 2,
+    ]);
     const degraded = await domainAction(primaryHost, "recheck", adminToken);
     const degradedView = domain(degraded.body);
     checks.push([

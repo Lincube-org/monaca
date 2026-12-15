@@ -529,8 +529,8 @@ the header shape of the `429`.
 
 ### Console rate-limit page
 
-`/rate-limits` in the existing console shows the four built-in endpoint defaults
-(`authorize`, `token`, `userinfo`, `management`), the per-IP layer and its scope, the configured
+`/rate-limits` in the existing console shows the five built-in endpoint defaults
+(`authorize`, `token`, `userinfo`, `management`, `sms`), the per-IP layer and its scope, the configured
 tenant/client overrides with add/delete, and the live counters with a `Limited` / `OK` badge and
 the retry hint. A save replaces the whole override list, which is the API's semantic; the page
 therefore also clears an override by deleting its row. It reads and writes through the existing

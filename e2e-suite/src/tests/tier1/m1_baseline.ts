@@ -1625,7 +1625,7 @@ export const tests: TestCase[] = [
   },
   {
     id: "T1-F05-05",
-    name: "Rate limits API exposes 4 endpoint defaults and tracks per-client token quota",
+    name: "Rate limits API exposes 5 endpoint defaults and tracks per-client token quota",
     featureId: "F05",
     reqId: "R2 / M1",
     milestone: "M1",
@@ -1660,8 +1660,8 @@ export const tests: TestCase[] = [
           },
           async (snap) => {
             const defaults = snap.defaults as Array<Record<string, unknown>>;
-            ctx.assert.equal(defaults.length, 4);
-            for (const ep of ["authorize", "token", "userinfo", "management"]) {
+            ctx.assert.equal(defaults.length, 5);
+            for (const ep of ["authorize", "token", "userinfo", "management", "sms"]) {
               ctx.assert.ok(defaults.some((d) => d.endpoint === ep), `Missing default rate limit for ${ep}`);
             }
 

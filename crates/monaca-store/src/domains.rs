@@ -14,6 +14,13 @@ use crate::provision::TenantRow;
 use crate::repo::unique_conflict;
 use crate::{Store, StoreError};
 
+/// A serving custom domain is taken offline only after repeated authoritative DNS mismatches.
+const DNS_DEGRADE_AFTER_FAILURES: i32 = 3;
+/// An unverified claim stops reserving a hostname after this many days.
+const PENDING_DOMAIN_TTL_DAYS: i32 = 7;
+/// A revoked binding remains visible this long before its hostname can be claimed again.
+const REVOKED_DOMAIN_RETENTION_DAYS: i32 = 30;
+
 /// One custom hostname binding.
 #[derive(Debug, Clone, FromRow)]
 pub struct TenantDomainRow {
@@ -130,25 +137,40 @@ impl Store {
         })
     }
 
-    /// Claim a host for a tenant. The UNIQUE(host) constraint refuses a host another tenant owns;
-    /// `nonce` is the value the tenant must publish at `_monaca-verify.<host>`.
+    /// Claim a host for a tenant. The UNIQUE(host) constraint protects an unexpired claim or a
+    /// verified binding; an expired pending or revoked row can be replaced atomically. `nonce` is
+    /// the value the tenant must publish at `_monaca-verify.<host>`.
     pub async fn create_tenant_domain(
         &self,
         tenant: TenantId,
         host: &str,
         nonce: &str,
     ) -> Result<TenantDomainRow, StoreError> {
-        sqlx::query_as::<_, TenantDomainRow>(sqlx::AssertSqlSafe(format!(
+        let row = sqlx::query_as::<_, TenantDomainRow>(sqlx::AssertSqlSafe(format!(
             "INSERT INTO tenant_domains (id, tenant_id, host, state, nonce)
-             VALUES ($1, $2, $3, 'pending', $4) RETURNING {COLUMNS}"
+             VALUES ($1, $2, $3, 'pending', $4)
+             ON CONFLICT (host) DO UPDATE SET
+               id = EXCLUDED.id, tenant_id = EXCLUDED.tenant_id, state = 'pending',
+               nonce = EXCLUDED.nonce, last_good_state = NULL, verified_at = NULL,
+               last_checked_at = NULL, check_failures = 0, revoked_at = NULL,
+               created_at = now(), updated_at = now()
+             WHERE (tenant_domains.state = 'pending'
+                    AND tenant_domains.created_at <= now() - make_interval(days => {PENDING_DOMAIN_TTL_DAYS}))
+                OR (tenant_domains.state = 'revoked'
+                    AND tenant_domains.revoked_at IS NOT NULL
+                    AND tenant_domains.revoked_at <= now() - make_interval(days => {REVOKED_DOMAIN_RETENTION_DAYS}))
+             RETURNING {COLUMNS}"
         )))
         .bind(Uuid::now_v7())
         .bind(tenant.as_uuid())
         .bind(host)
         .bind(nonce)
-        .fetch_one(&self.control)
+        .fetch_optional(&self.control)
         .await
-        .map_err(|err| unique_conflict(err, "custom domain"))
+        .map_err(|err| unique_conflict(err, "custom domain"))?;
+        row.ok_or(StoreError::AlreadyExists {
+            entity: "custom domain",
+        })
     }
 
     /// `pending -> verified`, after the TXT record matched. Only a pending row can be verified.
@@ -293,9 +315,9 @@ impl Store {
         })
     }
 
-    /// Record a failed DNS check. A serving binding becomes `degraded` and stops serving; the
-    /// tenant's `active` state is untouched. A pending or already degraded row only accumulates
-    /// the failure count.
+    /// Record an authoritative DNS mismatch. A serving binding becomes `degraded` after three
+    /// consecutive mismatches; a pending or already degraded row only accumulates the failure
+    /// count. Resolver errors do not call this method.
     pub async fn domain_check_failed(
         &self,
         host: &str,
@@ -303,9 +325,12 @@ impl Store {
     ) -> Result<TenantDomainRow, StoreError> {
         let updated = sqlx::query_as::<_, TenantDomainRow>(sqlx::AssertSqlSafe(format!(
             "UPDATE tenant_domains
-             SET last_good_state = CASE WHEN state IN ('verified','active') THEN state
+             SET last_good_state = CASE
+                       WHEN state IN ('verified','active')
+                            AND check_failures + 1 >= $3 THEN state
                                         ELSE last_good_state END,
-                 state = CASE WHEN state IN ('verified','active') THEN 'degraded'
+                 state = CASE WHEN state IN ('verified','active')
+                                   AND check_failures + 1 >= $3 THEN 'degraded'
                               ELSE state END,
                  check_failures = check_failures + 1, last_checked_at = $2, updated_at = now()
              WHERE host = $1 AND state IN ('pending','verified','active','degraded')
@@ -313,6 +338,7 @@ impl Store {
         )))
         .bind(host)
         .bind(at)
+        .bind(DNS_DEGRADE_AFTER_FAILURES)
         .fetch_optional(&self.control)
         .await?;
         updated.ok_or_else(|| StoreError::Conflict {
@@ -364,5 +390,22 @@ impl Store {
                     .map(|tenant| (tenant, domain))
             })
             .collect())
+    }
+
+    /// Delete unverified and revoked bindings after their hostname-retention windows have passed.
+    /// Pending claims reserve the hostname for seven days; revoked bindings remain visible for
+    /// thirty days before they release the name.
+    pub async fn expire_tenant_domains(&self) -> Result<u64, StoreError> {
+        let result = sqlx::query(&format!(
+            "DELETE FROM tenant_domains
+             WHERE (state = 'pending'
+                    AND created_at <= now() - make_interval(days => {PENDING_DOMAIN_TTL_DAYS}))
+                OR (state = 'revoked'
+                    AND revoked_at IS NOT NULL
+                    AND revoked_at <= now() - make_interval(days => {REVOKED_DOMAIN_RETENTION_DAYS}))"
+        ))
+        .execute(&self.control)
+        .await?;
+        Ok(result.rows_affected())
     }
 }

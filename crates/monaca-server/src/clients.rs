@@ -276,6 +276,7 @@ pub async fn create_client(
             &event,
         )
         .await?;
+    state.invalidate_cors_origins(&tenant).await;
 
     // R1-08. The pin and the method move together (`set_client_tls_cert` writes both), which is
     // why this cannot be part of the INSERT: a row with a fingerprint but the default method would
@@ -528,6 +529,7 @@ pub async fn update_client(
     {
         return Err(ApiError::not_found("client"));
     }
+    state.invalidate_cors_origins(&tenant).await;
 
     // R1-04: absent leaves the endpoint alone, an empty string removes it. "Absent" and "empty"
     // must not mean the same thing here, or a PATCH that renames an application would silently
@@ -648,6 +650,7 @@ pub async fn delete_client(
     if !state.store.delete_client(&tenant, row.id).await? {
         return Err(ApiError::not_found("client"));
     }
+    state.invalidate_cors_origins(&tenant).await;
 
     let event = AuditEvent {
         id: EventId::new(),

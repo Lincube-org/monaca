@@ -3327,7 +3327,7 @@
           "management"
         ],
         "summary": "Read the request gates",
-        "description": "Returns the four built-in defaults and every configured tenant or client layer.",
+        "description": "Returns the five built-in defaults and every configured tenant or client layer.",
         "operationId": "get_rate_limits",
         "responses": {
           "200": {
@@ -8376,7 +8376,7 @@
           },
           "endpoint": {
             "type": "string",
-            "description": "`authorize` | `token` | `userinfo` | `management`."
+            "description": "`authorize` | `token` | `userinfo` | `management` | `sms`."
           },
           "limit": {
             "type": "integer",

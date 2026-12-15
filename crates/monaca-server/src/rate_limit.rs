@@ -20,7 +20,7 @@ use tokio::sync::Mutex;
 use uuid::Uuid;
 
 /// The endpoint classes a row may name.
-pub const ENDPOINTS: &[&str] = &["authorize", "token", "userinfo", "management"];
+pub const ENDPOINTS: &[&str] = &["authorize", "token", "userinfo", "management", "sms"];
 
 /// Built-in limits, (endpoint, requests, window seconds).
 const DEFAULTS: &[(&str, i32, i32)] = &[
@@ -28,6 +28,7 @@ const DEFAULTS: &[(&str, i32, i32)] = &[
     ("token", 600, 60),
     ("userinfo", 1200, 60),
     ("management", 600, 60),
+    ("sms", 100, 86_400),
 ];
 
 /// How long a tenant's configuration is cached. A write in this process invalidates it immediately;
@@ -56,9 +57,14 @@ pub fn defaults_with_ip(ip_limit_per_minute: u32) -> Vec<(&'static str, i32, i32
     DEFAULTS
         .iter()
         .map(|(endpoint, limit, window)| {
+            let limit = if *endpoint == "sms" {
+                *limit
+            } else {
+                (*limit).max(i32::try_from(floor).unwrap_or(i32::MAX))
+            };
             (
                 *endpoint,
-                (*limit).max(i32::try_from(floor).unwrap_or(i32::MAX)),
+                limit,
                 *window,
             )
         })
@@ -138,9 +144,9 @@ pub fn layer_limits(
 
 /// The effective limits when the deployment's unauthenticated per-IP limit is known.
 ///
-/// The tenant-wide defaults are deliberately at least twenty times the per-IP gate. A single
-/// client must not be able to exhaust an entire tenant's authentication window merely because the
-/// two defaults happen to be equal. Explicit tenant rows remain authoritative and may be tighter.
+/// The authentication and management defaults are deliberately at least twenty times the per-IP
+/// gate. SMS keeps its separate daily budget because it controls a tenant's billable sends.
+/// Explicit tenant rows remain authoritative and may be tighter.
 pub fn layer_limits_with_ip(
     rows: &[RateLimitRow],
     endpoint: &str,
@@ -153,7 +159,11 @@ pub fn layer_limits_with_ip(
         .map(|row| (row.limit_count.max(1) as u32, row.window_secs.max(1) as u32))
         .unwrap_or_else(|| {
             let (limit, window) = default_limit(endpoint);
-            let floor = ip_limit_per_minute.saturating_mul(20);
+            let floor = if endpoint == "sms" {
+                0
+            } else {
+                ip_limit_per_minute.saturating_mul(20)
+            };
             (u32::try_from(limit).unwrap_or(0).max(floor), window as u32)
         });
     let client = client.and_then(|client| {
@@ -209,6 +219,18 @@ mod tests {
         let (limit, window) = layer_limits_with_ip(&[], "token", None, 600).0;
         assert_eq!(limit, 12_000);
         assert_eq!(window, 60);
+    }
+
+    #[test]
+    fn sms_uses_a_tenant_daily_budget_independent_of_the_ip_limit() {
+        assert_eq!(default_limit("sms"), (100, 86_400));
+        assert_eq!(layer_limits_with_ip(&[], "sms", None, 600).0, (100, 86_400));
+        assert_eq!(
+            defaults_with_ip(600)
+                .into_iter()
+                .find(|(endpoint, _, _)| *endpoint == "sms"),
+            Some(("sms", 100, 86_400))
+        );
     }
 
     #[test]

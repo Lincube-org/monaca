@@ -993,7 +993,7 @@ export interface paths {
         };
         /**
          * Read the request gates
-         * @description Returns the four built-in defaults and every configured tenant or client layer.
+         * @description Returns the five built-in defaults and every configured tenant or client layer.
          */
         get: operations["get_rate_limits"];
         put?: never;
@@ -7731,7 +7731,7 @@ export interface components {
         RateLimitItem: {
             /** @description The protocol client id for a per-client layer; absent for the tenant-wide layer. */
             client_id?: string | null;
-            /** @description `authorize` | `token` | `userinfo` | `management`. */
+            /** @description `authorize` | `token` | `userinfo` | `management` | `sms`. */
             endpoint: string;
             /**
              * Format: int32

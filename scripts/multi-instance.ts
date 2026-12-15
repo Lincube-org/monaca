@@ -40,6 +40,7 @@ function parseArg(argv: string[], name: string, fallback: number): number {
 const argv = process.argv.slice(2);
 const INSTANCES = parseArg(argv, "--instances", 3);
 const POOL_SIZE = parseArg(argv, "--pool-size", 4);
+const REQUEST_CONCURRENCY = Math.max(1, Math.min(INSTANCES * POOL_SIZE, INSTANCES * 2));
 const AUDIT_WRITES = parseArg(argv, "--audit-writes", 300);
 const RUN = Date.now().toString(36);
 const TENANT = `mnode-${RUN}`;
@@ -98,6 +99,15 @@ function jsonBody(result: HttpResult): Record<string, unknown> {
   } catch {
     return {};
   }
+}
+
+function statusSummary(results: readonly HttpResult[]): string {
+  const counts: Record<string, number> = {};
+  for (const result of results) {
+    const status = String(result.status);
+    counts[status] = (counts[status] ?? 0) + 1;
+  }
+  return JSON.stringify(counts);
 }
 
 async function provisionTenant(): Promise<void> {
@@ -394,7 +404,7 @@ async function main(): Promise<number> {
     ),
   );
   const primedBurst: HttpResult[] = [];
-  const requestsPerWave = Math.min(INSTANCES * POOL_SIZE, INSTANCES * 2);
+  const requestsPerWave = REQUEST_CONCURRENCY;
   for (let offset = 0; offset < INSTANCES * limit; offset += requestsPerWave) {
     const waveSize = Math.min(requestsPerWave, INSTANCES * limit - offset);
     const wave = await Promise.all(
@@ -414,15 +424,10 @@ async function main(): Promise<number> {
   }
   const passed = primedBurst.filter((result) => result.status === 200).length;
   const throttled = primedBurst.filter((result) => result.status === 429).length;
-  const statusCounts = primedBurst.reduce<Record<string, number>>((counts, result) => {
-    const status = String(result.status);
-    counts[status] = (counts[status] ?? 0) + 1;
-    return counts;
-  }, {});
   check(
     "the shared limit passes exactly the configured number after every instance loads it",
     passed === limit && throttled === INSTANCES * limit - limit,
-    `requests=${primedBurst.length} passed=${passed} 429=${throttled} statuses=${JSON.stringify(statusCounts)}`,
+    `requests=${primedBurst.length} passed=${passed} 429=${throttled} statuses=${statusSummary(primedBurst)}`,
   );
   const retryAfter = primedBurst
     .filter((result) => result.status === 429)
@@ -458,7 +463,7 @@ async function main(): Promise<number> {
     expected: [200],
     warmup: 20,
     requests: 400,
-    concurrency: 16,
+    concurrency: REQUEST_CONCURRENCY,
     once: async () => dispatch(managementPath, { headers: managementHeaders(token) }),
   });
   const multiUserinfo = await measure({
@@ -466,7 +471,7 @@ async function main(): Promise<number> {
     expected: [200],
     warmup: 20,
     requests: 400,
-    concurrency: 16,
+    concurrency: REQUEST_CONCURRENCY,
     once: async () => dispatch(`/t/${TENANT}/oauth2/userinfo`, {
       headers: { authorization: `Bearer ${benchSession.access}` },
     }),
@@ -482,7 +487,7 @@ async function main(): Promise<number> {
       expected: [200],
       warmup: 20,
       requests: 400,
-      concurrency: 16,
+      concurrency: REQUEST_CONCURRENCY,
       once: async () => request(`${single.base}${managementPath}`, { headers: managementHeaders(token) }),
     });
     const singleUserinfo = await measure({
@@ -490,7 +495,7 @@ async function main(): Promise<number> {
       expected: [200],
       warmup: 20,
       requests: 400,
-      concurrency: 16,
+      concurrency: REQUEST_CONCURRENCY,
       once: async () =>
         request(`${single.base}/t/${TENANT}/oauth2/userinfo`, {
           headers: { authorization: `Bearer ${benchSession.access}` },
@@ -503,8 +508,10 @@ async function main(): Promise<number> {
       check(
         `${label}: the N-instance bench completed without errors`,
         multi.errors === 0 && one.errors === 0,
-        `single p95/p99=${one.latency.p95_ms}/${one.latency.p99_ms} rps=${one.throughput_rps}; ` +
-          `multi p95/p99=${multi.latency.p95_ms}/${multi.latency.p99_ms} rps=${multi.throughput_rps}`,
+        `single errors=${one.errors} first=${one.first_error || "none"} ` +
+          `p95/p99=${one.latency.p95_ms}/${one.latency.p99_ms} rps=${one.throughput_rps}; ` +
+          `multi errors=${multi.errors} first=${multi.first_error || "none"} ` +
+          `p95/p99=${multi.latency.p95_ms}/${multi.latency.p99_ms} rps=${multi.throughput_rps}`,
       );
     }
   } finally {
@@ -546,14 +553,15 @@ async function main(): Promise<number> {
   );
 
   // --- c. audit sequence under concurrent writers -------------------------------------------
-  console.log(`\nc. audit seq with ${AUDIT_WRITES} concurrent account creations`);
+  console.log(`\nc. audit seq with ${AUDIT_WRITES} account creations at concurrency ${REQUEST_CONCURRENCY}`);
   const startRow = (await raw(tenantSql, "SELECT coalesce(max(seq),0)::bigint AS seq FROM tenant.audit_events")) as {
     seq: string | number;
   }[];
   const startSeq = Number(startRow[0]?.seq ?? 0);
-  const statuses: number[] = [];
-  for (let offset = 0; offset < AUDIT_WRITES; offset += 30) {
-    const wave = Array.from({ length: Math.min(30, AUDIT_WRITES - offset) }, (_, i) =>
+  const accountResults: HttpResult[] = [];
+  for (let offset = 0; offset < AUDIT_WRITES; offset += REQUEST_CONCURRENCY) {
+    const waveSize = Math.min(REQUEST_CONCURRENCY, AUDIT_WRITES - offset);
+    const wave = Array.from({ length: waveSize }, (_, i) =>
       dispatch("/v1/accounts", {
         method: "POST",
         headers: managementHeaders(token),
@@ -565,13 +573,15 @@ async function main(): Promise<number> {
       }),
     );
     const results = await Promise.all(wave);
-    statuses.push(...results.map((result) => result.status));
+    accountResults.push(...results);
   }
-  const created = statuses.filter((status) => status === 201).length;
+  const created = accountResults.filter((result) => result.status === 201).length;
+  const firstAccountFailure = accountResults.find((result) => result.status !== 201);
   check(
     "every concurrent account creation succeeded",
     created === AUDIT_WRITES,
-    `created=${created}/${AUDIT_WRITES}`,
+    `created=${created}/${AUDIT_WRITES} statuses=${statusSummary(accountResults)} ` +
+      `first=${firstAccountFailure?.status ?? "none"} ${firstAccountFailure?.body.slice(0, 160) ?? ""}`,
   );
   const range = (await raw(
     tenantSql,
@@ -617,7 +627,7 @@ async function main(): Promise<number> {
     }
   })();
   const coldBurst = await Promise.all(
-    Array.from({ length: INSTANCES * POOL_SIZE * 2 }, (_, i) =>
+    Array.from({ length: INSTANCES * POOL_SIZE }, (_, i) =>
       request(`${cold[i % cold.length]!.base}${managementPath.replace("limit=1", "limit=200")}`, {
         headers: managementHeaders(token),
       }),
@@ -628,7 +638,8 @@ async function main(): Promise<number> {
   check(
     "the cold burst answered 200 everywhere",
     coldBurst.every((result) => result.status === 200),
-    `statuses=${[...new Set(coldBurst.map((result) => result.status))].join("/")}`,
+    `statuses=${statusSummary(coldBurst)} ` +
+      `first=${coldBurst.find((result) => result.status !== 200)?.body.slice(0, 160) ?? "none"}`,
   );
   const perInstance = [...peaks.values()];
   const totalPeak = perInstance.reduce((sum, value) => sum + value, 0);

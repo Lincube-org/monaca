@@ -198,7 +198,7 @@ class MockStore {
   private connectors: Connector[] = seedConnectors();
   private ssoConnectors: SsoConnector[] = seedSsoConnectors();
   private experience: SignInExperience = seedSignInExperience();
-  /** Tenant and client gate overrides; the four defaults are built into the document. */
+  /** Tenant and client gate overrides; the five defaults are built into the document. */
   private rateLimitItems: RateLimits["items"] = [];
   /** The tenant's language and custom copy; only the default is listed until one is added. */
   private signInCopy: SignInCopy = seedSignInCopy();
@@ -2157,9 +2157,10 @@ class MockStore {
         { endpoint: "token", limit: 12000, window_secs: 60 },
         { endpoint: "userinfo", limit: 12000, window_secs: 60 },
         { endpoint: "management", limit: 12000, window_secs: 60 },
+        { endpoint: "sms", limit: 100, window_secs: 86_400 },
       ],
       items: this.rateLimitItems.map((item) => ({ ...item })),
-      ip: { limit: 600, window_secs: 60, scope: "per address (IPv6: /64), per server instance" },
+      ip: { limit: 600, window_secs: 60, scope: "per address (IPv6: /64), across server instances" },
       status: [],
     };
   }
