@@ -8753,7 +8753,12 @@ async function tenantLifecycleFlow(base: string): Promise<StepResult> {
     ]);
     if (created.code !== 0) throw new Error(created.stderr || created.stdout);
 
-    const minted = await managementToken();
+    let minted = await managementToken();
+    const provisionDeadline = performance.now() + 30_000;
+    while (minted.status !== 200 && performance.now() < provisionDeadline) {
+      await Bun.sleep(250);
+      minted = await managementToken();
+    }
     const bearer = (minted.body as { access_token?: string })?.access_token ?? "";
     checks.push([
       "the tenant's admin client mints a management token",
