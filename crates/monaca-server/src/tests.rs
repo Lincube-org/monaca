@@ -540,7 +540,7 @@ async fn organization_roles_cannot_read_or_write_tenant_account_tables() {
               ]::text[]) AS table_names(table_name)
               CROSS JOIN unnest(ARRAY['SELECT', 'INSERT', 'UPDATE', 'DELETE']::text[])
                   AS permission_names(privilege_name)
-             WHERE has_table_privilege(current_user, table_name, privilege)
+             WHERE has_table_privilege(current_user, table_name, privilege_name)
         )",
     )
     .fetch_one(&mut *tx)
