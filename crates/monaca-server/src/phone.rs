@@ -230,7 +230,10 @@ pub async fn verify_sign_in_code(
             if !org.is_default {
                 return Err(ApiError::problem(
                     kinds::INSUFFICIENT_SCOPE,
-                    format!("a phone-first account cannot register directly into `{}`", org.slug),
+                    format!(
+                        "a phone-first account cannot register directly into `{}`",
+                        org.slug
+                    ),
                 ));
             }
             let account =
