@@ -687,14 +687,15 @@ jobs:
         run: bun scripts/verify-kek-rotation.ts
 
       # §2.2/§6.3: prod must refuse to start without its secrets, and the plaintext outbox reader
-      # must not exist in prod. The KEK here is valid hex but not the CI dev KEK; nothing on this
-      # route decrypts anything, so the mismatch is irrelevant to the checks below.
+      # must not exist in prod. Stage 1b leaves the disposable CI database re-wrapped under its
+      # next key (the default in verify-kek-rotation.ts), so the production restart uses that same
+      # key. This keeps the check on the real startup path instead of masking a decryption failure.
       - name: Stage 2 — prod refusals and /internal/mail
         run: |
           set -euo pipefail
           base=(
             MONACA_ENV=prod
-            MONACA_KEK=00000000000000000000000000000000000000000000000000000000000000ff
+            MONACA_KEK=2222222222222222222222222222222222222222222222222222222222222222
             MONACA_INTERNAL_SECRET=prod-internal-secret
             MONACA_DELIVERY_WORKER_ENABLED=1
             MONACA_BOOTSTRAP_ADMIN_PASSWORD=prod-admin-password
