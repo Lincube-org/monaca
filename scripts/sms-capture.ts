@@ -20,24 +20,35 @@ export interface SmsCapture {
 
 export function startSmsCapture(port: number): SmsCapture {
   const requests: CapturedSms[] = [];
-  const server = Bun.serve({
-    hostname: "127.0.0.1",
-    port,
-    async fetch(request) {
-      const url = new URL(request.url);
-      requests.push({
-        method: request.method,
-        path: url.pathname,
-        authorization: request.headers.get("authorization"),
-        contentType: request.headers.get("content-type"),
-        body: await request.text(),
+  let server: ReturnType<typeof Bun.serve>;
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      server = Bun.serve({
+        hostname: "127.0.0.1",
+        port,
+        async fetch(request) {
+          const url = new URL(request.url);
+          requests.push({
+            method: request.method,
+            path: url.pathname,
+            authorization: request.headers.get("authorization"),
+            contentType: request.headers.get("content-type"),
+            body: await request.text(),
+          });
+          return new Response(JSON.stringify({ sid: "SM_local_capture", status: "queued" }), {
+            status: 201,
+            headers: { "content-type": "application/json" },
+          });
+        },
       });
-      return new Response(JSON.stringify({ sid: "SM_local_capture", status: "queued" }), {
-        status: 201,
-        headers: { "content-type": "application/json" },
-      });
-    },
-  });
+      break;
+    } catch (error) {
+      if (attempt >= 40 || !/in use|EADDRINUSE/i.test(error instanceof Error ? error.message : String(error))) {
+        throw error;
+      }
+      Bun.sleepSync(250);
+    }
+  }
   return { baseUrl: `http://127.0.0.1:${port}`, requests, stop: () => server.stop(true) };
 }
 
