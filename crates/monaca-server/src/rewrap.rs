@@ -157,12 +157,6 @@ const TENANT_COLUMNS: &[SealedColumn] = &[
         column: "secret_enc",
         filter: None,
     },
-    SealedColumn {
-        table: "tenant.email_connector",
-        key: "",
-        column: "secret_enc",
-        filter: None,
-    },
 ];
 
 /// The control-plane DSNs, sealed directly with the platform KEK rather than a tenant DEK.
@@ -201,7 +195,7 @@ mod tests {
             ("tenant.ldap_connectors", "bind_password_sealed"),
             ("tenant.hooks", "secret_enc"),
             ("tenant.password_history", "secret_enc"),
-            ("tenant.email_connector", "secret_enc"),
+            ("tenant.delivery_connector", "secret_enc"),
         ] {
             assert!(
                 covered(table, column),
