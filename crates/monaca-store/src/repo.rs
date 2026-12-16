@@ -6596,7 +6596,9 @@ impl Store {
         .await?;
         Ok(rows
             .into_iter()
-            .map(|(id, redirect, post_logout, backchannel)| (id, (redirect, post_logout, backchannel)))
+            .map(|(id, redirect, post_logout, backchannel)| {
+                (id, (redirect, post_logout, backchannel))
+            })
             .collect())
     }
 

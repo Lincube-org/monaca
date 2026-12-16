@@ -353,10 +353,8 @@ pub async fn list_clients(
         .await?;
     let mut items = Vec::with_capacity(rows.len());
     for row in &rows {
-        let (redirect_uris, post_logout, backchannel) = metadata
-            .get(&row.id)
-            .cloned()
-            .unwrap_or_default();
+        let (redirect_uris, post_logout, backchannel) =
+            metadata.get(&row.id).cloned().unwrap_or_default();
         items.push(client_json(
             row,
             &redirect_uris,

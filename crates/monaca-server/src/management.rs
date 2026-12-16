@@ -3472,7 +3472,10 @@ pub async fn list_agents(
         items.push(agent_json(
             &org,
             &agent,
-            keys_by_agent.get(&agent.id).map(Vec::as_slice).unwrap_or(&[]),
+            keys_by_agent
+                .get(&agent.id)
+                .map(Vec::as_slice)
+                .unwrap_or(&[]),
         ));
     }
     tx.rollback().await?;
