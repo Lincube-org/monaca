@@ -974,7 +974,9 @@ mod tests {
         let mut config = prod_config();
         seed_all(&mut config);
         config.kek_hex = "11".repeat(32);
-        let err = config.validate().expect_err("the public dev fallback must fail");
+        let err = config
+            .validate()
+            .expect_err("the public dev fallback must fail");
         assert!(err.to_string().contains("public dev fallback"));
     }
 
