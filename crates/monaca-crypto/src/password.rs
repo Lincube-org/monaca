@@ -89,6 +89,14 @@ pub struct Argon2Params {
     pub parallelism: u32,
 }
 
+/// Minimum password-hashing cost accepted from deployment configuration. These are the OWASP
+/// baseline values used by the built-in defaults. Test callers may still construct a cheaper
+/// `Argon2Params` directly, but environment configuration cannot silently turn production into a
+/// fast password oracle.
+const MIN_MEMORY_KIB: u32 = 19_456;
+const MIN_ITERATIONS: u32 = 2;
+const MIN_PARALLELISM: u32 = 1;
+
 impl Default for Argon2Params {
     fn default() -> Self {
         Self {
@@ -104,9 +112,20 @@ impl Argon2Params {
     pub fn from_env() -> Self {
         let default = Self::default();
         Self {
-            memory_kib: env_u32("MONACA_ARGON2_MEMORY_KIB").unwrap_or(default.memory_kib),
+            memory_kib: env_u32("MONACA_ARGON2_MEMORY_KIB")
+                .unwrap_or(default.memory_kib),
             iterations: env_u32("MONACA_ARGON2_ITERATIONS").unwrap_or(default.iterations),
-            parallelism: env_u32("MONACA_ARGON2_PARALLELISM").unwrap_or(default.parallelism),
+            parallelism: env_u32("MONACA_ARGON2_PARALLELISM")
+                .unwrap_or(default.parallelism),
+        }
+        .enforce_minimum_cost()
+    }
+
+    fn enforce_minimum_cost(self) -> Self {
+        Self {
+            memory_kib: self.memory_kib.max(MIN_MEMORY_KIB),
+            iterations: self.iterations.max(MIN_ITERATIONS),
+            parallelism: self.parallelism.max(MIN_PARALLELISM),
         }
     }
 
@@ -230,6 +249,32 @@ mod tests {
         assert_eq!(params.memory_kib, 19_456);
         assert_eq!(params.iterations, 2);
         assert_eq!(params.parallelism, 1);
+    }
+
+    #[test]
+    fn environment_cost_cannot_fall_below_the_default_floor() {
+        assert_eq!(
+            Argon2Params {
+                memory_kib: 8,
+                iterations: 1,
+                parallelism: 0,
+            }
+            .enforce_minimum_cost(),
+            Argon2Params::default()
+        );
+        assert_eq!(
+            Argon2Params {
+                memory_kib: 32_768,
+                iterations: 3,
+                parallelism: 2,
+            }
+            .enforce_minimum_cost(),
+            Argon2Params {
+                memory_kib: 32_768,
+                iterations: 3,
+                parallelism: 2,
+            }
+        );
     }
 
     #[test]

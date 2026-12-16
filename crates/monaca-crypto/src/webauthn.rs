@@ -108,6 +108,7 @@ pub fn verify_registration(
 
     let auth = parse_authenticator_data(auth_data)?;
     check_rp_id(&auth, rp_id)?;
+    require_user_presence(auth.flags, "registration")?;
     let Some(credential) = auth.credential else {
         return Err(malformed("registration carries no attested credential"));
     };
@@ -149,11 +150,7 @@ pub fn verify_assertion(
 
     let auth = parse_authenticator_data(authenticator_data)?;
     check_rp_id(&auth, rp_id)?;
-    if auth.flags & FLAG_USER_PRESENT == 0 {
-        return Err(CryptoError::BadSignature(
-            "the authenticator did not assert user presence".to_owned(),
-        ));
-    }
+    require_user_presence(auth.flags, "assertion")?;
     if auth.credential.is_some() {
         return Err(malformed(
             "an assertion must not carry attested credential data",
@@ -225,6 +222,15 @@ fn check_rp_id(auth: &AuthenticatorData<'_>, rp_id: &str) -> Result<(), CryptoEr
         return Err(CryptoError::BadSignature(
             "the authenticator data is bound to another RP id".to_owned(),
         ));
+    }
+    Ok(())
+}
+
+fn require_user_presence(flags: u8, ceremony: &str) -> Result<(), CryptoError> {
+    if flags & FLAG_USER_PRESENT == 0 {
+        return Err(CryptoError::BadSignature(format!(
+            "the authenticator did not assert user presence during {ceremony}"
+        )));
     }
     Ok(())
 }
@@ -687,6 +693,16 @@ mod tests {
             error,
             CryptoError::Malformed(_) | CryptoError::BadSignature(_)
         ));
+    }
+
+    #[test]
+    fn registration_requires_user_presence() {
+        assert!(require_user_presence(FLAG_ATTESTED_CREDENTIAL, "registration").is_err());
+        assert!(require_user_presence(
+            FLAG_ATTESTED_CREDENTIAL | FLAG_USER_PRESENT,
+            "registration"
+        )
+        .is_ok());
     }
 
     #[test]

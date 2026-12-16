@@ -199,12 +199,18 @@ fn verify_inner(
         )));
     }
 
-    if let Some(typ) = header.typ.as_deref()
-        && typ != expected_typ
-    {
-        return Err(CryptoError::Claims(format!(
-            "typ `{typ}` is not `{expected_typ}`"
-        )));
+    match header.typ.as_deref() {
+        Some(typ) if typ == expected_typ => {}
+        Some(typ) => {
+            return Err(CryptoError::Claims(format!(
+                "typ `{typ}` is not `{expected_typ}`"
+            )));
+        }
+        None => {
+            return Err(CryptoError::Claims(format!(
+                "the JWS header has no `typ`; expected `{expected_typ}`"
+            )));
+        }
     }
 
     let kid = header
@@ -372,6 +378,23 @@ mod tests {
             .expect("signs");
         let error =
             verify_jws(&token, &[key.public_jwk().clone()], "JWT").expect_err("must refuse");
+        assert!(matches!(error, CryptoError::Claims(_)));
+    }
+
+    #[test]
+    fn a_missing_typ_is_refused() {
+        let key = pair();
+        let mut header = Header::new(Algorithm::ES256);
+        header.kid = Some(key.kid_string());
+        header.typ = None;
+        let token = encode(
+            &header,
+            &json!({"exp": 4_102_444_800i64}),
+            &EncodingKey::from_ec_der(key.pkcs8_der()),
+        )
+        .expect("signs");
+        let error = verify_jws(&token, &[key.public_jwk().clone()], "JWT")
+            .expect_err("a token without typ must not verify");
         assert!(matches!(error, CryptoError::Claims(_)));
     }
 

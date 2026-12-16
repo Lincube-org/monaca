@@ -310,4 +310,23 @@ describe("isolated MCP module host", () => {
     expect(harness.workerHeaders).toHaveLength(0);
     expect(harness.auditRecords).toHaveLength(0);
   });
+
+  test("rejects MCP subpaths before authentication, audit or worker forwarding", async () => {
+    const harness = await startHarness();
+    open.push(harness);
+    const response = await fetch(`${harness.gatewayUrl}/mcp/demo/rest/admin`, {
+      method: "POST",
+      headers: { authorization: "Bearer user-token", "content-type": "application/json" },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 5,
+        method: "tools/call",
+        params: { name: "list_notes", arguments: {} },
+      }),
+    });
+
+    expect(response.status).toBe(404);
+    expect(harness.workerHeaders).toHaveLength(0);
+    expect(harness.auditRecords).toHaveLength(0);
+  });
 });

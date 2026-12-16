@@ -220,6 +220,11 @@ ON CONFLICT (id) DO NOTHING;`,
     const auditSink = ctx.registry.resolve(AUDIT_SINK_TOKEN);
     const revocations = ctx.registry.tryResolve(REVOCATIONS_TOKEN);
 
+    app.use("*", async (c, next) => {
+      if (new URL(c.req.url).pathname !== ctx.mountPath) return c.notFound();
+      await next();
+    });
+
     app.use(
       "*",
       resourceGuard({

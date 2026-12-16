@@ -238,6 +238,13 @@ export class ModuleHost {
 
   private mount(manifest: ModuleManifest): void {
     const scoped = new Hono();
+    scoped.use("*", async (context, next) => {
+      const pathname = new URL(context.req.url).pathname;
+      if (!isSafeProxyPath(pathname) || pathname !== manifest.mountPath) {
+        return context.notFound();
+      }
+      await next();
+    });
     scoped.use("*", bodyLimit({ maxSize: 1_048_576 }));
     if (this.#workers.has(manifest.name)) {
       const auditSink = this.#options.auditSink;
@@ -368,8 +375,7 @@ export class ModuleHost {
     headers.set(MODULE_CAPABILITY_HEADER, capabilityHeader);
     try {
       const incoming = new URL(context.req.url);
-      if (!isSafeProxyPath(incoming.pathname) ||
-          (incoming.pathname !== manifest.mountPath && !incoming.pathname.startsWith(`${manifest.mountPath}/`))) {
+      if (!isSafeProxyPath(incoming.pathname) || incoming.pathname !== manifest.mountPath) {
         return context.notFound();
       }
       const response = await fetch(new URL(`${incoming.pathname}${incoming.search}`, worker.url), {
