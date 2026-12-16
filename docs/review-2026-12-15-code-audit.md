@@ -178,7 +178,7 @@ Token/Authorize、Management、Federation、SCIM/Accounts、Store core、Store p
 ### P3（第二批）
 - 登录是账号枚举 oracle：只有真实账号才计失败次数并跑 Argon2（`protocol.rs:826-850, 874-889`），锁定响应与延迟都和未知账号不同。
 - `GET …/audit/verify?from=N`（N>1）总是 `prev_hash_mismatch`（`verify.rs:131-158` 用 GENESIS 而不是第 N-1 行的哈希作锚）。
-- **TOTP 登录验证不记录已使用的时间步，同一验证码可在 ±1 步窗口内重放**【已修复于当前主线，等待 E2E】— `tenant.credentials.last_totp_step` 原子推进并拒绝已消费或更旧的计数，MFA TOTP 登录路径覆盖首次使用、并发重放与时钟偏差窗口；注册证明不消费登录计数。
+- **TOTP 登录验证不记录已使用的时间步，同一验证码可在 ±1 步窗口内重放**【已修复并经 E2E 验证】— `tenant.credentials.last_totp_step` 原子推进并拒绝已消费或更旧的计数，MFA TOTP 登录路径覆盖首次使用、并发重放与时钟偏差窗口；注册证明不消费登录计数。E2E 已通过普通 MFA、可信设备策略、强制 MFA 和跨重启流程。
 - `verify_jws` 不要求 `typ` 头存在（`jws.rs:202-208`）。
 - WebAuthn 注册断言不检查 UP 标志（`webauthn.rs:80-118`）；备用码是无盐 SHA-256（`secret.rs:44-46`）；Argon2 参数没有下限，客户端密钥校验与密码共用 4 个许可（`password.rs:102-133`）；Cedar 策略集每次判定解析两遍（`cedar.rs:48-53`）。
 - 生产配置仍有运维约束：`MONACA_INTERNAL_CLIENT_CERT_SHA256` 为空时会关闭证书钉扎，部署应按 R11-05 配置 sidecar 指纹；`MONACA_KEK=1111…11` 与 `MONACA_IP_RATE_LIMIT_PER_MINUTE=0` 已在当前主线拒绝，`0.0.0.0/0` 的可信代理也已拒绝。
@@ -190,4 +190,10 @@ Token/Authorize、Management、Federation、SCIM/Accounts、Store core、Store p
 
 本次补上 P2-14 中停用最后一个租户管理员的路径。账号停用与删除在租户数据库事务内共享 advisory lock，并检查仍活跃的管理员数量，因此并发操作也不能同时移除最后一个管理员。CLI 管理员降级继续保留原有 owner override 语义。`/metrics` 限流拒绝序列不再保留请求自选的 client_id 标签。P2-14 的其余子项仍按上文记录跟进。
 
-Rust 数据库回归测试覆盖最后管理员停用、删除及两个并发停用请求，也覆盖 TOTP 时间步的单次、旧步拒绝与正常步进。主线 Rust 测试、格式、Clippy、Linux/Windows 构建和 codegen 已通过；当前针对 TOTP 注册与登录边界的 E2E 重跑仍待完成。
+Rust 数据库回归测试覆盖最后管理员停用、删除及两个并发停用请求，也覆盖 TOTP 时间步的单次、旧步拒绝与正常步进。主线 Rust 测试、格式、Clippy、Linux/Windows 构建、codegen、WASM、benchmark 和 E2E 均已通过。
+
+### 复核补充（2026-12-16）
+
+当前源码复核确认以下审计项已经由后续主线实现关闭：P2-1 的客户端事务边界、P2-3 的 device/CIBA 发牌权限复核、P2-4 的 refresh 组织成员与 scope 复核、P2-12 的生产 HTTPS 外连、P2-14 的最后管理员保护、P2-15 的限流指标标签、P2-17 的 Syslog TCP 写超时，以及客户端 PATCH 的 JWKS/back-channel logout 持久化。
+
+仍需单独排期的项目包括 P2-5 中永久保留的导入幂等记录、P2-11 非工具 MCP transport surface、P2-18 租户池未命中时的控制面查询开销、P2-20 无租户头 API key 的多租户扫描、P2-21 中的无界读取与 N+1、P2-22 BFF refresh 并发协调与 CSRF、P3 中的运维和前端细节，以及 P2-14 里工作负载信任 jti、账号枚举、密码修改限流、CSV 公式注入和自定义字段 token 体积等问题。
