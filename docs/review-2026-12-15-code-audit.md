@@ -179,8 +179,8 @@ Token/Authorize、Management、Federation、SCIM/Accounts、Store core、Store p
 - 登录账号枚举【密码登录、重置验证码耗尽、CIBA hint 路径已修复】— 未知、停用、无密码和锁定账号现在都执行一次 Argon2 工作并统一回答 `401 MONACA_INVALID_CREDENTIALS`；密码重置在校验代码和猜测次数之后才查账号，耗尽路径统一回答 `401 MONACA_INVALID_VERIFICATION_CODE`；CIBA 未知 hint 使用不可审批的 decoy，初始响应、pending poll 和 expiry 与真实请求一致。
 - `GET …/audit/verify?from=N` 的后缀验证现在读取第 N-1 行的存储哈希作为锚点；从 1 开始仍使用 genesis。纯验证器测试覆盖有锚点和缺失锚点，server 数据库回归测试检查从 65 开始的 130 行链。
 - **TOTP 登录验证不记录已使用的时间步，同一验证码可在 ±1 步窗口内重放**【已修复并经 E2E 验证】— `tenant.credentials.last_totp_step` 原子推进并拒绝已消费或更旧的计数，MFA TOTP 登录路径覆盖首次使用、并发重放与时钟偏差窗口；注册证明不消费登录计数。E2E 已通过普通 MFA、可信设备策略、强制 MFA 和跨重启流程。
-- `verify_jws` 不要求 `typ` 头存在（`jws.rs:202-208`）。
-- WebAuthn 注册断言不检查 UP 标志（`webauthn.rs:80-118`）；备用码是无盐 SHA-256（`secret.rs:44-46`）；Argon2 参数没有下限，客户端密钥校验与密码共用 4 个许可（`password.rs:102-133`）；Cedar 策略集每次判定解析两遍（`cedar.rs:48-53`）。
+- 【已修复】`verify_jws` 要求 JWS header 的 `typ` 与调用方预期完全相同；WebAuthn 注册和断言都要求 UP 标志；Argon2 环境参数设置了 memory、iteration、parallelism 下限。WebAuthn 注册断言不检查 UP 标志与无 Argon2 下限这两项旧结论已过期。
+- 仍需处理的低优先级项包括备用码使用无盐 SHA-256（`secret.rs:44-46`），密码与客户端密钥验证共享最多 4 个 Argon2 并发许可但等待队列没有上限（`password.rs:102-133`），以及 Cedar 策略集每次判定解析两遍（`cedar.rs:48-53`）。
 - 生产配置仍有运维约束：`MONACA_INTERNAL_CLIENT_CERT_SHA256` 为空时会关闭证书钉扎，部署应按 R11-05 配置 sidecar 指纹；`MONACA_KEK=1111…11` 与 `MONACA_IP_RATE_LIMIT_PER_MINUTE=0` 已在当前主线拒绝，`0.0.0.0/0` 的可信代理也已拒绝。
 - `custom_host_gate` 实际在 CORS 层之内（`routes.rs:221-247`），与注释相反；指标以原始路径段作 `tenant` 标签（`metrics.rs:509-516`）；网关代理删除 `Host`，使自定义域名在「网关作边缘」的拓扑下不可达（`proxy.ts:17-29`）。
 
