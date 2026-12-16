@@ -295,7 +295,7 @@ async fn audit_verify() -> anyhow::Result<()> {
     let org = store.org_by_slug(&tenant, &org_slug).await?;
     let ctx = org.ctx(&tenant);
 
-    let mut tx = store.begin_org(&ctx).await?;
+    let mut tx = store.begin_org_read_only(&ctx).await?;
     let report = store
         .audit_verify(&mut *tx, &ctx.schema_name, 1, None)
         .await?;

@@ -812,6 +812,25 @@ impl Store {
         Ok(tx)
     }
 
+    /// Open a repeatable, read-only organization transaction for audit verification.
+    ///
+    /// The transaction characteristics must be set before the role and search path statements,
+    /// because PostgreSQL rejects `SET TRANSACTION` after the first transaction command.
+    pub async fn begin_org_read_only(
+        &self,
+        ctx: &OrgCtx,
+    ) -> Result<Transaction<'static, Postgres>, StoreError> {
+        validate_schema_name(&ctx.schema_name)?;
+        validate_role_name(&ctx.role_name)?;
+        let pool = self.tenant_pool(&ctx.tenant.db_name).await?;
+        let mut tx = pool.begin().await?;
+        sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+            .execute(&mut *tx)
+            .await?;
+        self.set_org_transaction_context(&mut tx, ctx).await?;
+        Ok(tx)
+    }
+
     /// Apply an organization role and search path to an existing tenant transaction.
     ///
     /// This lets multi-schema operations keep all organization writes on one transaction and

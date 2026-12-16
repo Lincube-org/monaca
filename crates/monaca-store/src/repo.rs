@@ -9738,6 +9738,9 @@ impl Store {
     ) -> Result<VerifyReport, StoreError> {
         let pool = self.tenant_pool(&tenant.db_name).await?;
         let mut tx = pool.begin().await?;
+        sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+            .execute(&mut *tx)
+            .await?;
         let report = self.audit_verify(&mut tx, "tenant", from, to).await?;
         tx.rollback().await?;
         Ok(report)
@@ -9750,9 +9753,6 @@ impl Store {
         from: i64,
         to: Option<i64>,
     ) -> Result<VerifyReport, StoreError> {
-        sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
-            .execute(&mut *conn)
-            .await?;
         let head = self.audit_head(conn, schema).await?;
         let to = to.unwrap_or(head.seq);
         let mut verifier = monaca_audit::ChainVerifier::new(head, from);

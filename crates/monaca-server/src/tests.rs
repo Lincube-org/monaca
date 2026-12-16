@@ -551,7 +551,7 @@ async fn audit_verification_walks_across_multiple_pages() {
 
     let mut tx = state
         .store
-        .begin_org(&ctx)
+        .begin_org_read_only(&ctx)
         .await
         .expect("read-only verification transaction");
     let report = state

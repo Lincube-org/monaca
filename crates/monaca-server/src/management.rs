@@ -4258,7 +4258,7 @@ pub async fn verify_audit(
     let ctx = org.ctx(&tenant);
     let from = bounds.from.unwrap_or(1).max(1);
 
-    let mut tx = state.store.begin_org(&ctx).await?;
+    let mut tx = state.store.begin_org_read_only(&ctx).await?;
     let report = state
         .store
         .audit_verify(&mut *tx, &ctx.schema_name, from, bounds.to)
