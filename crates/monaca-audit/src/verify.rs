@@ -127,43 +127,58 @@ impl VerifyReport {
 ///
 /// A prefix verification (`rows` ending before `head.seq`) reports `valid: false` with
 /// `reason: head_mismatch`, because §8.4 requires the recomputed head to equal the stored one.
-pub fn verify_chain(rows: &[StoredEvent], head: ChainHead, from: i64) -> VerifyReport {
-    let mut previous: Option<[u8; 32]> = None;
-    let mut checked = 0usize;
-    let mut expected_seq = from;
+pub struct ChainVerifier {
+    head: ChainHead,
+    from: i64,
+    expected_seq: i64,
+    previous: Option<[u8; 32]>,
+    checked: usize,
+    first_broken: Option<VerifyStop>,
+}
 
-    for row in rows {
-        // A gap means a row was deleted, so the walk cannot continue from here.
-        if row.chain.seq != expected_seq {
-            return VerifyReport {
-                valid: false,
-                checked,
-                head,
-                first_broken: Some(VerifyStop {
-                    seq: row.chain.seq,
-                    expected: expected_seq.to_string(),
-                    actual: row.chain.seq.to_string(),
-                    reason: VerifyReason::SeqGap,
-                }),
-            };
+impl ChainVerifier {
+    /// Start verifying a range that begins at `from`.
+    pub const fn new(head: ChainHead, from: i64) -> Self {
+        Self {
+            head,
+            from,
+            expected_seq: from,
+            previous: None,
+            checked: 0,
+            first_broken: None,
+        }
+    }
+
+    /// Add the next row in ascending sequence order.
+    ///
+    /// Once a row fails, later rows cannot repair the chain and are ignored.
+    pub fn push(&mut self, row: &StoredEvent) {
+        if self.first_broken.is_some() {
+            return;
+        }
+
+        if row.chain.seq != self.expected_seq {
+            self.first_broken = Some(VerifyStop {
+                seq: row.chain.seq,
+                expected: self.expected_seq.to_string(),
+                actual: row.chain.seq.to_string(),
+                reason: VerifyReason::SeqGap,
+            });
+            return;
         }
 
         // The row's `prev_hash` must equal the previous row's *stored* hash. Comparing stored to
-        // recomputed here (rather than to the previous stored value) is what catches a rewrite
-        // of an earlier row.
-        let previous_expected = previous.unwrap_or(crate::chain::GENESIS_HASH);
+        // recomputed here (rather than to the previous stored value) catches a rewrite earlier in
+        // the chain.
+        let previous_expected = self.previous.unwrap_or(crate::chain::GENESIS_HASH);
         if row.chain.prev_hash != previous_expected {
-            return VerifyReport {
-                valid: false,
-                checked,
-                head,
-                first_broken: Some(VerifyStop {
-                    seq: row.chain.seq,
-                    expected: crate::chain::hash_hex(&previous_expected),
-                    actual: crate::chain::hash_hex(&row.chain.prev_hash),
-                    reason: VerifyReason::PrevHashMismatch,
-                }),
-            };
+            self.first_broken = Some(VerifyStop {
+                seq: row.chain.seq,
+                expected: crate::chain::hash_hex(&previous_expected),
+                actual: crate::chain::hash_hex(&row.chain.prev_hash),
+                reason: VerifyReason::PrevHashMismatch,
+            });
+            return;
         }
 
         let recomputed = match chain_hash(&previous_expected, &row.event) {
@@ -171,81 +186,97 @@ pub fn verify_chain(rows: &[StoredEvent], head: ChainHead, from: i64) -> VerifyR
             Err(CanonicalizeError(detail)) => {
                 // An event that cannot be canonicalized cannot be verified; report it as a hash
                 // mismatch rather than pretending it is intact.
-                return VerifyReport {
-                    valid: false,
-                    checked,
-                    head,
-                    first_broken: Some(VerifyStop {
-                        seq: row.chain.seq,
-                        expected: format!("unhashable: {detail}"),
-                        actual: crate::chain::hash_hex(&row.chain.hash),
-                        reason: VerifyReason::HashMismatch,
-                    }),
-                };
+                self.first_broken = Some(VerifyStop {
+                    seq: row.chain.seq,
+                    expected: format!("unhashable: {detail}"),
+                    actual: crate::chain::hash_hex(&row.chain.hash),
+                    reason: VerifyReason::HashMismatch,
+                });
+                return;
             }
         };
 
         if recomputed != row.chain.hash {
+            self.first_broken = Some(VerifyStop {
+                seq: row.chain.seq,
+                expected: crate::chain::hash_hex(&recomputed),
+                actual: crate::chain::hash_hex(&row.chain.hash),
+                reason: VerifyReason::HashMismatch,
+            });
+            return;
+        }
+
+        self.previous = Some(recomputed);
+        self.checked += 1;
+        self.expected_seq = self.expected_seq.saturating_add(1);
+    }
+
+    /// Whether the first broken row has been found.
+    pub const fn is_broken(&self) -> bool {
+        self.first_broken.is_some()
+    }
+
+    /// Finish the walk, checking that it covered the chain through the stored head.
+    pub fn finish(self) -> VerifyReport {
+        if let Some(first_broken) = self.first_broken {
             return VerifyReport {
                 valid: false,
-                checked,
-                head,
+                checked: self.checked,
+                head: self.head,
+                first_broken: Some(first_broken),
+            };
+        }
+
+        // §8.4: `valid: true` requires `checked == head.seq - from + 1` and the recomputed head
+        // hash to equal the stored head. An empty range at `from == head.seq + 1` is vacuously
+        // complete.
+        let recomputed_head = self.previous.unwrap_or(crate::chain::GENESIS_HASH);
+        let expected_count = self.head.seq - self.from + 1;
+        let counted_ok = i64::try_from(self.checked)
+            .map(|checked| checked == expected_count)
+            .unwrap_or(false);
+        if !counted_ok {
+            return VerifyReport {
+                valid: false,
+                checked: self.checked,
+                head: self.head,
                 first_broken: Some(VerifyStop {
-                    seq: row.chain.seq,
-                    expected: crate::chain::hash_hex(&recomputed),
-                    actual: crate::chain::hash_hex(&row.chain.hash),
-                    reason: VerifyReason::HashMismatch,
+                    seq: self.from + i64::try_from(self.checked).unwrap_or(i64::MAX),
+                    expected: format!("{expected_count} row(s) from seq {}", self.from),
+                    actual: format!("{} row(s)", self.checked),
+                    reason: VerifyReason::HeadMismatch,
+                }),
+            };
+        }
+        if recomputed_head != self.head.hash {
+            return VerifyReport {
+                valid: false,
+                checked: self.checked,
+                head: self.head,
+                first_broken: Some(VerifyStop {
+                    seq: self.head.seq,
+                    expected: crate::chain::hash_hex(&recomputed_head),
+                    actual: self.head.hash_hex(),
+                    reason: VerifyReason::HeadMismatch,
                 }),
             };
         }
 
-        previous = Some(recomputed);
-        checked += 1;
-        expected_seq += 1;
+        VerifyReport {
+            valid: true,
+            checked: self.checked,
+            head: self.head,
+            first_broken: None,
+        }
     }
+}
 
-    // §8.4: `valid: true` requires `checked == head.seq - from + 1` and the recomputed head hash
-    // to equal the stored head. An empty range at `from == head.seq + 1` is vacuously complete.
-    let recomputed_head = previous.unwrap_or(crate::chain::GENESIS_HASH);
-    let expected_count = head.seq - from + 1;
-    let counted_ok = i64::try_from(checked)
-        .map(|checked| checked == expected_count)
-        .unwrap_or(false);
-
-    if !counted_ok {
-        return VerifyReport {
-            valid: false,
-            checked,
-            head,
-            first_broken: Some(VerifyStop {
-                seq: from + i64::try_from(checked).unwrap_or(i64::MAX),
-                expected: format!("{expected_count} row(s) from seq {from}"),
-                actual: format!("{checked} row(s)"),
-                reason: VerifyReason::HeadMismatch,
-            }),
-        };
+pub fn verify_chain(rows: &[StoredEvent], head: ChainHead, from: i64) -> VerifyReport {
+    let mut verifier = ChainVerifier::new(head, from);
+    for row in rows {
+        verifier.push(row);
     }
-
-    if recomputed_head != head.hash {
-        return VerifyReport {
-            valid: false,
-            checked,
-            head,
-            first_broken: Some(VerifyStop {
-                seq: head.seq,
-                expected: crate::chain::hash_hex(&recomputed_head),
-                actual: head.hash_hex(),
-                reason: VerifyReason::HeadMismatch,
-            }),
-        };
-    }
-
-    VerifyReport {
-        valid: true,
-        checked,
-        head,
-        first_broken: None,
-    }
+    verifier.finish()
 }
 
 /// The integrity of a *contiguous range*, as an export can state it — R10-01.

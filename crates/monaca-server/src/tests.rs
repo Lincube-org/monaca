@@ -513,6 +513,58 @@ async fn setup_db_env(
 }
 
 #[tokio::test]
+async fn audit_verification_walks_across_multiple_pages() {
+    use monaca_audit::{AuditActor, AuditActorType, AuditDecision, AuditEvent, AuditSubject};
+    use monaca_types::EventId;
+
+    let Some((state, tenant, org, admin, _admin_token)) = setup_db_env("auditpages").await else {
+        return;
+    };
+    let ctx = org.ctx(&tenant);
+    let mut tx = state
+        .store
+        .begin_org(&ctx)
+        .await
+        .expect("organization transaction");
+    for index in 0..130 {
+        let event = AuditEvent {
+            id: EventId::new(),
+            at: state.now(),
+            action: "audit.page_test".into(),
+            actor_chain: vec![AuditActor::account(admin.account_id())],
+            subject: AuditSubject {
+                subject_type: AuditActorType::Account,
+                id: Some(admin.account_id().to_typed_string()),
+            },
+            decision: AuditDecision::Allow,
+            grant_id: None,
+            jti: None,
+            payload: serde_json::json!({ "index": index }),
+        };
+        state
+            .store
+            .audit_append(&mut tx, &ctx.schema_name, &event)
+            .await
+            .expect("append audit event");
+    }
+    tx.commit().await.expect("commit audit events");
+
+    let mut tx = state
+        .store
+        .begin_org(&ctx)
+        .await
+        .expect("read-only verification transaction");
+    let report = state
+        .store
+        .audit_verify(&mut tx, &ctx.schema_name, 1, None)
+        .await
+        .expect("verify paged chain");
+    tx.rollback().await.expect("finish verification");
+    assert!(report.valid, "{report:?}");
+    assert_eq!(report.checked, 130);
+}
+
+#[tokio::test]
 async fn account_merge_refusal_leaves_every_organization_unchanged() {
     use monaca_types::{AccountId, TypedId};
 

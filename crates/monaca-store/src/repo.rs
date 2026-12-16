@@ -9,7 +9,7 @@ use std::collections::HashMap;
 
 use monaca_audit::{
     AuditActorType, AuditDecision, AuditEvent, AuditSubject, ChainFields, ChainHead, StoredEvent,
-    VerifyReport, chain_hash, verify_chain,
+    VerifyReport, chain_hash,
 };
 use monaca_types::{AccountId, AgentId, GrantId, KeyId, OrgId, RoleId, TypedId, WebhookId};
 use serde_json::Value;
@@ -1561,6 +1561,7 @@ const AUDIT_PAGE_PREDICATE: &str = "($1::bigint IS NULL OR seq < $1)
                AND ($7::timestamptz IS NULL OR at < $7)
                AND ($8::uuid IS NULL OR grant_id = $8)
                AND ($9::uuid IS NULL OR jti = $9)";
+const AUDIT_VERIFY_PAGE_SIZE: i64 = 128;
 
 impl Store {
     // ---------------------------------------------------------------- accounts
@@ -9698,6 +9699,30 @@ impl Store {
         .await?)
     }
 
+    /// One bounded page of ascending audit rows for chain verification.
+    async fn audit_rows_page(
+        &self,
+        conn: &mut PgConnection,
+        schema: &str,
+        from: i64,
+        to: i64,
+    ) -> Result<Vec<AuditRow>, StoreError> {
+        let schema = quote_ident(schema);
+        Ok(sqlx::query_as::<_, AuditRow>(q(format!(
+            "SELECT seq, id, at, action, actor_chain, subject_type, subject_id, subject_ref,
+                    decision, grant_id, jti, payload, prev_hash, hash
+             FROM {schema}.audit_events
+             WHERE seq >= $1 AND seq <= $2
+             ORDER BY seq
+             LIMIT $3"
+        )))
+        .bind(from)
+        .bind(to)
+        .bind(AUDIT_VERIFY_PAGE_SIZE)
+        .fetch_all(&mut *conn)
+        .await?)
+    }
+
     /// Verify a range — §8.4.
     /// Verify the tenant-level chain.
     ///
@@ -9712,8 +9737,10 @@ impl Store {
         to: Option<i64>,
     ) -> Result<VerifyReport, StoreError> {
         let pool = self.tenant_pool(&tenant.db_name).await?;
-        let mut conn = pool.acquire().await?;
-        self.audit_verify(&mut conn, "tenant", from, to).await
+        let mut tx = pool.begin().await?;
+        let report = self.audit_verify(&mut tx, "tenant", from, to).await?;
+        tx.rollback().await?;
+        Ok(report)
     }
 
     pub async fn audit_verify(
@@ -9723,13 +9750,36 @@ impl Store {
         from: i64,
         to: Option<i64>,
     ) -> Result<VerifyReport, StoreError> {
+        sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+            .execute(&mut *conn)
+            .await?;
         let head = self.audit_head(conn, schema).await?;
         let to = to.unwrap_or(head.seq);
-        let rows = self.audit_rows(conn, schema, from, to).await?;
-
-        let stored: Vec<StoredEvent> = rows.iter().map(AuditRow::stored_event).collect();
-
-        Ok(verify_chain(&stored, head, from))
+        let mut verifier = monaca_audit::ChainVerifier::new(head, from);
+        let mut cursor = from;
+        while cursor <= to {
+            let rows = self
+                .audit_rows_page(conn, schema, cursor, to)
+                .await?;
+            if rows.is_empty() {
+                break;
+            }
+            let page_len = rows.len();
+            for row in &rows {
+                verifier.push(&row.stored_event());
+                if verifier.is_broken() {
+                    break;
+                }
+            }
+            if verifier.is_broken() || i64::try_from(page_len).unwrap_or(i64::MAX) < AUDIT_VERIFY_PAGE_SIZE {
+                break;
+            }
+            let Some(next_seq) = rows.last().and_then(|row| row.seq.checked_add(1)) else {
+                break;
+            };
+            cursor = next_seq;
+        }
+        Ok(verifier.finish())
     }
 
     /// The newest dev mail row addressed to `to`, optionally filtered by `purpose`.

@@ -113,7 +113,7 @@
 
 ### 资源泄漏
 - **P2-15 限流拒绝指标以未认证的 `client_id` 作标签**【复核】— `metrics.rs:204-222`、`state.rs:246-256`：上限 4096，但淘汰是 `keys().next()`（任意项），攻击者轮换 id 会挤掉合法序列并撑大 `/metrics`。
-- **P2-16 `GET /v1/audit/verify` 把整条链读进内存**【复核】— `repo.rs:9518-9537` `to.unwrap_or(head.seq)`，处理器（`management.rs:4231-4237`）不设上限；导出路径有 5000 上限，这里没有。
+- **P2-16 `GET /v1/audit/verify` 把整条链读进内存**【复核，已修复于当前主线】— verifier 现在在 `REPEATABLE READ READ ONLY` 事务中按 128 行分页读取并增量校验，遇到首个破坏点立即停止，不再把整条链物化到进程内存。
 - **P2-17 处理失败时 syslog 的 `write_all` 无超时**【抽查】— `syslog.rs:119-150`：对端停止读取时写阻塞，队列满 512 后审计的 syslog 副本持续丢失。
 - **P2-22 网关 BFF**【抽查】— (a) `bff.ts:196-214`：access token 进入 30 秒窗口后，并行的 `/bff/api/*` 请求各自拿同一个 refresh token 去换，服务端的重用检测（P1-5）会吊销整族，网关随即 `sessions.destroy`；`tokenRequest` 在超时/网络错误时返回 `status: 0`，同样删会话——正常使用中被登出。(b) `bff.ts:316-332`：登出只删网关会话，不调用 `POST /t/{tenant}/oauth2/revoke`，refresh token 在其整个寿命内（默认 30 天）仍可用。(c) `/bff/*` 的状态变更路由只有 `SameSite=Lax`，没有 `Origin`/`Sec-Fetch-Site`/CSRF token 校验。(d) `RevocationLog.prune()`（`packages/mcp/src/revocation.ts:200`）在全部源码中无调用方，SSE 收到的每条吊销事件永久驻留内存。
 
