@@ -346,9 +346,8 @@ fn check_kind(kind: &str, value: &Value, max_length: Option<i32>) -> Result<(), 
             // Characters, not bytes: a 32-character Chinese value is 96 bytes and is inside a
             // 32-character limit. Counting bytes would refuse the tenants this feature is for.
             let length = text.chars().count();
-            if let Some(max) = max_length
-                && length > max as usize
-            {
+            let max = max_length.unwrap_or(MAX_TEXT_LEN);
+            if length > max as usize {
                 return Err(format!("must be at most {max} characters; it has {length}"));
             }
         }
@@ -1251,6 +1250,13 @@ mod tests {
         let too_long = "x".repeat(MAX_DESCRIPTION_LEN + 1);
         assert!(validate_definition("text", &ok, None, None).is_ok());
         assert!(validate_definition("text", &too_long, None, None).is_err());
+    }
+
+    #[test]
+    fn omitted_text_length_uses_the_token_safe_ceiling() {
+        let def = definition("bio", "text", false, None, None);
+        assert!(validate_value(&def, &Value::String("x".repeat(MAX_TEXT_LEN as usize))).is_ok());
+        assert!(validate_value(&def, &Value::String("x".repeat(MAX_TEXT_LEN as usize + 1))).is_err());
     }
 
     #[test]
