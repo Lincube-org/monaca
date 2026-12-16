@@ -118,7 +118,7 @@
 - **P2-22 网关 BFF**【抽查】— (a) `bff.ts:196-214`：access token 进入 30 秒窗口后，并行的 `/bff/api/*` 请求各自拿同一个 refresh token 去换，服务端的重用检测（P1-5）会吊销整族，网关随即 `sessions.destroy`；`tokenRequest` 在超时/网络错误时返回 `status: 0`，同样删会话——正常使用中被登出。(b) `bff.ts:316-332`：登出只删网关会话，不调用 `POST /t/{tenant}/oauth2/revoke`，refresh token 在其整个寿命内（默认 30 天）仍可用。(c) `/bff/*` 的状态变更路由只有 `SameSite=Lax`，没有 `Origin`/`Sec-Fetch-Site`/CSRF token 校验。(d) `RevocationLog.prune()`（`packages/mcp/src/revocation.ts:200`）在全部源码中无调用方，SSE 收到的每条吊销事件永久驻留内存。
 
 ### 性能
-- **P2-18 每次 `tenant_pool()` 都先做两次控制库查询 + KEK 解封，再查缓存**【复核】— `lib.rs:572-626`：`SELECT cluster_id FROM tenants`、`SELECT app_dsn_enc FROM clusters`、`open_any` 全在 `cached_pool` 之前；约 300 处调用点。控制池只有 `tenant_pool_size.max(2)`（默认 5）个连接，成为全请求路径的吞吐上限；`pool_stats` 把这些算作缓存命中，`/metrics` 看不到成本。修复：先按 `db_name` 查缓存，未命中时在 `connect` 闭包内再解析 DSN。
+- **P2-18 每次 `tenant_pool()` 都先做两次控制库查询 + KEK 解封，再查缓存**【已修复于当前主线】— 租户池现在先按 `db_name` 查询本地缓存，只有未命中时才查询集群、解封 app DSN 并建立连接；热租户请求不再占用控制池连接或执行 KEK 操作。
 - **P2-19 `GET /v1/me` 对租户内每个组织开一个事务**【复核】— `repo.rs:5669-5691` `account_orgs`；`delete_account`（`:4580-4632`）、`org_for_account`、`find_own_grant` 同形。
 - **P2-20 无 `X-Monaca-Tenant` 头的 API key 请求扫描所有租户**【复核】— `api_keys.rs:318-340`：每个活跃租户一次 `tenant_pool` + 一次查询，未认证即可触发，无 IP 限流。
 - **P2-21 其他 N+1 / 无界读取**【抽查】— `list_accounts` 每行一次 `account_roles`（`management.rs:905-912`）；`list_clients` 每客户端三次查询且无分页；`list_agents` 每 agent 一次 `agent_keys`；SCIM `GET /Users` 每行一次 `scim_external_id`，`GET /Groups` 无 LIMIT；审计列表每次 `count(*)`；rewrap 全表 `fetch_all` 后逐行 UPDATE（`rewrap.rs:200-266`）；账户导出三份内存副本（`account_bulk.rs:936-1027`）；每次外连新建 `reqwest::Client`（`outbound.rs:128-137`）；大小写敏感租户的用户名登录走顺序扫描（`repo.rs:3322-3338`，仅 `lower(value)` 索引）。

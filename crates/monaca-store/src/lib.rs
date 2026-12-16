@@ -587,32 +587,37 @@ impl Store {
         if !self.config.allow_control_db_user && self.config.app_url.is_none() {
             return Err(StoreError::TenantPoolsNotConfigured);
         }
-        let (cache_key, base) = if self.config.allow_control_db_user {
-            (db_name.to_owned(), self.config.control_url.clone())
-        } else {
-            let cluster_id: Option<uuid::Uuid> =
-                sqlx::query_scalar("SELECT cluster_id FROM tenants WHERE db_name = $1")
-                    .bind(db_name)
-                    .fetch_optional(&self.control)
-                    .await?;
-            let cluster_id =
-                cluster_id.ok_or_else(|| StoreError::UnknownTenant(db_name.to_owned()))?;
-            let sealed = self
-                .cluster_app_dsn_enc(cluster_id)
-                .await
-                .map_err(|_| StoreError::ClusterAppDsnUnavailable(cluster_id))?;
-            let keys = self
-                .platform_keys
-                .as_deref()
-                .ok_or(StoreError::ClusterDsnKeyUnavailable)?;
-            let opened = monaca_crypto::open_any(keys, &sealed)
-                .map_err(|_| StoreError::ClusterAppDsnUnavailable(cluster_id))?;
-            let base = String::from_utf8(opened)
-                .map_err(|_| StoreError::ClusterAppDsnUnavailable(cluster_id))?;
-            (format!("{cluster_id}/{db_name}"), base)
-        };
         let pool_db = db_name.to_owned();
+        let cache_key = db_name.to_owned();
+        let allow_control_db_user = self.config.allow_control_db_user;
+        let control_url = self.config.control_url.clone();
         self.cached_pool(&cache_key, || async move {
+            // Resolve the cluster and decrypt its app DSN only after the cache miss. A hot tenant
+            // request must not spend a control-pool connection and a KEK operation before finding
+            // the already-open tenant pool.
+            let base = if allow_control_db_user {
+                control_url
+            } else {
+                let cluster_id: Option<uuid::Uuid> =
+                    sqlx::query_scalar("SELECT cluster_id FROM tenants WHERE db_name = $1")
+                        .bind(&pool_db)
+                        .fetch_optional(&self.control)
+                        .await?;
+                let cluster_id =
+                    cluster_id.ok_or_else(|| StoreError::UnknownTenant(pool_db.clone()))?;
+                let sealed = self
+                    .cluster_app_dsn_enc(cluster_id)
+                    .await
+                    .map_err(|_| StoreError::ClusterAppDsnUnavailable(cluster_id))?;
+                let keys = self
+                    .platform_keys
+                    .as_deref()
+                    .ok_or(StoreError::ClusterDsnKeyUnavailable)?;
+                let opened = monaca_crypto::open_any(keys, &sealed)
+                    .map_err(|_| StoreError::ClusterAppDsnUnavailable(cluster_id))?;
+                String::from_utf8(opened)
+                    .map_err(|_| StoreError::ClusterAppDsnUnavailable(cluster_id))?
+            };
             let options = PgConnectOptions::from_str(&base)
                 .map_err(|err| StoreError::Database(format!("tenant pool URL: {err}")))?
                 .database(&pool_db);
