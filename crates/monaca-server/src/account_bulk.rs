@@ -193,12 +193,26 @@ pub(crate) fn parse_csv(input: &str) -> Result<CsvTable, CsvError> {
     Ok(CsvTable { header, records })
 }
 
-/// Escape one field for the writer. Only the characters that would change the parse are quoted.
+/// Escape one field for the writer and neutralize spreadsheet formulas.
+///
+/// CSV is data, but common spreadsheet programs interpret fields beginning with `=`, `+`, `-` or
+/// `@` as formulas even when the file is opened from an untrusted export. A leading apostrophe is
+/// the spreadsheet text marker and remains part of the CSV value, so the original account data is
+/// never executed as a formula.
 fn csv_escape(field: &str) -> String {
-    if field.contains(',') || field.contains('"') || field.contains('\n') || field.contains('\r') {
-        format!("\"{}\"", field.replace('"', "\"\""))
+    let safe = if field
+        .chars()
+        .next()
+        .is_some_and(|first| matches!(first, '=' | '+' | '-' | '@'))
+    {
+        format!("'{field}")
     } else {
         field.to_owned()
+    };
+    if safe.contains(',') || safe.contains('"') || safe.contains('\n') || safe.contains('\r') {
+        format!("\"{}\"", safe.replace('"', "\"\""))
+    } else {
+        safe
     }
 }
 
@@ -1155,6 +1169,24 @@ mod tests {
         assert_eq!(accounts.len(), 2);
         assert_eq!(accounts[0].display_name.as_deref(), Some("Ada, Countess"));
         assert_eq!(accounts[1].state.as_deref(), Some("disabled"));
+    }
+
+    #[test]
+    fn csv_export_neutralizes_spreadsheet_formula_prefixes() {
+        let text = export_csv(&[
+            export_row(
+                "=cmd@example.com",
+                "+447700900000",
+                Some("@formula"),
+                Some("-1"),
+                "active",
+            ),
+        ]);
+        assert!(text.contains("'=cmd@example.com"));
+        assert!(text.contains("'+447700900000"));
+        assert!(text.contains("'@formula"));
+        assert!(text.contains("'-1"));
+        assert!(!text.contains("\n=cmd@example.com"));
     }
 
     #[test]
