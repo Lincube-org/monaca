@@ -8,7 +8,7 @@
 use std::sync::Arc;
 
 use axum::Json;
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use monaca_audit::{AuditActorType, AuditDecision, AuditEvent, AuditSubject};
@@ -327,16 +327,27 @@ pub async fn create_client(
 }
 
 /// `GET /v1/clients` — every application in the tenant.
+#[derive(Debug, Deserialize, utoipa::IntoParams)]
+pub struct ClientListQuery {
+    /// Page size, default 50, maximum 200.
+    pub limit: Option<i64>,
+    /// The `cli_…` id returned by the previous page.
+    pub cursor: Option<String>,
+}
+
+/// `GET /v1/clients` — one bounded page of applications.
 #[utoipa::path(
     get,
     path = "/v1/clients",
     tag = "management",
     summary = "List applications",
+    params(ClientListQuery),
     responses((status = 200, description = "The applications.", body = ClientList))
 )]
 pub async fn list_clients(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
+    Query(query): Query<ClientListQuery>,
 ) -> Result<Json<ClientList>, ApiError> {
     let (tenant, _) = authorize_admin_family(
         &state,
@@ -345,7 +356,20 @@ pub async fn list_clients(
         ManagementFamily::Clients,
     )
     .await?;
-    let rows = state.store.clients(&tenant).await?;
+    let limit = query.limit.unwrap_or(50).clamp(1, 200);
+    let after = query
+        .cursor
+        .as_deref()
+        .map(ClientId::parse)
+        .transpose()
+        .map_err(|_| ApiError::problem(kinds::INVALID_REQUEST, "not a client cursor"))?
+        .map(|cursor| cursor.as_uuid());
+    let mut rows = state
+        .store
+        .clients_after(&tenant, after, limit + 1)
+        .await?;
+    let has_more = rows.len() as i64 > limit;
+    rows.truncate(limit as usize);
     let client_ids: Vec<Uuid> = rows.iter().map(|row| row.id).collect();
     let metadata = state
         .store
@@ -362,7 +386,13 @@ pub async fn list_clients(
             backchannel.as_deref(),
         ));
     }
-    Ok(Json(ClientList { items, next: None }))
+    let next = if has_more {
+        rows.last()
+            .map(|row| ClientId::from_uuid(row.id).to_typed_string())
+    } else {
+        None
+    };
+    Ok(Json(ClientList { items, next }))
 }
 
 /// `GET /v1/clients/{client}`.

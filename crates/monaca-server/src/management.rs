@@ -3445,11 +3445,32 @@ pub async fn remove_member(
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// The query of `GET /v1/orgs/{org}/agents`.
+#[derive(Debug, Deserialize, utoipa::IntoParams)]
+pub struct AgentListQuery {
+    /// Page size, default 50, maximum 200.
+    pub limit: Option<i64>,
+    /// The `agt_…` id returned by the previous page.
+    pub cursor: Option<String>,
+}
+
 /// `GET /v1/orgs/{org}/agents`.
+#[utoipa::path(
+    get,
+    path = "/v1/orgs/{org}/agents",
+    tag = "management",
+    summary = "List organization agents",
+    params(
+        ("org" = String, Path, description = "The organization slug."),
+        AgentListQuery
+    ),
+    responses((status = 200, description = "The agents in this organization."))
+)]
 pub async fn list_agents(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Path(org): Path<String>,
+    Query(query): Query<AgentListQuery>,
 ) -> Result<Json<Value>, ApiError> {
     let (tenant, _) = authorize_admin_family(
         &state,
@@ -3461,7 +3482,20 @@ pub async fn list_agents(
     let org = state.store.org_by_slug(&tenant, &org).await?;
     let ctx = org.ctx(&tenant);
     let mut tx = state.store.begin_org(&ctx).await?;
-    let agents = state.store.agents(&mut *tx).await?;
+    let limit = query.limit.unwrap_or(50).clamp(1, 200);
+    let after = query
+        .cursor
+        .as_deref()
+        .map(AgentId::parse)
+        .transpose()
+        .map_err(|_| ApiError::problem(kinds::INVALID_REQUEST, "not an agent cursor"))?
+        .map(|cursor| cursor.as_uuid());
+    let mut agents = state
+        .store
+        .agents_after(&mut *tx, after, limit + 1)
+        .await?;
+    let has_more = agents.len() as i64 > limit;
+    agents.truncate(limit as usize);
     let agent_ids: Vec<Uuid> = agents.iter().map(|agent| agent.id).collect();
     let keys_by_agent = state
         .store
@@ -3479,7 +3513,14 @@ pub async fn list_agents(
         ));
     }
     tx.rollback().await?;
-    Ok(Json(json!({ "items": items, "next": null })))
+    let next = if has_more {
+        agents
+            .last()
+            .map(|agent| agent.agent_id().to_typed_string())
+    } else {
+        None
+    };
+    Ok(Json(json!({ "items": items, "next": next })))
 }
 
 /// `GET /v1/orgs/{org}/agents/{agent}` — one agent, with its keys.

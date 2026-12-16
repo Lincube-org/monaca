@@ -73,6 +73,7 @@ use crate::state::AppState;
         crate::management::list_account_sessions,
         crate::management::revoke_account_session,
         crate::management::revoke_account_sessions,
+        crate::management::list_agents,
         crate::clients::list_clients,
         crate::clients::create_client,
         crate::clients::get_client,

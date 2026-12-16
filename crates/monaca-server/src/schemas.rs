@@ -161,7 +161,7 @@ impl CreatedClientView {
 pub struct ClientList {
     /// The applications.
     pub items: Vec<ClientView>,
-    /// Cursor for the next page; always `null` in M0.
+    /// The `cli_…` row id to pass as `cursor` for the next page.
     pub next: Option<String>,
 }
 

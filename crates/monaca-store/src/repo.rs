@@ -6658,17 +6658,37 @@ impl Store {
         Ok(id)
     }
 
-    /// Every client in the tenant, ordered by protocol id.
-    pub async fn clients(&self, tenant: &TenantRow) -> Result<Vec<ClientRow>, StoreError> {
+    /// One bounded page of clients, ordered by their stable row id.
+    pub async fn clients_after(
+        &self,
+        tenant: &TenantRow,
+        after: Option<Uuid>,
+        limit: i64,
+    ) -> Result<Vec<ClientRow>, StoreError> {
         let pool = self.tenant_pool(&tenant.db_name).await?;
-        Ok(sqlx::query_as::<_, ClientRow>(
-            "SELECT id, client_id, name, kind, secret_hash, token_auth_method, jwks, custom_css,
-                    tls_client_cert_sha256,
-                    cors_allowed_origins, scopes, grant_types, is_third_party, created_at
-             FROM tenant.clients ORDER BY client_id",
-        )
-        .fetch_all(&pool)
-        .await?)
+        let query = match after {
+            Some(after) => sqlx::query_as::<_, ClientRow>(
+                "SELECT id, client_id, name, kind, secret_hash, token_auth_method, jwks, custom_css,
+                        tls_client_cert_sha256,
+                        cors_allowed_origins, scopes, grant_types, is_third_party, created_at
+                 FROM tenant.clients
+                 WHERE id > $1
+                 ORDER BY id
+                 LIMIT $2",
+            )
+            .bind(after)
+            .bind(limit),
+            None => sqlx::query_as::<_, ClientRow>(
+                "SELECT id, client_id, name, kind, secret_hash, token_auth_method, jwks, custom_css,
+                        tls_client_cert_sha256,
+                        cors_allowed_origins, scopes, grant_types, is_third_party, created_at
+                 FROM tenant.clients
+                 ORDER BY id
+                 LIMIT $1",
+            )
+            .bind(limit),
+        };
+        Ok(query.fetch_all(&pool).await?)
     }
 
     /// Insert a client and its redirect URIs, atomically; a `client_id` another row holds is
@@ -9105,13 +9125,32 @@ impl Store {
         Ok(affected > 0)
     }
 
-    pub async fn agents(&self, conn: &mut PgConnection) -> Result<Vec<AgentRow>, StoreError> {
-        Ok(sqlx::query_as::<_, AgentRow>(
-            "SELECT id, name, description, owner_account_id, state, created_at
-             FROM agents ORDER BY created_at",
-        )
-        .fetch_all(&mut *conn)
-        .await?)
+    /// One bounded page of agents in an organisation, ordered by their stable row id.
+    pub async fn agents_after(
+        &self,
+        conn: &mut PgConnection,
+        after: Option<Uuid>,
+        limit: i64,
+    ) -> Result<Vec<AgentRow>, StoreError> {
+        let query = match after {
+            Some(after) => sqlx::query_as::<_, AgentRow>(
+                "SELECT id, name, description, owner_account_id, state, created_at
+                 FROM agents
+                 WHERE id > $1
+                 ORDER BY id
+                 LIMIT $2",
+            )
+            .bind(after)
+            .bind(limit),
+            None => sqlx::query_as::<_, AgentRow>(
+                "SELECT id, name, description, owner_account_id, state, created_at
+                 FROM agents
+                 ORDER BY id
+                 LIMIT $1",
+            )
+            .bind(limit),
+        };
+        Ok(query.fetch_all(&mut *conn).await?)
     }
 
     /// One agent by id.

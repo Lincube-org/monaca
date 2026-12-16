@@ -1228,6 +1228,37 @@ async function setup(
     return { ok: false, detail: `POST /v1/orgs/${ORG}/agents → ${agent.status} ${text(agent.body)}` };
   }
 
+  const pagingAgent = await call(`${base}/v1/orgs/${ORG}/agents`, {
+    method: "POST",
+    headers,
+    body: JSON.stringify({ name: `ci-bot-page-${runId}`, owner_account_id: accountId }),
+  });
+  const pagingAgentId = (pagingAgent.body as { id?: string })?.id;
+  if (pagingAgent.status !== 201 || pagingAgentId === undefined) {
+    return { ok: false, detail: `POST /v1/orgs/${ORG}/agents for pagination → ${pagingAgent.status} ${text(pagingAgent.body)}` };
+  }
+  const firstAgentPage = await call(`${base}/v1/orgs/${ORG}/agents?limit=1`, { headers });
+  const firstAgentPageBody = firstAgentPage.body as { items?: { id?: string }[]; next?: unknown };
+  if (firstAgentPage.status !== 200 || firstAgentPageBody.items?.length !== 1 || typeof firstAgentPageBody.next !== "string") {
+    return { ok: false, detail: `GET /v1/orgs/${ORG}/agents?limit=1 did not return a next cursor` };
+  }
+  const secondAgentPageUrl = new URL(`${base}/v1/orgs/${ORG}/agents`);
+  secondAgentPageUrl.searchParams.set("limit", "1");
+  secondAgentPageUrl.searchParams.set("cursor", firstAgentPageBody.next);
+  const secondAgentPage = await call(secondAgentPageUrl.href, { headers });
+  const secondAgentPageBody = secondAgentPage.body as { items?: { id?: string }[]; next?: unknown };
+  if (
+    secondAgentPage.status !== 200 ||
+    secondAgentPageBody.items?.length !== 1 ||
+    secondAgentPageBody.items[0]?.id === firstAgentPageBody.items[0]?.id
+  ) {
+    return { ok: false, detail: `GET /v1/orgs/${ORG}/agents?cursor=… did not advance to a distinct agent` };
+  }
+  const invalidAgentCursor = await call(`${base}/v1/orgs/${ORG}/agents?cursor=invalid`, { headers });
+  if (invalidAgentCursor.status !== 400) {
+    return { ok: false, detail: `GET /v1/orgs/${ORG}/agents accepted a malformed cursor` };
+  }
+
   const key = await generateAgentKey();
   const registered = await call(`${base}/v1/orgs/${ORG}/agents/${encodeURIComponent(agentId)}/keys`, {
     method: "POST",
@@ -5354,15 +5385,59 @@ async function clientFlow(base: string, adminToken: string): Promise<StepResult>
       renamed.status === 200 && (renamed.body as { name?: unknown })?.name === "Renamed App",
     ]);
 
-    const listed = await call(`${base}/v1/clients`, { headers });
-    const listedText = JSON.stringify(listed.body);
+    const listedClientIds = new Set<string>();
+    const listedProtocolIds = new Set<string>();
+    const seenCursors = new Set<string>();
+    let cursor: string | undefined;
+    let paginationValid = true;
+    let finished = false;
+    for (let pageNumber = 0; pageNumber < 500; pageNumber += 1) {
+      const pageUrl = new URL(`${base}/v1/clients`);
+      pageUrl.searchParams.set("limit", "1");
+      if (cursor !== undefined) pageUrl.searchParams.set("cursor", cursor);
+      const page = await call(pageUrl.href, { headers });
+      const body = page.body as {
+        items?: { id?: unknown; client_id?: unknown; client_secret?: unknown }[];
+        next?: unknown;
+      } | null;
+      if (page.status !== 200 || !Array.isArray(body?.items) || body.items.length > 1) {
+        paginationValid = false;
+        break;
+      }
+      for (const item of body.items) {
+        if (
+          typeof item.id !== "string" ||
+          typeof item.client_id !== "string" ||
+          item.client_secret !== undefined ||
+          listedClientIds.has(item.id)
+        ) {
+          paginationValid = false;
+          break;
+        }
+        listedClientIds.add(item.id);
+        listedProtocolIds.add(item.client_id);
+      }
+      if (!paginationValid) break;
+      if (body.next === null) {
+        finished = true;
+        break;
+      }
+      if (typeof body.next !== "string" || body.next === cursor || seenCursors.has(body.next)) {
+        paginationValid = false;
+        break;
+      }
+      seenCursors.add(body.next);
+      cursor = body.next;
+    }
     checks.push([
-      "GET /v1/clients lists both without secrets",
-      listed.status === 200 &&
-        listedText.includes(publicClientId) &&
-        listedText.includes(confidentialClientId) &&
-        !listedText.includes(rotatedSecret),
+      "GET /v1/clients follows bounded pages without duplicates or secrets",
+      paginationValid &&
+        finished &&
+        listedProtocolIds.has(publicClientId) &&
+        listedProtocolIds.has(confidentialClientId),
     ]);
+    const invalidClientCursor = await call(`${base}/v1/clients?cursor=invalid`, { headers });
+    checks.push(["GET /v1/clients rejects a malformed cursor", invalidClientCursor.status === 400]);
 
     // --- deleting an application ends its ability to ask for codes -------------------------------
     const removed = await call(`${base}/v1/clients/${publicRowId}`, { method: "DELETE", headers });
