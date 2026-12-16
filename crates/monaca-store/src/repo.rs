@@ -10047,6 +10047,34 @@ impl Store {
         .await?)
     }
 
+    /// The stored digest immediately before an audit verification range, when it exists.
+    async fn audit_previous_hash(
+        &self,
+        conn: &mut PgConnection,
+        schema: &str,
+        from: i64,
+    ) -> Result<Option<[u8; 32]>, StoreError> {
+        if from <= 1 {
+            return Ok(None);
+        }
+        let schema = quote_ident(schema);
+        let row: Option<(Vec<u8>,)> = sqlx::query_as(q(format!(
+            "SELECT hash FROM {schema}.audit_events WHERE seq = $1"
+        )))
+        .bind(from - 1)
+        .fetch_optional(&mut *conn)
+        .await?;
+        row.map(|(hash,)| {
+            hash.try_into().map_err(|bytes: Vec<u8>| {
+                StoreError::Database(format!(
+                    "audit predecessor hash is {} bytes",
+                    bytes.len()
+                ))
+            })
+        })
+        .transpose()
+    }
+
     /// Verify a range — §8.4.
     /// Verify the tenant-level chain.
     ///
@@ -10079,7 +10107,8 @@ impl Store {
     ) -> Result<VerifyReport, StoreError> {
         let head = self.audit_head(conn, schema).await?;
         let to = to.unwrap_or(head.seq);
-        let mut verifier = monaca_audit::ChainVerifier::new(head, from);
+        let previous = self.audit_previous_hash(conn, schema, from).await?;
+        let mut verifier = monaca_audit::ChainVerifier::with_previous(head, from, previous);
         let mut cursor = from;
         while cursor <= to {
             let rows = self.audit_rows_page(conn, schema, cursor, to).await?;

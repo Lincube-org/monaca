@@ -705,6 +705,20 @@ async fn audit_verification_walks_across_multiple_pages() {
     tx.rollback().await.expect("finish verification");
     assert!(report.valid, "{report:?}");
     assert_eq!(report.checked, 130);
+
+    let mut tx = state
+        .store
+        .begin_org_read_only(&ctx)
+        .await
+        .expect("read-only suffix verification transaction");
+    let suffix = state
+        .store
+        .audit_verify(&mut tx, &ctx.schema_name, 65, None)
+        .await
+        .expect("verify a valid audit suffix");
+    tx.rollback().await.expect("finish suffix verification");
+    assert!(suffix.valid, "{suffix:?}");
+    assert_eq!(suffix.checked, 66);
 }
 
 #[tokio::test]

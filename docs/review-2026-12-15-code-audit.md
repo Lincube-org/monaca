@@ -177,7 +177,7 @@ Token/Authorize、Management、Federation、SCIM/Accounts、Store core、Store p
 
 ### P3（第二批）
 - 登录账号枚举【密码登录、重置验证码耗尽、CIBA hint 路径已修复】— 未知、停用、无密码和锁定账号现在都执行一次 Argon2 工作并统一回答 `401 MONACA_INVALID_CREDENTIALS`；密码重置在校验代码和猜测次数之后才查账号，耗尽路径统一回答 `401 MONACA_INVALID_VERIFICATION_CODE`；CIBA 未知 hint 使用不可审批的 decoy，初始响应、pending poll 和 expiry 与真实请求一致。
-- `GET …/audit/verify?from=N`（N>1）总是 `prev_hash_mismatch`（`verify.rs:131-158` 用 GENESIS 而不是第 N-1 行的哈希作锚）。
+- `GET …/audit/verify?from=N` 的后缀验证现在读取第 N-1 行的存储哈希作为锚点；从 1 开始仍使用 genesis。纯验证器测试覆盖有锚点和缺失锚点，server 数据库回归测试检查从 65 开始的 130 行链。
 - **TOTP 登录验证不记录已使用的时间步，同一验证码可在 ±1 步窗口内重放**【已修复并经 E2E 验证】— `tenant.credentials.last_totp_step` 原子推进并拒绝已消费或更旧的计数，MFA TOTP 登录路径覆盖首次使用、并发重放与时钟偏差窗口；注册证明不消费登录计数。E2E 已通过普通 MFA、可信设备策略、强制 MFA 和跨重启流程。
 - `verify_jws` 不要求 `typ` 头存在（`jws.rs:202-208`）。
 - WebAuthn 注册断言不检查 UP 标志（`webauthn.rs:80-118`）；备用码是无盐 SHA-256（`secret.rs:44-46`）；Argon2 参数没有下限，客户端密钥校验与密码共用 4 个许可（`password.rs:102-133`）；Cedar 策略集每次判定解析两遍（`cedar.rs:48-53`）。

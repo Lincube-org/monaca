@@ -49,7 +49,7 @@ export function startSmsCapture(port: number): SmsCapture {
       Bun.sleepSync(250);
     }
   }
-  return { baseUrl: `http://127.0.0.1:${port}`, requests, stop: () => server.stop(true) };
+  return { baseUrl: `http://127.0.0.1:${server.port}`, requests, stop: () => server.stop(true) };
 }
 
 if (import.meta.main) {

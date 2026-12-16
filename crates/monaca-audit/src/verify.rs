@@ -132,6 +132,7 @@ pub struct ChainVerifier {
     from: i64,
     expected_seq: i64,
     previous: Option<[u8; 32]>,
+    missing_anchor: bool,
     checked: usize,
     first_broken: Option<VerifyStop>,
 }
@@ -139,11 +140,25 @@ pub struct ChainVerifier {
 impl ChainVerifier {
     /// Start verifying a range that begins at `from`.
     pub const fn new(head: ChainHead, from: i64) -> Self {
+        Self::with_previous(head, from, None)
+    }
+
+    /// Start verifying a range with the stored digest immediately before `from` as its anchor.
+    ///
+    /// A full-chain walk starts at genesis and uses [`Self::new`]. A suffix walk must supply the
+    /// predecessor's stored digest, otherwise the first row in the suffix would be compared to
+    /// genesis even though it belongs after an earlier event.
+    pub const fn with_previous(
+        head: ChainHead,
+        from: i64,
+        previous: Option<[u8; 32]>,
+    ) -> Self {
         Self {
             head,
             from,
             expected_seq: from,
-            previous: None,
+            previous,
+            missing_anchor: from > 1 && previous.is_none(),
             checked: 0,
             first_broken: None,
         }
@@ -154,6 +169,10 @@ impl ChainVerifier {
     /// Once a row fails, later rows cannot repair the chain and are ignored.
     pub fn push(&mut self, row: &StoredEvent) {
         if self.first_broken.is_some() {
+            return;
+        }
+        if self.missing_anchor {
+            self.first_broken = Some(missing_anchor_stop(self.from));
             return;
         }
 
@@ -226,6 +245,14 @@ impl ChainVerifier {
                 first_broken: Some(first_broken),
             };
         }
+        if self.missing_anchor {
+            return VerifyReport {
+                valid: false,
+                checked: self.checked,
+                head: self.head,
+                first_broken: Some(missing_anchor_stop(self.from)),
+            };
+        }
 
         // §8.4: `valid: true` requires `checked == head.seq - from + 1` and the recomputed head
         // hash to equal the stored head. An empty range at `from == head.seq + 1` is vacuously
@@ -268,6 +295,15 @@ impl ChainVerifier {
             head: self.head,
             first_broken: None,
         }
+    }
+}
+
+fn missing_anchor_stop(from: i64) -> VerifyStop {
+    VerifyStop {
+        seq: from,
+        expected: format!("anchor at seq {}", from - 1),
+        actual: "missing".to_owned(),
+        reason: VerifyReason::SeqGap,
     }
 }
 
@@ -588,10 +624,9 @@ mod tests {
 
     /// Verifying a sub-range works when its `prev_hash` is checked against the row before it.
     #[test]
-    fn a_verified_suffix_uses_the_row_before_it_as_the_chain_start() {
+    fn a_suffix_without_its_predecessor_is_rejected_as_incomplete() {
         let (rows, head) = build(4);
-        // Rows 3 and 4, starting from row 3's own `prev_hash` — which the walk reads from
-        // `previous.unwrap_or(GENESIS)`, so a suffix against genesis reports a mismatch.
+        // A suffix without its predecessor is not independently anchored and must still fail.
         let suffix = rows[2..].to_vec();
         let report = verify_chain(&suffix, head, 3);
         assert!(
@@ -600,8 +635,20 @@ mod tests {
         );
         assert_eq!(
             report.first_broken.expect("broken").reason,
-            VerifyReason::PrevHashMismatch
+            VerifyReason::SeqGap
         );
+    }
+
+    #[test]
+    fn a_verified_suffix_accepts_the_stored_predecessor_anchor() {
+        let (rows, head) = build(4);
+        let suffix = rows[2..].to_vec();
+        let previous = rows[1].chain.hash;
+        let mut verifier = ChainVerifier::with_previous(head, 3, Some(previous));
+        for row in &suffix {
+            verifier.push(row);
+        }
+        assert!(verifier.finish().valid);
     }
 
     #[test]

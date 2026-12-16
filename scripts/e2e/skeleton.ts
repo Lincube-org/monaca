@@ -9162,7 +9162,7 @@ async function smsVerificationFlow(base: string, adminToken: string): Promise<St
   const checks: [string, boolean][] = [];
   let detail = "";
 
-  const capturePort = Number(process.env.MONACA_SMS_CAPTURE_PORT ?? 38300);
+  const capturePort = Number(process.env.MONACA_SMS_CAPTURE_PORT ?? 0);
   const capture = startSmsCapture(capturePort);
   const sid = `AC${runId.replace(/[^a-z0-9]/gi, "").slice(0, 16)}`;
   const token = `token-${runId}`;

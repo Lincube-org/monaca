@@ -424,13 +424,9 @@ jobs:
       # Acceptance step 59 starts a local GitHub/Google mock on this base. The server accepts the
       # override only in dev/CI; a production process always calls the provider's real endpoints.
       MONACA_SOCIAL_PROVIDER_BASE_URL: http://127.0.0.1:38200
-      # Step 68 starts the local SMS capture on this port and points the server's Twilio base at
-      # it; the shortened TTL/cooldown make the expiry and resend branches testable without a
-      # ten-minute wait. The server ignores these outside dev/ci.
-      MONACA_SMS_PROVIDER_BASE_URL: http://127.0.0.1:38300
+      # The shortened SMS TTL/cooldown make expiry and resend branches testable without a ten-minute wait.
       MONACA_SMS_CODE_TTL_SECS: "15"
       MONACA_SMS_RESEND_SECS: "3"
-      MONACA_SMS_CAPTURE_PORT: "38300"
       MONACA_MAILER_POLL_SECS: "1"
       # Step 79 starts the local DNS TXT mock on this port and points custom-domain verification
       # at it; a production process always uses the system resolver. The one-second refresh makes
@@ -618,6 +614,18 @@ jobs:
             --out-dir .monaca/backups-all --retention-days 14
           test ! -d .monaca/backups-all/20000101T000000Z
           echo "backup-all: both databases dumped, an old directory was pruned"
+
+      - name: Allocate the SMS capture port
+        run: |
+          python3 - <<'PY' >> "$GITHUB_ENV"
+          import socket
+
+          with socket.socket() as listener:
+              listener.bind(("127.0.0.1", 0))
+              port = listener.getsockname()[1]
+          print(f"MONACA_SMS_CAPTURE_PORT={port}")
+          print(f"MONACA_SMS_PROVIDER_BASE_URL=http://127.0.0.1:{port}")
+          PY
 
       - name: Stage 0 — start the server and wait for /healthz
         run: |
