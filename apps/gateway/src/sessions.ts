@@ -56,6 +56,17 @@ export interface LoginTicket {
 
 export type MaybePromise<T> = T | Promise<T>;
 
+export type RefreshAttempt =
+  | { readonly ok: true; readonly tokens: BffTokens }
+  | { readonly ok: false; readonly status: number };
+
+export type RefreshOutcome =
+  | { readonly kind: "updated"; readonly tokens: BffTokens }
+  | { readonly kind: "current"; readonly tokens: BffTokens }
+  | { readonly kind: "missing" }
+  | { readonly kind: "no_refresh" }
+  | { readonly kind: "failed"; readonly status: number };
+
 /** Storage contract used by the BFF; production adapters may perform shared database I/O. */
 export interface SessionStorage {
   createTicket(browserCookie: string): MaybePromise<LoginTicket>;
@@ -64,6 +75,12 @@ export interface SessionStorage {
   updateAuthorization(id: string, authorization: { management: ManagementTier; roles: readonly BffRole[]; isTenantAdmin: boolean }): MaybePromise<void>;
   /** Atomically replaces a token set; false means another worker already rotated it. */
   updateTokens(id: string, tokens: BffTokens, expectedAccessToken?: string): MaybePromise<boolean>;
+  /** Coordinates a refresh across concurrent requests and gateway workers. */
+  refreshTokens(
+    id: string,
+    expectedAccessToken: string,
+    refresh: (refreshToken: string) => MaybePromise<RefreshAttempt>,
+  ): MaybePromise<RefreshOutcome>;
   get(id: string | undefined): MaybePromise<BffSession | undefined>;
   destroy(id: string | undefined): MaybePromise<void>;
   startSweep(): void;
@@ -93,6 +110,7 @@ export class SessionStore implements SessionStorage {
   readonly #tickets = new Map<string, LoginTicket>();
   readonly #ttlMs: number;
   #sweeper: ReturnType<typeof setInterval> | undefined;
+  readonly #refreshes = new Map<string, Promise<void>>();
 
   constructor(ttlSecs: number) {
     this.#ttlMs = ttlSecs * 1000;
@@ -175,6 +193,37 @@ export class SessionStore implements SessionStorage {
     if (expectedAccessToken !== undefined && session.tokens.accessToken !== expectedAccessToken && session.tokens.accessToken !== tokens.accessToken) return false;
     session.tokens = tokens;
     return true;
+  }
+
+  async refreshTokens(
+    id: string,
+    expectedAccessToken: string,
+    refresh: (refreshToken: string) => MaybePromise<RefreshAttempt>,
+  ): Promise<RefreshOutcome> {
+    const previous = this.#refreshes.get(id) ?? Promise.resolve();
+    const run = previous.catch(() => undefined).then(async (): Promise<RefreshOutcome> => {
+      const current = this.#sessions.get(id);
+      if (current === undefined) return { kind: "missing" };
+      if (current.tokens.accessToken !== expectedAccessToken) return { kind: "current", tokens: current.tokens };
+      const refreshToken = current.tokens.refreshToken;
+      if (refreshToken === undefined) return { kind: "no_refresh" };
+      let attempt: RefreshAttempt;
+      try {
+        attempt = await refresh(refreshToken);
+      } catch {
+        return { kind: "failed", status: 0 };
+      }
+      if (!attempt.ok) return { kind: "failed", status: attempt.status };
+      current.tokens = attempt.tokens;
+      return { kind: "updated", tokens: attempt.tokens };
+    });
+    const tracked = run.then(() => undefined, () => undefined);
+    this.#refreshes.set(id, tracked);
+    try {
+      return await run;
+    } finally {
+      if (this.#refreshes.get(id) === tracked) this.#refreshes.delete(id);
+    }
   }
 
   /** The live session for an id, or `undefined` when unknown or past its TTL. */
@@ -392,6 +441,38 @@ export class PostgresSessionStore implements SessionStorage {
         [hashId(id), hashId(tokens.accessToken), encodePayload(current, this.#key)],
       );
       return updated.length !== 0;
+    });
+  }
+
+  async refreshTokens(
+    id: string,
+    expectedAccessToken: string,
+    refresh: (refreshToken: string) => MaybePromise<RefreshAttempt>,
+  ): Promise<RefreshOutcome> {
+    return await this.#sql.begin(async (tx) => {
+      const rows = await tx.unsafe<{ payload: string; access_token_hash: string }[]>(
+        "SELECT payload, access_token_hash FROM gateway_sessions WHERE session_id_hash = $1 AND expires_at > now() FOR UPDATE",
+        [hashId(id)],
+      );
+      const row = rows[0];
+      if (row === undefined) return { kind: "missing" };
+      const current = decodePayload<BffSession>(row.payload, this.#key);
+      if (row.access_token_hash !== hashId(expectedAccessToken)) return { kind: "current", tokens: current.tokens };
+      const refreshToken = current.tokens.refreshToken;
+      if (refreshToken === undefined) return { kind: "no_refresh" };
+      let attempt: RefreshAttempt;
+      try {
+        attempt = await refresh(refreshToken);
+      } catch {
+        return { kind: "failed", status: 0 };
+      }
+      if (!attempt.ok) return { kind: "failed", status: attempt.status };
+      current.tokens = attempt.tokens;
+      await tx.unsafe(
+        "UPDATE gateway_sessions SET access_token_hash = $2, payload = $3 WHERE session_id_hash = $1 AND expires_at > now()",
+        [hashId(id), hashId(attempt.tokens.accessToken), encodePayload(current, this.#key)],
+      );
+      return { kind: "updated", tokens: attempt.tokens };
     });
   }
 

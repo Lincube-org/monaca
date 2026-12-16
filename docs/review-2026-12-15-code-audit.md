@@ -115,7 +115,7 @@
 - **P2-15 限流拒绝指标以未认证的 `client_id` 作标签**【已修复于当前主线】— 限流层仍区分 tenant、client 和 IP，但拒绝指标不再保存请求自选的 client_id，攻击者只能增加已有的有限维度。
 - **P2-16 `GET /v1/audit/verify` 把整条链读进内存**【复核，已修复于当前主线】— verifier 现在在 `REPEATABLE READ READ ONLY` 事务中按 128 行分页读取并增量校验，遇到首个破坏点立即停止，不再把整条链物化到进程内存。
 - **P2-17 处理失败时 syslog 的 `write_all` 无超时**【已修复于当前主线】— Syslog TCP 写入现在有 3 秒超时，超时会断开连接、计数并让后续消息尝试重连；审计主链仍不依赖 syslog。
-- **P2-22 网关 BFF**【抽查，部分已修复于当前主线】— cookie-authenticated POST/PATCH/PUT/DELETE 路由现在要求同源 `Origin` 或 `Sec-Fetch-Site`，并拒绝跨站登出与管理变更，Web 回归测试已覆盖。仍需处理 (a) access token 临近过期时并行请求的 refresh 协调，(b) 登出时撤销上游 refresh token，(c) `RevocationLog.prune()` 的实际调用与 SSE 读取超时。
+- **P2-22 网关 BFF**【抽查，部分已修复于当前主线】— cookie-authenticated POST/PATCH/PUT/DELETE 路由现在要求同源 `Origin` 或 `Sec-Fetch-Site`，并拒绝跨站登出与管理变更；同一会话的并行 refresh 现在由 SessionStorage 协调并只兑换一次，网络/5xx 暂时错误不会销毁会话，Web 回归测试已覆盖。仍需处理 (a) 登出时撤销上游 refresh token，(b) `RevocationLog.prune()` 的实际调用与 SSE 读取超时。
 
 ### 性能
 - **P2-18 每次 `tenant_pool()` 都先做两次控制库查询 + KEK 解封，再查缓存**【已修复于当前主线】— 租户池现在先按 `db_name` 查询本地缓存，只有未命中时才查询集群、解封 app DSN 并建立连接；热租户请求不再占用控制池连接或执行 KEK 操作。
@@ -196,4 +196,4 @@ Rust 数据库回归测试覆盖最后管理员停用、删除及两个并发停
 
 当前源码复核确认以下审计项已经由后续主线实现关闭：P2-1 的客户端事务边界、P2-3 的 device/CIBA 发牌权限复核、P2-4 的 refresh 组织成员与 scope 复核、P2-12 的生产 HTTPS 外连、P2-14 的最后管理员保护、P2-15 的限流指标标签、P2-17 的 Syslog TCP 写超时，以及客户端 PATCH 的 JWKS/back-channel logout 持久化。
 
-仍需单独排期的项目包括 P2-5 中永久保留的导入幂等记录、P2-11 非工具 MCP transport surface、P2-21 中的无界读取与 N+1、P2-22 BFF refresh 并发协调、上游 refresh 撤销、吊销日志清理与 SSE 读取超时、P3 中的运维和前端细节，以及 P2-14 里工作负载信任 jti、账号枚举、密码修改限流、CSV 公式注入和自定义字段 token 体积等问题。
+仍需单独排期的项目包括 P2-5 中永久保留的导入幂等记录、P2-11 非工具 MCP transport surface、P2-21 中的无界读取与 N+1、P2-22 BFF 上游 refresh 撤销、吊销日志清理与 SSE 读取超时、P3 中的运维和前端细节，以及 P2-14 里工作负载信任 jti、账号枚举、密码修改限流、CSV 公式注入和自定义字段 token 体积等问题。

@@ -24,8 +24,8 @@ import {
   type BffOrg,
   type BffRole,
   type BffSession,
-  type BffTokens,
   type ManagementTier,
+  type RefreshOutcome,
   type SessionStorage,
 } from "./sessions.ts";
 
@@ -210,36 +210,45 @@ function matchesSafeMethod(method: string): boolean {
 /** Refreshes the access token when it expires inside the 30 s window; throws when the session is dead. */
 async function ensureFreshToken(session: BffSession, deps: BffDeps): Promise<void> {
   if (session.tokens.expiresAt - Date.now() > REFRESH_WINDOW_MS) return;
-  const { refreshToken } = session.tokens;
-  // A session that cannot refresh is dead: drop it so the next request starts clean.
-  if (refreshToken === undefined) {
+  const expectedAccessToken = session.tokens.accessToken;
+  const outcome: RefreshOutcome = await deps.sessions.refreshTokens(
+    session.id,
+    expectedAccessToken,
+    async (refreshToken) => {
+      const result = await tokenRequest(deps, {
+        grant_type: "refresh_token",
+        refresh_token: refreshToken,
+        client_id: deps.config.consoleClientId,
+      });
+      return result.ok
+        ? {
+            ok: true,
+            tokens: {
+              accessToken: result.body.access_token,
+              refreshToken: result.body.refresh_token ?? refreshToken,
+              expiresAt: Date.now() + result.body.expires_in * 1000,
+            },
+          }
+        : { ok: false, status: result.status };
+    },
+  );
+  if (outcome.kind === "current" || outcome.kind === "updated") {
+    session.tokens = outcome.tokens;
+    return;
+  }
+  if (outcome.kind === "no_refresh" || outcome.kind === "missing") {
     deps.sessions.destroy(session.id);
     throw new UnauthenticatedError("no refresh token");
   }
-
-  const result = await tokenRequest(deps, {
-    grant_type: "refresh_token",
-    refresh_token: refreshToken,
-    client_id: deps.config.consoleClientId,
-  });
-  if (!result.ok) {
-    deps.logger.warn("bff: token refresh rejected", { status: result.status });
+  if (outcome.kind === "failed" && outcome.status >= 400 && outcome.status < 500) {
+    deps.logger.warn("bff: token refresh rejected", { status: outcome.status });
     deps.sessions.destroy(session.id);
     throw new UnauthenticatedError("refresh rejected");
   }
-  const tokens: BffTokens = {
-    accessToken: result.body.access_token,
-    refreshToken: result.body.refresh_token ?? refreshToken,
-    expiresAt: Date.now() + result.body.expires_in * 1000,
-  };
-  const updated = await deps.sessions.updateTokens(session.id, tokens, session.tokens.accessToken);
-  if (!updated) {
-    const current = await deps.sessions.get(session.id);
-    if (current === undefined) throw new UnauthenticatedError("session refresh raced");
-    session.tokens = current.tokens;
-    return;
-  }
-  session.tokens = tokens;
+  deps.logger.warn("bff: token refresh temporarily unavailable", {
+    status: outcome.kind === "failed" ? outcome.status : 0,
+  });
+  throw new UnauthenticatedError("refresh temporarily unavailable");
 }
 
 export function registerBffRoutes(app: Hono, deps: BffDeps): void {

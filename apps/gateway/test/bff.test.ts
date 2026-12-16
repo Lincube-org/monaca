@@ -427,6 +427,22 @@ describe("BFF session and API rewrite", () => {
     expect(seen.at(-1)?.authorization).toBe("Bearer at-refreshed");
   });
 
+  test("concurrent stale requests share one refresh", async () => {
+    const gateway = makeGateway();
+    const { cookie, sessionId } = await signIn(gateway);
+    const session = await gateway.sessions.get(sessionId);
+    expect(session).toBeDefined();
+    session!.tokens = { accessToken: "at-stale", refreshToken: "rt-1", expiresAt: Date.now() + 5_000 };
+    seen.length = 0;
+    const [first, second] = await Promise.all([
+      gateway.app.request(new Request(`${PUBLIC}/bff/api/orgs/acme/agents`, { headers: { cookie } })),
+      gateway.app.request(new Request(`${PUBLIC}/bff/api/orgs/acme/members`, { headers: { cookie } })),
+    ]);
+    expect(first.status).toBe(200);
+    expect(second.status).toBe(200);
+    expect(seen.filter((entry) => entry.path === "/t/demo/oauth2/token")).toHaveLength(1);
+  });
+
   test("a session with no refresh token cannot slide past expiry → 401", async () => {
     const gateway = makeGateway();
     const { cookie, sessionId } = await signIn(gateway);
