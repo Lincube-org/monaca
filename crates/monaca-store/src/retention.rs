@@ -65,13 +65,7 @@ impl Store {
             "window_start",
         )
         .await?;
-        removed += prune_batch(
-            &pool,
-            "import_jobs",
-            IMPORT_JOB_RETENTION,
-            "created_at",
-        )
-        .await?;
+        removed += prune_batch(&pool, "import_jobs", IMPORT_JOB_RETENTION, "created_at").await?;
 
         let mut tx = retention_tx(&pool).await?;
         removed += sqlx::query(
