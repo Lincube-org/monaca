@@ -145,6 +145,7 @@ const ACCEPTANCE_STEPS: { step: string; title: string; assertion: string }[] = [
     title: "email verification",
     assertion:
       "sign-up → GET /internal/mail code → sign-up/verify → token; sign-in/code → code → verify → token; " +
+      "known/unknown password-reset attempts share the same 401 through the guess limit; " +
       "password/forgot → password/reset → the old password is 401 and the new one signs in",
   },
   {
@@ -1911,8 +1912,8 @@ async function emailFlow(base: string, consoleSecret: string, internalSecret: st
   };
 
   /** The newest dev mail for this address and purpose, or undefined when none arrived. */
-  const mailCode = async (purpose: string): Promise<string | undefined> => {
-    const query = new URLSearchParams({ tenant: TENANT, to: email, purpose });
+  const mailCode = async (purpose: string, recipient = email): Promise<string | undefined> => {
+    const query = new URLSearchParams({ tenant: TENANT, to: recipient, purpose });
     const response = await call(`${base}/internal/mail?${query}`, {
       headers: { "x-monaca-internal-secret": internalSecret },
     });
@@ -1984,6 +1985,101 @@ async function emailFlow(base: string, consoleSecret: string, internalSecret: st
     });
     const codeToken = await exchange((codeVerify.body as { redirect_to?: unknown })?.redirect_to, codeSignIn.verifier);
     checks.push(["code sign-in issued a token", codeVerify.status === 200 && codeToken.status === 200]);
+
+    // Create a second real account for the password-reset enumeration regression. The original
+    // account remains available for the successful reset flow below.
+    const resetKnownEmail = `reset-known-${runId}@example.test`;
+    const resetKnownSignUp = await begin("reset-known-signup");
+    if (resetKnownSignUp === undefined) {
+      return { step: "8", title: "email verification", status: "fail", ms: Math.round(performance.now() - t), detail };
+    }
+    const resetKnownRequest = await call(
+      `${base}/t/${TENANT}/interaction/${resetKnownSignUp.interaction}/sign-up`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ email: resetKnownEmail }),
+      },
+    );
+    const resetKnownSignUpCode = await mailCode("sign_up", resetKnownEmail);
+    const resetKnownVerify = await call(
+      `${base}/t/${TENANT}/interaction/${resetKnownSignUp.interaction}/sign-up/verify`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          email: resetKnownEmail,
+          code: resetKnownSignUpCode ?? "",
+          password,
+          display_name: "Reset probe",
+        }),
+      },
+    );
+    checks.push([
+      "a second verified account is available for reset-attempt comparison",
+      resetKnownRequest.status === 200 && resetKnownVerify.status === 200,
+    ]);
+
+    const resetUnknownEmail = `reset-unknown-${runId}@example.test`;
+    const knownReset = await begin("known-reset-enum");
+    const unknownReset = await begin("unknown-reset-enum");
+    if (knownReset === undefined || unknownReset === undefined) {
+      return { step: "8", title: "email verification", status: "fail", ms: Math.round(performance.now() - t), detail };
+    }
+    const knownForgot = await call(
+      `${base}/t/${TENANT}/interaction/${knownReset.interaction}/password/forgot`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ email: resetKnownEmail }),
+      },
+    );
+    const unknownForgot = await call(
+      `${base}/t/${TENANT}/interaction/${unknownReset.interaction}/password/forgot`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ email: resetUnknownEmail }),
+      },
+    );
+    const knownResetCode = await mailCode("password_reset", resetKnownEmail);
+    const unknownResetCode = await mailCode("password_reset", resetUnknownEmail);
+    const resetAttemptsUseGenericErrors = async (
+      interaction: string,
+      recipient: string,
+      issuedCode: string | undefined,
+    ): Promise<boolean> => {
+      if (issuedCode === undefined) return false;
+      const wrongCode = issuedCode === "000000" ? "000001" : "000000";
+      const results: HttpResult[] = [];
+      for (let attempt = 0; attempt < 6; attempt += 1) {
+        results.push(await call(
+          `${base}/t/${TENANT}/interaction/${interaction}/password/reset`,
+          {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ email: recipient, code: wrongCode, password: "Reset-Probe-Password-739!" }),
+          },
+        ));
+      }
+      return results.every(
+        (result) => result.status === 401 &&
+          (result.body as { monaca_error_code?: unknown } | undefined)?.monaca_error_code ===
+            "MONACA_INVALID_VERIFICATION_CODE",
+      );
+    };
+    checks.push([
+      "reset requests respond the same for known and unknown addresses",
+      knownForgot.status === 200 && unknownForgot.status === 200,
+    ]);
+    const [knownResetAttempts, unknownResetAttempts] = await Promise.all([
+      resetAttemptsUseGenericErrors(knownReset.interaction, resetKnownEmail, knownResetCode),
+      resetAttemptsUseGenericErrors(unknownReset.interaction, resetUnknownEmail, unknownResetCode),
+    ]);
+    checks.push([
+      "password reset keeps the same 401 through the guess limit for known and unknown addresses",
+      knownResetAttempts && unknownResetAttempts,
+    ]);
 
     // --- password reset: forgot → mail → reset → token -----------------------------------------
     const reset = await begin("reset");
