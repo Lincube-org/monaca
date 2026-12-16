@@ -296,6 +296,16 @@ pub async fn create_connector(
             (authorize, token, userinfo, normalise_scopes(&body.scopes)?)
         }
     };
+    if state.config.production
+        && [&authorize_url, &token_url, &userinfo_url]
+            .iter()
+            .any(|url| !crate::outbound::is_https(url))
+    {
+        return Err(ApiError::problem(
+            kinds::INVALID_REQUEST,
+            "social connector endpoints must use https in production",
+        ));
+    }
 
     let sealed = seal(&state.tenant_dek(&tenant)?, body.client_secret.as_bytes())
         .map_err(ApiError::internal)?;
