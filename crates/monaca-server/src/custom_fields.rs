@@ -1256,7 +1256,9 @@ mod tests {
     fn omitted_text_length_uses_the_token_safe_ceiling() {
         let def = definition("bio", "text", false, None, None);
         assert!(validate_value(&def, &Value::String("x".repeat(MAX_TEXT_LEN as usize))).is_ok());
-        assert!(validate_value(&def, &Value::String("x".repeat(MAX_TEXT_LEN as usize + 1))).is_err());
+        assert!(
+            validate_value(&def, &Value::String("x".repeat(MAX_TEXT_LEN as usize + 1))).is_err()
+        );
     }
 
     #[test]
