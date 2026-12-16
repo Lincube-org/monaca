@@ -103,6 +103,29 @@ async function tokenRequest(
   }
 }
 
+async function revokeRefreshToken(deps: BffDeps, refreshToken: string): Promise<boolean> {
+  const { config } = deps;
+  const basic = Buffer.from(`${config.consoleClientId}:${config.consoleClientSecret}`).toString("base64");
+  try {
+    const response = await fetch(new URL(`/t/${encodeURIComponent(config.tenant)}/oauth2/revoke`, config.serverUrl), {
+      method: "POST",
+      headers: {
+        "content-type": "application/x-www-form-urlencoded",
+        authorization: `Basic ${basic}`,
+        accept: "application/json",
+      },
+      body: new URLSearchParams({ token: refreshToken, token_type_hint: "refresh_token" }).toString(),
+      signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
+    });
+    return response.ok;
+  } catch (error) {
+    deps.logger.warn("bff: upstream refresh revocation failed", {
+      error: error instanceof Error ? error.message : String(error),
+    });
+    return false;
+  }
+}
+
 interface MeResponse {
   management?: unknown;
   roles?: unknown;
@@ -346,6 +369,10 @@ export function registerBffRoutes(app: Hono, deps: BffDeps): void {
       return problem(403, "MONACA_CSRF_BLOCKED", "Cross-origin request refused");
     }
     const id = readCookie(c.req.header("cookie"), config.sessionCookieName);
+    const session = await sessions.get(id);
+    if (session?.tokens.refreshToken !== undefined) {
+      await revokeRefreshToken(deps, session.tokens.refreshToken);
+    }
     await sessions.destroy(id);
     logger.debug("bff: logout", { had_session: id !== undefined });
     // Destroying the BFF session is not signing out: the IdP still holds its own session cookie, so

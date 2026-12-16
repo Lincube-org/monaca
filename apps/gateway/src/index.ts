@@ -92,6 +92,10 @@ export function createGateway(options: GatewayOptions = {}): Gateway {
     : new SessionStore(config.sessionTtlSecs);
   // The guard's local revocation set is owned by the host, not by worker code.
   const revocationLogs = new Map<string, RevocationLog>();
+  const revocationPruner = setInterval(() => {
+    for (const log of revocationLogs.values()) log.prune();
+  }, 60_000);
+  revocationPruner.unref?.();
   const revocations = {
     isRevoked(query: { grantId?: string; jti: string }): boolean {
       for (const log of revocationLogs.values()) if (log.isRevoked(query)) return true;
@@ -255,6 +259,7 @@ export function createGateway(options: GatewayOptions = {}): Gateway {
       await Promise.all(streams.map((stream) => stream.loop.catch(() => undefined)));
       revocationStreams.clear();
       revocationLogs.clear();
+      clearInterval(revocationPruner);
       sessions.stopSweep();
       server?.stop(true);
       server = undefined;

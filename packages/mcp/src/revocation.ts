@@ -140,7 +140,7 @@ export class RevocationLog implements RevocationLookup {
 
   /** How many entries are currently held, for tests and metrics. */
   get size(): number {
-    return this.grants.size + this.tokens.size;
+    return this.grants.size + this.agents.size + this.tokens.size;
   }
 
   /**

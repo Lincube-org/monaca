@@ -82,6 +82,9 @@ beforeAll(() => {
           scope: "openid monaca:admin",
         });
       }
+      if (url.pathname === "/t/demo/oauth2/revoke") {
+        return new Response(null, { status: 200 });
+      }
       if (url.pathname === "/readyz") {
         return Response.json(readyzBody, { status: readyzStatus });
       }
@@ -461,6 +464,9 @@ describe("BFF session and API rewrite", () => {
     expect(res.status).toBe(200);
     expect(res.headers.get("set-cookie")).toContain("Max-Age=0");
     expect(await gateway.sessions.get(sessionId)).toBeUndefined();
+    const revoke = seen.find((entry) => entry.path === "/t/demo/oauth2/revoke");
+    expect(revoke).toBeDefined();
+    expect(new URLSearchParams(revoke?.body ?? "").get("token")).toBe("rt-1");
     // Clearing the gateway session leaves the provider's own cookie in place; the browser has to
     // visit end-session or the next /bff/login completes without asking for a password.
     const body = await res.json() as { logout_url: string };
