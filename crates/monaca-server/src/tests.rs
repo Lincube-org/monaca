@@ -601,13 +601,9 @@ async fn last_active_tenant_admin_cannot_be_disabled_or_deleted() {
     let first_event = event_for(account_id);
     let second_event = event_for(second_admin_id);
     let (first, second) = tokio::join!(
-        state.store.set_account_state_audited(
-            &tenant,
-            account_id,
-            "disabled",
-            true,
-            &first_event,
-        ),
+        state
+            .store
+            .set_account_state_audited(&tenant, account_id, "disabled", true, &first_event),
         state.store.set_account_state_audited(
             &tenant,
             second_admin_id,
