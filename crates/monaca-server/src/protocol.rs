@@ -3015,14 +3015,9 @@ pub async fn password_reset(
     let email = normalise_email(&body.email)?;
     let local_part = email.split('@').next().unwrap_or(&email);
     check_password(&body.password, &experience, &[local_part])?;
-    let code_id = verify_verification_code(
-        &state,
-        &tenant,
-        PURPOSE_PASSWORD_RESET,
-        &email,
-        &body.code,
-    )
-    .await?;
+    let code_id =
+        verify_verification_code(&state, &tenant, PURPOSE_PASSWORD_RESET, &email, &body.code)
+            .await?;
 
     let Some((account, _)) = state.store.account_by_email(&tenant, &email).await? else {
         consume_verified_code(&state, &tenant, code_id).await?;
