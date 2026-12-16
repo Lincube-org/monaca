@@ -567,6 +567,8 @@ impl Config {
         }
         if self.kek_hex.is_empty() {
             problems.push("MONACA_KEK is not set (must be 32 bytes, 64 hex characters)".to_owned());
+        } else if self.kek_hex.eq_ignore_ascii_case(&"11".repeat(32)) {
+            problems.push("MONACA_KEK must not be the public dev fallback".to_owned());
         } else if let Err(err) = monaca_crypto::EnvKeyProvider::from_hex(&self.kek_hex) {
             // `err` reports the shape (`not hex`, `wrong length`), never the value.
             problems.push(format!("MONACA_KEK is invalid: {err}"));
@@ -968,6 +970,12 @@ mod tests {
         config.dev_kek_supplied = true;
         let err = config.validate().expect_err("must fail");
         assert!(err.to_string().contains("MONACA_DEV_KEK"));
+
+        let mut config = prod_config();
+        seed_all(&mut config);
+        config.kek_hex = "11".repeat(32);
+        let err = config.validate().expect_err("the public dev fallback must fail");
+        assert!(err.to_string().contains("public dev fallback"));
     }
 
     #[test]

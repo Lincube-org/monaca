@@ -181,7 +181,7 @@ Token/Authorize、Management、Federation、SCIM/Accounts、Store core、Store p
 - **TOTP 登录验证不记录已使用的时间步，同一验证码可在 ±1 步窗口内重放**【已修复于当前主线，等待 E2E】— `tenant.credentials.last_totp_step` 原子推进并拒绝已消费或更旧的计数，MFA TOTP 登录路径覆盖首次使用、并发重放与时钟偏差窗口；注册证明不消费登录计数。
 - `verify_jws` 不要求 `typ` 头存在（`jws.rs:202-208`）。
 - WebAuthn 注册断言不检查 UP 标志（`webauthn.rs:80-118`）；备用码是无盐 SHA-256（`secret.rs:44-46`）；Argon2 参数没有下限，客户端密钥校验与密码共用 4 个许可（`password.rs:102-133`）；Cedar 策略集每次判定解析两遍（`cedar.rs:48-53`）。
-- 生产配置缺项：接受 `MONACA_KEK=1111…11`、全空白的 `MONACA_INTERNAL_CLIENT_CERT_SHA256`（pin 被关）、`MONACA_IP_RATE_LIMIT_PER_MINUTE=0`、`0.0.0.0/0` 的可信代理（`config.rs:262-320`）。
+- 生产配置仍有运维约束：`MONACA_INTERNAL_CLIENT_CERT_SHA256` 为空时会关闭证书钉扎，部署应按 R11-05 配置 sidecar 指纹；`MONACA_KEK=1111…11` 与 `MONACA_IP_RATE_LIMIT_PER_MINUTE=0` 已在当前主线拒绝，`0.0.0.0/0` 的可信代理也已拒绝。
 - `custom_host_gate` 实际在 CORS 层之内（`routes.rs:221-247`），与注释相反；指标以原始路径段作 `tenant` 标签（`metrics.rs:509-516`）；网关代理删除 `Host`，使自定义域名在「网关作边缘」的拓扑下不可达（`proxy.ts:17-29`）。
 
 ## 主线修复状态更新（2026-12-16）
