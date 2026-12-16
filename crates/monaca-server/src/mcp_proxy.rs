@@ -24,6 +24,7 @@
 //! proxy that dies mid-flight still left evidence of what it was about to do, and a failed append is
 //! a `503` — the same rule the governed agent-tool path follows.
 
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use axum::body::Bytes;
@@ -43,6 +44,8 @@ use crate::state::AppState;
 /// The lifetime of the identity token handed upstream. Short by design: it is a statement about one
 /// call, and the token is minted per request.
 const IDENTITY_TTL: Duration = Duration::seconds(60);
+/// MCP servers can return tool results, but one upstream response must not allocate without bound.
+const MAX_UPSTREAM_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
 
 /// Headers that belong to one hop and must not be forwarded (RFC 7230 §6.1).
 const HOP_BY_HOP: &[&str] = &[
@@ -162,9 +165,7 @@ fn normalize_tool_calls(
         .iter()
         .filter_map(|item| {
             let object = item.as_object()?;
-            if object.get("jsonrpc").and_then(Value::as_str) != Some("2.0")
-                || object.get("method").and_then(Value::as_str) != Some("tools/call")
-            {
+            if object.get("method").and_then(Value::as_str) != Some("tools/call") {
                 return None;
             }
             let name = object
@@ -173,6 +174,16 @@ fn normalize_tool_calls(
                 .and_then(Value::as_str)
                 .unwrap_or("")
                 .to_owned();
+            if object.get("jsonrpc").and_then(Value::as_str) != Some("2.0") {
+                return Some(ToolCall {
+                    name,
+                    required_scopes: Vec::new(),
+                    denial: Some(ToolDenial {
+                        reason: "invalid_jsonrpc_version",
+                        missing: None,
+                    }),
+                });
+            }
             let Some(scopes) = tool_scopes.get(&name).and_then(Value::as_array) else {
                 return Some(ToolCall {
                     name,
@@ -210,6 +221,67 @@ fn authorization_scheme(value: &str) -> Option<(&str, &str)> {
     } else {
         None
     }
+}
+
+fn percent_decode_path(value: &str) -> Option<String> {
+    fn hex_value(byte: u8) -> Option<u8> {
+        match byte {
+            b'0'..=b'9' => Some(byte - b'0'),
+            b'a'..=b'f' => Some(byte - b'a' + 10),
+            b'A'..=b'F' => Some(byte - b'A' + 10),
+            _ => None,
+        }
+    }
+
+    let input = value.as_bytes();
+    let mut decoded = Vec::with_capacity(input.len());
+    let mut index = 0;
+    while index < input.len() {
+        if input[index] == b'%' {
+            let high = hex_value(*input.get(index + 1)?)?;
+            let low = hex_value(*input.get(index + 2)?)?;
+            decoded.push((high << 4) | low);
+            index += 3;
+        } else {
+            decoded.push(input[index]);
+            index += 1;
+        }
+    }
+    String::from_utf8(decoded).ok()
+}
+
+fn safe_upstream_path(base_url: &str, target: &str, rest: &str) -> bool {
+    let lowercase_rest = rest.to_ascii_lowercase();
+    if rest.contains('\\')
+        || lowercase_rest.contains("%2f")
+        || lowercase_rest.contains("%5c")
+        || lowercase_rest.contains("%25")
+    {
+        return false;
+    }
+    let Some(decoded_rest) = percent_decode_path(rest) else {
+        return false;
+    };
+    if decoded_rest.contains('\\')
+        || decoded_rest
+            .split('/')
+            .any(|segment| segment == "." || segment == "..")
+    {
+        return false;
+    }
+
+    let (Ok(base), Ok(target)) = (
+        reqwest::Url::parse(base_url),
+        reqwest::Url::parse(target),
+    ) else {
+        return false;
+    };
+    let base_path = base.path().trim_end_matches('/');
+    let target_path = target.path();
+    target_path == base_path
+        || target_path
+            .strip_prefix(base_path)
+            .is_some_and(|suffix| suffix.starts_with('/'))
 }
 
 async fn forward(
@@ -328,7 +400,7 @@ async fn forward(
             )
             .await;
         }
-        let (kind, detail) = evaluated
+        let (reason, detail) = evaluated
             .iter()
             .find_map(|call| {
                 call.denial
@@ -337,15 +409,20 @@ async fn forward(
             })
             .unwrap_or(("unknown_tool", None));
         return Err(ApiError::problem(
-            if kind == "insufficient_scope" {
-                kinds::INSUFFICIENT_SCOPE
-            } else {
-                kinds::TOOL_UNKNOWN
+            match reason {
+                "insufficient_scope" => kinds::INSUFFICIENT_SCOPE,
+                "invalid_jsonrpc_version" => kinds::INVALID_REQUEST,
+                _ => kinds::TOOL_UNKNOWN,
             },
-            detail.map_or_else(
-                || "this tool is not exposed by the server".to_owned(),
-                |missing| format!("this tool requires `{missing}`"),
-            ),
+            match (reason, detail) {
+                ("insufficient_scope", Some(missing)) => {
+                    format!("this tool requires `{missing}`")
+                }
+                ("invalid_jsonrpc_version", _) => {
+                    "tools/call must use JSON-RPC version 2.0".to_owned()
+                }
+                _ => "this tool is not exposed by the server".to_owned(),
+            },
         ));
     }
 
@@ -422,6 +499,12 @@ async fn forward(
         target.push('?');
         target.push_str(query);
     }
+    if !safe_upstream_path(&server.url, &target, rest) {
+        return Err(ApiError::problem(
+            kinds::INVALID_REQUEST,
+            "the MCP request path is outside the configured server path",
+        ));
+    }
     let guarded = crate::outbound::guard(
         &target,
         443,
@@ -442,9 +525,21 @@ async fn forward(
             .map_err(|_| ApiError::problem(kinds::INVALID_REQUEST, "unsupported HTTP method"))?,
         guarded.url.clone(),
     );
+    let connection_headers = headers
+        .get_all(axum::http::header::CONNECTION)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .flat_map(|value| value.split(','))
+        .map(|name| name.trim().to_ascii_lowercase())
+        .collect::<HashSet<_>>();
     for (name, value) in headers.iter() {
         let name = name.as_str().to_ascii_lowercase();
-        if HOP_BY_HOP.contains(&name.as_str()) {
+        if HOP_BY_HOP.contains(&name.as_str())
+            || name == "forwarded"
+            || name.starts_with("x-forwarded-")
+            || name.starts_with("x-monaca-")
+            || connection_headers.contains(&name)
+        {
             continue;
         }
         let Ok(value) = value.to_str() else {
@@ -467,12 +562,31 @@ async fn forward(
         .get(reqwest::header::CONTENT_TYPE)
         .and_then(|value| value.to_str().ok())
         .map(str::to_owned);
-    let bytes = response.bytes().await.map_err(|err| {
+    if response
+        .content_length()
+        .is_some_and(|length| length > MAX_UPSTREAM_RESPONSE_BYTES as u64)
+    {
+        return Err(ApiError::problem(
+            kinds::UPSTREAM_UNAVAILABLE,
+            "the MCP server's response exceeds the configured size limit",
+        ));
+    }
+    let mut bytes = Vec::new();
+    let mut response = response;
+    while let Some(chunk) = response.chunk().await.map_err(|err| {
         ApiError::problem(
             kinds::UPSTREAM_UNAVAILABLE,
             format!("the MCP server's response was not readable: {err}"),
         )
-    })?;
+    })? {
+        if bytes.len().saturating_add(chunk.len()) > MAX_UPSTREAM_RESPONSE_BYTES {
+            return Err(ApiError::problem(
+                kinds::UPSTREAM_UNAVAILABLE,
+                "the MCP server's response exceeds the configured size limit",
+            ));
+        }
+        bytes.extend_from_slice(&chunk);
+    }
 
     for call in &invoked {
         let event = tool_event(
@@ -850,7 +964,36 @@ mod tests {
             "method": "tools/call",
             "params": { "name": "search" },
         });
-        assert!(normalize_tool_calls(&wrong_version, &scopes).is_empty());
+        let calls = normalize_tool_calls(&wrong_version, &scopes);
+        assert_eq!(calls.len(), 1);
+        assert_eq!(
+            calls[0].denial.as_ref().map(|denial| denial.reason),
+            Some("invalid_jsonrpc_version")
+        );
+    }
+
+    #[test]
+    fn an_upstream_path_cannot_escape_its_configured_base() {
+        assert!(safe_upstream_path(
+            "https://mcp.example.test/api",
+            "https://mcp.example.test/api/tools/call",
+            "tools/call",
+        ));
+        assert!(!safe_upstream_path(
+            "https://mcp.example.test/api",
+            "https://mcp.example.test/api/../admin",
+            "../admin",
+        ));
+        assert!(!safe_upstream_path(
+            "https://mcp.example.test/api",
+            "https://mcp.example.test/api/%2e%2e/admin",
+            "%2e%2e/admin",
+        ));
+        assert!(!safe_upstream_path(
+            "https://mcp.example.test/api",
+            "https://mcp.example.test/api/tools%2fadmin",
+            "tools%2fadmin",
+        ));
     }
 
     /// The caller's own credentials must never be forwarded upstream.

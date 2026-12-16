@@ -515,7 +515,7 @@ async fn setup_db_env(
 #[tokio::test]
 async fn audit_verification_walks_across_multiple_pages() {
     use monaca_audit::{AuditActor, AuditActorType, AuditDecision, AuditEvent, AuditSubject};
-    use monaca_types::EventId;
+    use monaca_types::{EventId, TypedId};
 
     let Some((state, tenant, org, admin, _admin_token)) = setup_db_env("auditpages").await else {
         return;

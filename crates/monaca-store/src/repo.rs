@@ -7917,9 +7917,9 @@ impl Store {
         }
         let (absorbed_email,): (String,) =
             sqlx::query_as("SELECT primary_email FROM tenant.accounts WHERE id = $1")
-        .bind(absorbed)
-        .fetch_one(&mut *conn)
-        .await?;
+                .bind(absorbed)
+                .fetch_one(&mut *conn)
+                .await?;
         // A person has **one** password. Moving the absorbed account's password credential would
         // leave the survivor with two, and a sign-in that picks the other one rejects the password
         // the person actually uses. Other credential kinds (passkeys, social identities) move: they
@@ -9758,9 +9758,7 @@ impl Store {
         let mut verifier = monaca_audit::ChainVerifier::new(head, from);
         let mut cursor = from;
         while cursor <= to {
-            let rows = self
-                .audit_rows_page(conn, schema, cursor, to)
-                .await?;
+            let rows = self.audit_rows_page(conn, schema, cursor, to).await?;
             if rows.is_empty() {
                 break;
             }
@@ -9771,7 +9769,9 @@ impl Store {
                     break;
                 }
             }
-            if verifier.is_broken() || i64::try_from(page_len).unwrap_or(i64::MAX) < AUDIT_VERIFY_PAGE_SIZE {
+            if verifier.is_broken()
+                || i64::try_from(page_len).unwrap_or(i64::MAX) < AUDIT_VERIFY_PAGE_SIZE
+            {
                 break;
             }
             let Some(next_seq) = rows.last().and_then(|row| row.seq.checked_add(1)) else {

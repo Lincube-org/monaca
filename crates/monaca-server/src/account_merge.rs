@@ -15,7 +15,7 @@ use monaca_audit::{AuditActorType, AuditDecision, AuditEvent, AuditSubject};
 use monaca_store::MergeRefusal;
 use monaca_types::{AccountId, EventId, TypedId};
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::json;
 
 use crate::error::{ApiError, kinds};
 use crate::management::{ManagementAccess, ManagementFamily, authorize_admin_family, ts};
@@ -69,10 +69,7 @@ pub async fn merge_account(
         monaca_store::Store::merge_account_in_org(&mut tx, survivor.uuid(), absorbed.uuid())
             .await?;
     }
-    state
-        .store
-        .set_tenant_transaction_context(&mut tx)
-        .await?;
+    state.store.set_tenant_transaction_context(&mut tx).await?;
 
     match state
         .store
@@ -106,10 +103,7 @@ pub async fn merge_account(
             "absorbed": absorbed.to_typed_string(),
         }),
     };
-    state
-        .store
-        .audit_append(&mut tx, "tenant", &event)
-        .await?;
+    state.store.audit_append(&mut tx, "tenant", &event).await?;
     tx.commit().await?;
 
     Ok(Json(json!({
@@ -131,6 +125,8 @@ fn merge_refusal_error(refusal: MergeRefusal) -> ApiError {
             kinds::INVALID_REQUEST,
             format!("the absorbed account has an identifier the survivor already has: {which}"),
         ),
-        MergeRefusal::UnknownAccount => ApiError::problem(kinds::INVALID_REQUEST, "unknown account"),
+        MergeRefusal::UnknownAccount => {
+            ApiError::problem(kinds::INVALID_REQUEST, "unknown account")
+        }
     }
 }
