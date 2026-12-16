@@ -66,7 +66,7 @@ pub fn matching_step(secret: &[u8], code: &str, at: OffsetDateTime) -> Option<i6
         return None;
     }
     let step = at.unix_timestamp() / PERIOD_SECS;
-    let mut matched_step = None;
+    let mut matched_step: Option<i64> = None;
     for delta in -1..=1 {
         let candidate_step = step + delta;
         let candidate = truncated_code(secret, candidate_step);
