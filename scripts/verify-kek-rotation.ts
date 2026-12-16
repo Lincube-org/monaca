@@ -412,6 +412,10 @@ async function sealedSnapshot(): Promise<{ tenantUuid: string; values: Record<st
             "secret_enc",
             "tenant.credentials WHERE kind = 'totp'",
           ),
+          "MFA recovery code": await read(
+            "code_enc",
+            "tenant.backup_codes WHERE used_at IS NULL",
+          ),
           "email connector secret": await read("secret_enc", "tenant.delivery_connector WHERE channel = 'email'"),
           "social connector secret": await read(
             "client_secret_enc",
@@ -453,6 +457,7 @@ const captchaSecret = `drill-captcha-secret-${Date.now().toString(36)}`;
 const captchaToken = `drill-captcha-token-${Date.now().toString(36)}`;
 let accountId = "";
 let totpSecret = "";
+let backupCode = "";
 let webhookSecret = "";
 let pendingSocial:
   | { startLocation: string; stateCookie: string; verifier: string }
@@ -598,6 +603,17 @@ try {
     body: JSON.stringify({ code: totpFromBase32(totpSecret) }),
   });
   check("the TOTP factor is enabled", confirmed.status === 200, `${confirmed.status}`);
+
+  const recoveryCodes = await call(`${BASE}/t/${TENANT}/account/mfa/backup-codes`, {
+    method: "POST",
+    headers: { cookie: `monaca_session=${cookie}` },
+  });
+  backupCode = (recoveryCodes.body as { codes?: string[] })?.codes?.[0] ?? "";
+  check(
+    "an MFA recovery code is issued and sealed",
+    recoveryCodes.status === 200 && backupCode !== "",
+    `${recoveryCodes.status}`,
+  );
 
   const connector = await call(`${BASE}/v1/email-connector`, {
     method: "PATCH",
@@ -766,6 +782,34 @@ try {
     "the rewrapped TOTP secret completes sign-in and mints tokens",
     verified.status === 200 && minted.status === 200 && (minted.body as { id_token?: string })?.id_token !== undefined,
     `${verified.status}/${minted.status}`,
+  );
+
+  const recoveryFlow = await begin();
+  const recoverySignIn = await call(
+    `${BASE}/t/${TENANT}/interaction/${recoveryFlow.interaction}/sign-in`,
+    {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ identifier: email, password }),
+    },
+  );
+  const recoveryVerify = await call(
+    `${BASE}/t/${TENANT}/interaction/${recoveryFlow.interaction}/mfa/verify`,
+    {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ factor: "backup_code", code: backupCode }),
+    },
+  );
+  const recoveryRedirect = (recoveryVerify.body as { redirect_to?: string })?.redirect_to ?? "";
+  const recoveryToken = recoveryRedirect === "" ? undefined : await exchange(recoveryRedirect, recoveryFlow.verifier);
+  check(
+    "the rewrapped MFA recovery code completes sign-in",
+    recoverySignIn.status === 200 &&
+      (recoverySignIn.body as { mfa_required?: boolean })?.mfa_required === true &&
+      recoveryVerify.status === 200 &&
+      recoveryToken?.status === 200,
+    `${recoverySignIn.status}/${recoveryVerify.status}/${recoveryToken?.status ?? "no token"}`,
   );
 
   // The social round-trip parked before the rotation still has its sealed PKCE verifier.

@@ -5410,7 +5410,7 @@ impl Store {
 
     // ------------------------------------------------------------ MFA backup codes
 
-    /// Replace every backup code of an account with the supplied digests, in one transaction.
+    /// Replace every backup code of an account with sealed canonical codes, in one transaction.
     ///
     /// Regenerating is a full replacement of the previous set rather than an append: the account
     /// asked for a fresh sheet and the old one must stop working.
@@ -5418,7 +5418,7 @@ impl Store {
         &self,
         tenant: &TenantRow,
         account_id: AccountId,
-        code_hashes: &[String],
+        code_encodings: &[Vec<u8>],
     ) -> Result<(), StoreError> {
         let pool = self.tenant_pool(&tenant.db_name).await?;
         let mut tx = pool.begin().await?;
@@ -5428,14 +5428,14 @@ impl Store {
             .execute(&mut *tx)
             .await?;
 
-        for code_hash in code_hashes {
+        for code_enc in code_encodings {
             sqlx::query(
-                "INSERT INTO tenant.backup_codes (id, account_id, code_hash)
-                 VALUES ($1,$2,$3)",
+                "INSERT INTO tenant.backup_codes (id, account_id, code_hash, code_enc)
+                 VALUES ($1,$2,NULL,$3)",
             )
             .bind(Uuid::now_v7())
             .bind(account_id.uuid())
-            .bind(code_hash)
+            .bind(code_enc)
             .execute(&mut *tx)
             .await?;
         }
@@ -5461,6 +5461,23 @@ impl Store {
         Ok(count)
     }
 
+    /// The unused legacy digests and sealed recovery codes for one account.
+    pub async fn backup_code_records(
+        &self,
+        tenant: &TenantRow,
+        account_id: AccountId,
+    ) -> Result<Vec<(Uuid, Option<String>, Option<Vec<u8>>)>, StoreError> {
+        let pool = self.tenant_pool(&tenant.db_name).await?;
+        Ok(sqlx::query_as(
+            "SELECT id, code_hash, code_enc FROM tenant.backup_codes
+             WHERE account_id = $1 AND used_at IS NULL
+             ORDER BY id",
+        )
+        .bind(account_id.uuid())
+        .fetch_all(&pool)
+        .await?)
+    }
+
     /// Burn one backup code. `true` when it existed and had not been used yet.
     ///
     /// The update *is* the check: two racing requests can only succeed when they update different
@@ -5469,15 +5486,15 @@ impl Store {
         &self,
         tenant: &TenantRow,
         account_id: AccountId,
-        code_hash: &str,
+        code_id: Uuid,
     ) -> Result<bool, StoreError> {
         let pool = self.tenant_pool(&tenant.db_name).await?;
         let result = sqlx::query(
             "UPDATE tenant.backup_codes SET used_at = now()
-             WHERE account_id = $1 AND code_hash = $2 AND used_at IS NULL",
+             WHERE account_id = $1 AND id = $2 AND used_at IS NULL",
         )
         .bind(account_id.uuid())
-        .bind(code_hash)
+        .bind(code_id)
         .execute(&pool)
         .await?;
         Ok(result.rows_affected() > 0)

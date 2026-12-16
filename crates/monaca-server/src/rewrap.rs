@@ -50,6 +50,12 @@ const TENANT_COLUMNS: &[SealedColumn] = &[
         filter: Some("kind IN ('totp','passkey')"),
     },
     SealedColumn {
+        table: "tenant.backup_codes",
+        key: "id",
+        column: "code_enc",
+        filter: None,
+    },
+    SealedColumn {
         table: "tenant.totp_enrollments",
         key: "account_id",
         column: "secret_enc",
@@ -177,6 +183,7 @@ mod tests {
         for (table, column) in [
             ("tenant.signing_keys", "private_enc"),
             ("tenant.credentials", "secret_enc"),
+            ("tenant.backup_codes", "code_enc"),
             ("tenant.totp_enrollments", "secret_enc"),
             ("tenant.social_connectors", "client_secret_enc"),
             ("tenant.sso_connectors", "client_secret_enc"),

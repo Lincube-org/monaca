@@ -612,6 +612,11 @@ const TENANT: &[(i64, &str, &str)] = &[
         "CIBA decoys for unknown login hints",
         include_str!("../migrations/tenant_104.sql"),
     ),
+    (
+        105,
+        "seal newly generated MFA recovery codes",
+        include_str!("../migrations/tenant_105.sql"),
+    ),
 ];
 
 /// The org template (§5.7). Applied to a fresh `org_<oshort>` schema and replayed on every
@@ -890,11 +895,11 @@ mod tests {
     }
 
     #[test]
-    fn tenant_migrations_are_sequential_through_104() {
+    fn tenant_migrations_are_sequential_through_105() {
         for (idx, (version, _, _)) in TENANT.iter().enumerate() {
             assert_eq!(*version, (idx + 1) as i64);
         }
-        assert_eq!(TENANT.last().map(|t| t.0), Some(104));
+        assert_eq!(TENANT.last().map(|t| t.0), Some(105));
         assert!(TENANT[90].2.contains("password_history"));
         assert!(TENANT[90].2.contains("password_must_change"));
         assert!(TENANT[91].2.contains("client_access_rules"));

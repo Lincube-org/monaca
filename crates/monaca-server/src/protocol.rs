@@ -3284,13 +3284,39 @@ pub async fn mfa_verify(
         "backup_code" => {
             // A malformed code is indistinguishable from a used or unknown one: both are a single
             // attempt and the same `401`.
-            let Some(hash) = normalize_backup_code(&body.code).map(|code| hash_secret(&code))
-            else {
+            let Some(canonical) = normalize_backup_code(&body.code) else {
+                return Err(refuse_mfa_code(&state, &tenant, &iid).await?);
+            };
+            let expected_hash = hash_secret(&canonical);
+            let records = state
+                .store
+                .backup_code_records(&tenant, account.account_id())
+                .await?;
+            let mut matching_id = None;
+            for (id, legacy_hash, encrypted_code) in records {
+                let legacy_match = legacy_hash
+                    .as_deref()
+                    .is_some_and(|hash| verify_secret(&canonical, hash));
+                let encrypted_match = match encrypted_code {
+                    Some(sealed) => {
+                        let plaintext = state
+                            .open_tenant(&tenant, &sealed)
+                            .map_err(ApiError::internal)?;
+                        let stored = String::from_utf8(plaintext).map_err(ApiError::internal)?;
+                        verify_secret(&stored, &expected_hash)
+                    }
+                    None => false,
+                };
+                if legacy_match || encrypted_match {
+                    matching_id = Some(id);
+                }
+            }
+            let Some(code_id) = matching_id else {
                 return Err(refuse_mfa_code(&state, &tenant, &iid).await?);
             };
             if !state
                 .store
-                .consume_backup_code(&tenant, account.account_id(), &hash)
+                .consume_backup_code(&tenant, account.account_id(), code_id)
                 .await?
             {
                 return Err(refuse_mfa_code(&state, &tenant, &iid).await?);

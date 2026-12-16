@@ -9,9 +9,9 @@
 //!   must not leak how many leading digits matched, so [`verify_secret`] compares SHA-256 hex in
 //!   constant time.
 //!
-//! Backup codes reuse that second rule and add a third: they are drawn from a 32-symbol alphabet
-//! with the easily confused `i`, `l`, `o` and `u` removed, and the canonical (hyphen-free, lowercase)
-//! form is what gets hashed. The grouped form is only for display and for what the user types.
+//! Backup codes are drawn from a 32-symbol alphabet with the easily confused `i`, `l`, `o` and `u`
+//! removed. This module creates and normalises them; the server seals their canonical form with the
+//! tenant DEK before storage.
 
 use rand_core::{OsRng, RngCore};
 use sha2::{Digest, Sha256};

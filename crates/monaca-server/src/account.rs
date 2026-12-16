@@ -1241,8 +1241,8 @@ pub async fn list_backup_codes(
 
 /// `POST /t/{tenant}/account/mfa/backup-codes` — mint a fresh sheet of single-use codes.
 ///
-/// The plaintext is shown exactly once, in this response; only SHA-256 digests reach storage, exactly
-/// like the email codes. Generating replaces the previous sheet, and requires an enrolled
+/// The plaintext is shown exactly once, in this response; canonical codes are sealed with the
+/// tenant DEK before storage. Generating replaces the previous sheet, and requires an enrolled
 /// authenticator: backup codes recover a lost device, they do not replace the factor itself.
 pub async fn create_backup_codes(
     State(state): State<Arc<AppState>>,
@@ -1263,10 +1263,14 @@ pub async fn create_backup_codes(
     }
 
     let codes = generate_backup_codes(BACKUP_CODE_COUNT);
-    let hashes: Vec<String> = codes.iter().map(|code| hash_secret(code)).collect();
+    let tenant_dek = state.tenant_dek(&tenant)?;
+    let code_encodings: Vec<Vec<u8>> = codes
+        .iter()
+        .map(|code| seal(&tenant_dek, code.as_bytes()).map_err(ApiError::internal))
+        .collect::<Result<Vec<_>, _>>()?;
     state
         .store
-        .replace_backup_codes(&tenant, account.account_id(), &hashes)
+        .replace_backup_codes(&tenant, account.account_id(), &code_encodings)
         .await?;
 
     Ok(Json(json!({
