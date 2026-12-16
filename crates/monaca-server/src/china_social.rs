@@ -222,7 +222,11 @@ async fn feishu_user(
         .send()
         .await
         .map_err(|err| {
-            tracing::warn!(%err, connector = %connector.connector_id, "Feishu token endpoint unreachable");
+            tracing::warn!(
+                error = %err.without_url(),
+                connector = %connector.connector_id,
+                "Feishu token endpoint unreachable"
+            );
             provider_error("the provider's token endpoint could not be reached")
         })?;
     if !response.status().is_success() {
@@ -263,7 +267,11 @@ async fn feishu_user(
         .send()
         .await
         .map_err(|err| {
-            tracing::warn!(%err, connector = %connector.connector_id, "Feishu userinfo unreachable");
+            tracing::warn!(
+                error = %err.without_url(),
+                connector = %connector.connector_id,
+                "Feishu userinfo unreachable"
+            );
             provider_error("the provider's userinfo endpoint could not be reached")
         })?;
     if !response.status().is_success() {
@@ -338,7 +346,11 @@ async fn wecom_user(
         .send()
         .await
         .map_err(|err| {
-            tracing::warn!(%err, connector = %connector.connector_id, "WeCom token endpoint unreachable");
+            tracing::warn!(
+                error = %err.without_url(),
+                connector = %connector.connector_id,
+                "WeCom token endpoint unreachable"
+            );
             provider_error("the provider's token endpoint could not be reached")
         })?;
     if !response.status().is_success() {
@@ -372,7 +384,11 @@ async fn wecom_user(
         .send()
         .await
         .map_err(|err| {
-            tracing::warn!(%err, connector = %connector.connector_id, "WeCom userinfo unreachable");
+            tracing::warn!(
+                error = %err.without_url(),
+                connector = %connector.connector_id,
+                "WeCom userinfo unreachable"
+            );
             provider_error("the provider's userinfo endpoint could not be reached")
         })?;
     if !response.status().is_success() {
@@ -422,7 +438,11 @@ async fn wecom_user(
         .send()
         .await
         .map_err(|err| {
-            tracing::warn!(%err, connector = %connector.connector_id, "WeCom detail unreachable");
+            tracing::warn!(
+                error = %err.without_url(),
+                connector = %connector.connector_id,
+                "WeCom detail unreachable"
+            );
             provider_error("the provider's detail endpoint could not be reached")
         })?;
     if !response.status().is_success() {
@@ -478,7 +498,11 @@ async fn dingtalk_user(
         .send()
         .await
         .map_err(|err| {
-            tracing::warn!(%err, connector = %connector.connector_id, "DingTalk token endpoint unreachable");
+            tracing::warn!(
+                error = %err.without_url(),
+                connector = %connector.connector_id,
+                "DingTalk token endpoint unreachable"
+            );
             provider_error("the provider's token endpoint could not be reached")
         })?;
     if !response.status().is_success() {
@@ -506,7 +530,11 @@ async fn dingtalk_user(
         .send()
         .await
         .map_err(|err| {
-            tracing::warn!(%err, connector = %connector.connector_id, "DingTalk userinfo unreachable");
+            tracing::warn!(
+                error = %err.without_url(),
+                connector = %connector.connector_id,
+                "DingTalk userinfo unreachable"
+            );
             provider_error("the provider's userinfo endpoint could not be reached")
         })?;
     if !response.status().is_success() {

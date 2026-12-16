@@ -350,7 +350,7 @@ async fn call(
 
     let (status, body) = match tokio::time::timeout(budget, exchange).await {
         Ok(Ok(value)) => value,
-        Ok(Err(err)) => return failure(format!("the request failed: {err}")),
+        Ok(Err(err)) => return failure(format!("the request failed: {}", err.without_url())),
         Err(_) => {
             return failure(format!("timed out after {} ms", hook.timeout_ms));
         }

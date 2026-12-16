@@ -457,7 +457,7 @@ async fn post_form(
     let response = request.form(form).send().await.map_err(|err| {
         ApiError::problem(
             kinds::UNAVAILABLE,
-            format!("the token endpoint could not be reached: {err}"),
+            format!("the token endpoint could not be reached: {}", err.without_url()),
         )
     })?;
     if response.status().as_u16() == 401 {
@@ -472,7 +472,7 @@ async fn post_form(
     let body: Value = response.json().await.map_err(|err| {
         ApiError::problem(
             kinds::UNAVAILABLE,
-            format!("the token endpoint returned no JSON: {err}"),
+            format!("the token endpoint returned no JSON: {}", err.without_url()),
         )
     })?;
     Ok(PostOutcome::Body(body))

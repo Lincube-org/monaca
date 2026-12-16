@@ -551,7 +551,7 @@ async fn forward(
     let response = request.body(body.clone()).send().await.map_err(|err| {
         ApiError::problem(
             kinds::UPSTREAM_UNAVAILABLE,
-            format!("the MCP server could not be reached: {err}"),
+            format!("the MCP server could not be reached: {}", err.without_url()),
         )
     })?;
     let status = response.status();
@@ -574,7 +574,7 @@ async fn forward(
     while let Some(chunk) = response.chunk().await.map_err(|err| {
         ApiError::problem(
             kinds::UPSTREAM_UNAVAILABLE,
-            format!("the MCP server's response was not readable: {err}"),
+            format!("the MCP server's response was not readable: {}", err.without_url()),
         )
     })? {
         if bytes.len().saturating_add(chunk.len()) > MAX_UPSTREAM_RESPONSE_BYTES {
