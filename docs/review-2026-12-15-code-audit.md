@@ -121,7 +121,7 @@
 - **P2-18 每次 `tenant_pool()` 都先做两次控制库查询 + KEK 解封，再查缓存**【已修复于当前主线】— 租户池现在先按 `db_name` 查询本地缓存，只有未命中时才查询集群、解封 app DSN 并建立连接；热租户请求不再占用控制池连接或执行 KEK 操作。
 - **P2-19 `GET /v1/me` 对租户内每个组织开一个事务**【复核】— `repo.rs:5669-5691` `account_orgs`；`delete_account`（`:4580-4632`）、`org_for_account`、`find_own_grant` 同形。
 - **P2-20 无 `X-Monaca-Tenant` 头的 API key 请求扫描所有租户**【已修复并经 CI/E2E 验证】— 单租户部署仍允许省略租户头，多租户部署在任何租户数据库查询前直接要求 `X-Monaca-Tenant`，避免未认证请求触发跨租户扫描；`/v1` 外围同时有认证前 per-IP 限流。
-- **P2-21 其他 N+1 / 无界读取**【抽查，部分已修复于当前主线】— `list_accounts` 每行一次 `account_roles`（`management.rs:905-912`）；`list_clients` 每客户端三次查询且无分页；`list_agents` 每 agent 一次 `agent_keys`；SCIM `GET /Users` 每行一次 `scim_external_id`，`GET /Groups` 无 LIMIT；审计列表每次 `count(*)`；rewrap 全表 `fetch_all` 后逐行 UPDATE（`rewrap.rs:200-266`）；账户导出三份内存副本（`account_bulk.rs:936-1027`）；每次外连新建 `reqwest::Client`（`outbound.rs:128-137`）；大小写敏感租户的用户名登录走顺序扫描（`repo.rs:3322-3338`，仅 `lower(value)` 索引）。导入报告的永久无界增长已改为 90 天分批清理，列表型管理接口和导出仍待分页/流式化。
+- **P2-21 其他 N+1 / 无界读取**【抽查，部分已修复于当前主线】— 账号角色、客户端 URI metadata、Agent key 及 SCIM User externalId 改为页面级批量读取，SCIM Users/Groups 通过数据库 `LIMIT/OFFSET` 分页。客户端与 Agent 管理列表仍未分页；审计列表每次 `count(*)`；rewrap 全表 `fetch_all` 后逐行 UPDATE（`rewrap.rs:200-266`）；账户导出三份内存副本（`account_bulk.rs:936-1027`）；每次外连新建 `reqwest::Client`（`outbound.rs:128-137`）；大小写敏感租户的用户名登录走顺序扫描（`repo.rs:3322-3338`，仅 `lower(value)` 索引）。导入报告的永久无界增长已改为 90 天分批清理。
 
 ---
 

@@ -727,16 +727,16 @@ pub struct RoleRow {
 
 /// One tenant role assignment joined to its account, used by directory list endpoints.
 #[derive(Debug, Clone, FromRow)]
-pub struct AccountRoleRow {
+struct AccountRoleRow {
     /// `account_roles.account_id`.
-    pub account_id: Uuid,
+    account_id: Uuid,
     /// Role fields.
-    pub role_id: Uuid,
-    pub name: String,
-    pub description: String,
-    pub permissions: Vec<String>,
-    pub created_at: OffsetDateTime,
-    pub updated_at: OffsetDateTime,
+    role_id: Uuid,
+    name: String,
+    description: String,
+    permissions: Vec<String>,
+    created_at: OffsetDateTime,
+    updated_at: OffsetDateTime,
 }
 
 impl AccountRoleRow {
@@ -6583,7 +6583,7 @@ impl Store {
         }
         let pool = self.tenant_pool(&tenant.db_name).await?;
         let rows = sqlx::query_as::<_, (Uuid, Vec<String>, Vec<String>, Option<String>)>(
-            "SELECT c.id, COALESCE(array_agg(DISTINCT r.redirect_uri) FILTER (WHERE r.redirect_uri IS NOT NULL), '{}'),
+            "SELECT c.id, COALESCE(array_agg(DISTINCT r.redirect_uri ORDER BY r.redirect_uri) FILTER (WHERE r.redirect_uri IS NOT NULL), '{}'::text[]),
                     c.post_logout_redirect_uris, b.uri
              FROM tenant.clients c
              LEFT JOIN tenant.redirect_uris r ON r.client_id = c.id
