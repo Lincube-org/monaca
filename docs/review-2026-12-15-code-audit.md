@@ -120,7 +120,7 @@
 ### 性能
 - **P2-18 每次 `tenant_pool()` 都先做两次控制库查询 + KEK 解封，再查缓存**【已修复于当前主线】— 租户池现在先按 `db_name` 查询本地缓存，只有未命中时才查询集群、解封 app DSN 并建立连接；热租户请求不再占用控制池连接或执行 KEK 操作。
 - **P2-19 `GET /v1/me` 对租户内每个组织开一个事务**【复核】— `repo.rs:5669-5691` `account_orgs`；`delete_account`（`:4580-4632`）、`org_for_account`、`find_own_grant` 同形。
-- **P2-20 无 `X-Monaca-Tenant` 头的 API key 请求扫描所有租户**【复核】— `api_keys.rs:318-340`：每个活跃租户一次 `tenant_pool` + 一次查询，未认证即可触发，无 IP 限流。
+- **P2-20 无 `X-Monaca-Tenant` 头的 API key 请求扫描所有租户**【已修复于当前主线】— 单租户部署仍允许省略租户头，多租户部署在任何租户数据库查询前直接要求 `X-Monaca-Tenant`，避免未认证请求触发跨租户扫描；`/v1` 外围同时有认证前 per-IP 限流。
 - **P2-21 其他 N+1 / 无界读取**【抽查】— `list_accounts` 每行一次 `account_roles`（`management.rs:905-912`）；`list_clients` 每客户端三次查询且无分页；`list_agents` 每 agent 一次 `agent_keys`；SCIM `GET /Users` 每行一次 `scim_external_id`，`GET /Groups` 无 LIMIT；审计列表每次 `count(*)`；rewrap 全表 `fetch_all` 后逐行 UPDATE（`rewrap.rs:200-266`）；账户导出三份内存副本（`account_bulk.rs:936-1027`）；每次外连新建 `reqwest::Client`（`outbound.rs:128-137`）；大小写敏感租户的用户名登录走顺序扫描（`repo.rs:3322-3338`，仅 `lower(value)` 索引）。
 
 ---
@@ -196,4 +196,4 @@ Rust 数据库回归测试覆盖最后管理员停用、删除及两个并发停
 
 当前源码复核确认以下审计项已经由后续主线实现关闭：P2-1 的客户端事务边界、P2-3 的 device/CIBA 发牌权限复核、P2-4 的 refresh 组织成员与 scope 复核、P2-12 的生产 HTTPS 外连、P2-14 的最后管理员保护、P2-15 的限流指标标签、P2-17 的 Syslog TCP 写超时，以及客户端 PATCH 的 JWKS/back-channel logout 持久化。
 
-仍需单独排期的项目包括 P2-5 中永久保留的导入幂等记录、P2-11 非工具 MCP transport surface、P2-18 租户池未命中时的控制面查询开销、P2-20 无租户头 API key 的多租户扫描、P2-21 中的无界读取与 N+1、P2-22 BFF refresh 并发协调与 CSRF、P3 中的运维和前端细节，以及 P2-14 里工作负载信任 jti、账号枚举、密码修改限流、CSV 公式注入和自定义字段 token 体积等问题。
+仍需单独排期的项目包括 P2-5 中永久保留的导入幂等记录、P2-11 非工具 MCP transport surface、P2-21 中的无界读取与 N+1、P2-22 BFF refresh 并发协调与 CSRF、P3 中的运维和前端细节，以及 P2-14 里工作负载信任 jti、账号枚举、密码修改限流、CSV 公式注入和自定义字段 token 体积等问题。

@@ -305,11 +305,9 @@ pub async fn principal_from_key(
 /// Which tenant a key belongs to.
 ///
 /// A credential carries no tenant, and `/v1` has no tenant in its path. The `X-Monaca-Tenant`
-/// header makes a multi-tenant deployment explicit and is always the cheapest answer. Without it,
-/// the key id itself is the locator: it is 16 random characters, so it exists in at most one
-/// tenant database, and the row is found by a primary-key read per active tenant. That scan is
-/// bounded and only happens on the no-header path; a deployment that cares about the cost should
-/// send the header.
+/// header makes a multi-tenant deployment explicit. A deployment with exactly one active tenant
+/// may omit it. When multiple tenants are active, the request is refused before any per-tenant key
+/// lookup, so unauthenticated traffic cannot turn key authentication into a tenant scan.
 async fn tenant_for_key(
     state: &Arc<AppState>,
     headers: &HeaderMap,
@@ -323,18 +321,36 @@ async fn tenant_for_key(
     {
         return state.tenant(slug).await;
     }
-    let mut candidates = state
+    if state.config.production {
+        return Err(ApiError::problem(
+            kinds::INVALID_REQUEST,
+            "X-Monaca-Tenant is required for API-key authentication in production",
+        ));
+    }
+    let candidates = state
         .store
         .tenants()
         .await?
         .into_iter()
-        .filter(|tenant| tenant.is_active());
-    // The common single-tenant deployment resolves on the first probe; a multi-tenant one stops at
-    // the tenant that actually holds the row.
-    for tenant in candidates.by_ref() {
-        if state.store.api_key_by_id(&tenant, key_id).await?.is_some() {
-            return Ok(tenant);
-        }
+        .filter(|tenant| tenant.is_active())
+        .collect::<Vec<_>>();
+    let [tenant] = candidates.as_slice() else {
+        return Err(if candidates.is_empty() {
+            ApiError::problem(kinds::UNAUTHORIZED, "the token is malformed")
+        } else {
+            ApiError::problem(
+                kinds::INVALID_REQUEST,
+                "X-Monaca-Tenant is required when multiple tenants are active",
+            )
+        });
+    };
+    if state
+        .store
+        .api_key_by_id(tenant, key_id)
+        .await?
+        .is_some()
+    {
+        return Ok(tenant.clone());
     }
     // No tenant holds the id. The answer must not distinguish "wrong tenant" from "wrong secret",
     // so it is the same 401 the comparison would produce.
