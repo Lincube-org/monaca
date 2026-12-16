@@ -866,13 +866,10 @@ struct DirectoryIdentity {
 }
 
 async fn connect_tcp(endpoint: &Endpoint, allow_private: bool) -> Result<TcpStream, LdapError> {
-    let addresses = crate::outbound::resolve_addresses(
-        &endpoint.host,
-        endpoint.port,
-        allow_private,
-    )
-    .await
-    .map_err(|refusal| LdapError::OutboundPolicy(refusal.detail()))?;
+    let addresses =
+        crate::outbound::resolve_addresses(&endpoint.host, endpoint.port, allow_private)
+            .await
+            .map_err(|refusal| LdapError::OutboundPolicy(refusal.detail()))?;
     let deadline = tokio::time::Instant::now() + CONNECT_TIMEOUT;
     let mut last_error = None;
     for address in addresses {
@@ -1185,7 +1182,13 @@ async fn authenticate(
 ) -> Result<DirectoryIdentity, LdapError> {
     match tokio::time::timeout(
         EXCHANGE_TIMEOUT,
-        exchange(row, bind_password, login, password.as_bytes(), allow_private),
+        exchange(
+            row,
+            bind_password,
+            login,
+            password.as_bytes(),
+            allow_private,
+        ),
     )
     .await
     {
@@ -2725,7 +2728,11 @@ mod tests {
             connect(&endpoint, &row, false).await,
             Err(LdapError::OutboundPolicy(_))
         ));
-        assert!(tokio::time::timeout(Duration::from_millis(50), listener.accept()).await.is_err());
+        assert!(
+            tokio::time::timeout(Duration::from_millis(50), listener.accept())
+                .await
+                .is_err()
+        );
     }
 
     /// A StartTLS refusal is final: the connector does not continue on the plaintext socket.

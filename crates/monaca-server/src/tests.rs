@@ -1765,11 +1765,11 @@ async fn smtp_production_screen_rejects_private_relays_before_connecting() {
     let pool = sqlx::postgres::PgPoolOptions::new()
         .connect_lazy("postgres://unused@127.0.0.1:1/unused")
         .expect("lazy pool");
-    let store = monaca_store::Store::from_pools(
-        pool.clone(), pool, monaca_store::StoreConfig::default(),
-    );
+    let store =
+        monaca_store::Store::from_pools(pool.clone(), pool, monaca_store::StoreConfig::default());
     let mut state = test_state(store);
-    let config = &mut std::sync::Arc::get_mut(&mut state).expect("unique state").config;
+    let state_mut = std::sync::Arc::get_mut(&mut state).expect("unique state");
+    let config = std::sync::Arc::make_mut(&mut state_mut.config);
     config.production = true;
     config.allow_private_outbound = false;
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
@@ -1797,7 +1797,11 @@ async fn smtp_production_screen_rejects_private_relays_before_connecting() {
         .expect_err("private relay must be screened before connecting");
         assert_eq!(error, crate::outbound::OutboundRefusal::NonPublic.detail());
     }
-    assert!(tokio::time::timeout(std::time::Duration::from_millis(50), listener.accept()).await.is_err());
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_millis(50), listener.accept())
+            .await
+            .is_err()
+    );
 }
 
 #[tokio::test]
@@ -1807,9 +1811,8 @@ async fn smtp_starttls_refusal_sends_neither_credentials_nor_message() {
     let pool = sqlx::postgres::PgPoolOptions::new()
         .connect_lazy("postgres://unused@127.0.0.1:1/unused")
         .expect("lazy pool");
-    let store = monaca_store::Store::from_pools(
-        pool.clone(), pool, monaca_store::StoreConfig::default(),
-    );
+    let store =
+        monaca_store::Store::from_pools(pool.clone(), pool, monaca_store::StoreConfig::default());
     let state = test_state(store);
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
         .await
@@ -1818,17 +1821,31 @@ async fn smtp_starttls_refusal_sends_neither_credentials_nor_message() {
     let server = tokio::spawn(async move {
         let (stream, _) = listener.accept().await.expect("accept");
         let mut stream = BufReader::new(stream);
-        stream.get_mut().write_all(b"220 test relay\r\n").await.expect("greeting");
+        stream
+            .get_mut()
+            .write_all(b"220 test relay\r\n")
+            .await
+            .expect("greeting");
         let mut command = String::new();
         stream.read_line(&mut command).await.expect("EHLO");
         assert!(command.starts_with("EHLO "));
-        stream.get_mut().write_all(b"250-test relay\r\n250 AUTH PLAIN LOGIN\r\n")
-            .await.expect("advertise auth without STARTTLS");
+        stream
+            .get_mut()
+            .write_all(b"250-test relay\r\n250 AUTH PLAIN LOGIN\r\n")
+            .await
+            .expect("advertise auth without STARTTLS");
         command.clear();
         let read = tokio::time::timeout(
-            std::time::Duration::from_secs(2), stream.read_line(&mut command),
-        ).await.expect("client closes the refused connection").expect("read");
-        assert_eq!(read, 0, "credentials or mail must never cross the plaintext link");
+            std::time::Duration::from_secs(2),
+            stream.read_line(&mut command),
+        )
+        .await
+        .expect("client closes the refused connection")
+        .expect("read");
+        assert_eq!(
+            read, 0,
+            "credentials or mail must never cross the plaintext link"
+        );
     });
     let connector = monaca_store::DeliveryConnectorRow {
         channel: "email".to_owned(),
@@ -1845,8 +1862,13 @@ async fn smtp_starttls_refusal_sends_neither_credentials_nor_message() {
         &connector,
         Some("user:secret"),
         &serde_json::json!({"to":"recipient@example.com", "subject":"Test", "body":"Test body"}),
-    ).await;
-    assert!(result.expect_err("STARTTLS is mandatory").contains("SMTP STARTTLS failed"));
+    )
+    .await;
+    assert!(
+        result
+            .expect_err("STARTTLS is mandatory")
+            .contains("SMTP STARTTLS failed")
+    );
     server.await.expect("relay assertions");
 }
 

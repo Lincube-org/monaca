@@ -211,9 +211,11 @@ mod tests {
             .await
             .expect("development may use local relays");
         assert!(!allowed.is_empty());
-        assert!(allowed
-            .iter()
-            .all(|address| !is_public_address(address.ip())));
+        assert!(
+            allowed
+                .iter()
+                .all(|address| !is_public_address(address.ip()))
+        );
     }
 
     #[tokio::test]

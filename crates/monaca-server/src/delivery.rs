@@ -14,11 +14,11 @@
 
 use std::time::Duration;
 
+use lettre::Message;
 use lettre::message::Mailbox;
 use lettre::transport::smtp::authentication::{Credentials, DEFAULT_MECHANISMS};
 use lettre::transport::smtp::client::{AsyncSmtpConnection, TlsParameters};
 use lettre::transport::smtp::extension::ClientId;
-use lettre::Message;
 use monaca_store::{DeliveryConnectorRow, OutboxMailRow, TenantRow};
 use serde_json::{Value, json};
 
@@ -289,8 +289,10 @@ pub(crate) async fn deliver_smtp(
             .await
             .map_err(|refusal| refusal.detail().to_owned())?;
         let implicit_tls = match mode {
-            SmtpMode::ImplicitTls => Some(TlsParameters::new(host.clone())
-                .map_err(|err| format!("SMTP TLS parameters: {err}"))?),
+            SmtpMode::ImplicitTls => Some(
+                TlsParameters::new(host.clone())
+                    .map_err(|err| format!("SMTP TLS parameters: {err}"))?,
+            ),
             _ => None,
         };
         let hello = ClientId::default();
@@ -306,20 +308,28 @@ pub(crate) async fn deliver_smtp(
         .await
         .map_err(|err| format!("SMTP connection failed: {err}"))?;
         if mode == SmtpMode::Starttls {
-            let tls = TlsParameters::new(host)
-                .map_err(|err| format!("SMTP TLS parameters: {err}"))?;
-            connection.starttls(tls, &hello).await
+            let tls =
+                TlsParameters::new(host).map_err(|err| format!("SMTP TLS parameters: {err}"))?;
+            connection
+                .starttls(tls, &hello)
+                .await
                 .map_err(|err| format!("SMTP STARTTLS failed: {err}"))?;
         }
         if let Some(secret) = secret {
             let (user, password) = secret
                 .split_once(':')
                 .ok_or_else(|| "the SMTP credential must be `username:password`".to_owned())?;
-            connection.auth(DEFAULT_MECHANISMS, &Credentials::new(user.to_owned(), password.to_owned()))
+            connection
+                .auth(
+                    DEFAULT_MECHANISMS,
+                    &Credentials::new(user.to_owned(), password.to_owned()),
+                )
                 .await
                 .map_err(|err| format!("SMTP authentication failed: {err}"))?;
         }
-        connection.send(message.envelope(), &message.formatted()).await
+        connection
+            .send(message.envelope(), &message.formatted())
+            .await
             .map_err(|err| format!("SMTP delivery failed: {err}"))
     })
     .await
