@@ -364,10 +364,7 @@ pub async fn list_clients(
         .transpose()
         .map_err(|_| ApiError::problem(kinds::INVALID_REQUEST, "not a client cursor"))?
         .map(|cursor| cursor.as_uuid());
-    let mut rows = state
-        .store
-        .clients_after(&tenant, after, limit + 1)
-        .await?;
+    let mut rows = state.store.clients_after(&tenant, after, limit + 1).await?;
     let has_more = rows.len() as i64 > limit;
     rows.truncate(limit as usize);
     let client_ids: Vec<Uuid> = rows.iter().map(|row| row.id).collect();

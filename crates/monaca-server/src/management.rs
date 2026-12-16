@@ -3490,10 +3490,7 @@ pub async fn list_agents(
         .transpose()
         .map_err(|_| ApiError::problem(kinds::INVALID_REQUEST, "not an agent cursor"))?
         .map(|cursor| cursor.as_uuid());
-    let mut agents = state
-        .store
-        .agents_after(&mut *tx, after, limit + 1)
-        .await?;
+    let mut agents = state.store.agents_after(&mut *tx, after, limit + 1).await?;
     let has_more = agents.len() as i64 > limit;
     agents.truncate(limit as usize);
     let agent_ids: Vec<Uuid> = agents.iter().map(|agent| agent.id).collect();
@@ -3502,10 +3499,10 @@ pub async fn list_agents(
         .agent_keys_for_agents(&mut *tx, &agent_ids)
         .await?;
     let mut items = Vec::with_capacity(agents.len());
-    for agent in agents {
+    for agent in &agents {
         items.push(agent_json(
             &org,
-            &agent,
+            agent,
             keys_by_agent
                 .get(&agent.id)
                 .map(Vec::as_slice)
