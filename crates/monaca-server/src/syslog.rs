@@ -171,7 +171,14 @@ impl SyslogSink {
                     };
                     let mut framed = line.into_bytes();
                     framed.push(b'\n');
-                    if let Err(err) = active.write_all(&framed).await {
+                    let write = tokio::time::timeout(Duration::from_secs(3), active.write_all(&framed)).await;
+                    if let Err(err) = match write {
+                        Ok(result) => result,
+                        Err(_) => Err(std::io::Error::new(
+                            std::io::ErrorKind::TimedOut,
+                            "syslog TCP write timed out",
+                        )),
+                    } {
                         tracing::debug!(%err, "syslog: TCP write failed; reconnecting");
                         self.dropped.fetch_add(1, Ordering::Relaxed);
                         stream = None;
