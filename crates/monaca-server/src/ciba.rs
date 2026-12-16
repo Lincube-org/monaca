@@ -337,7 +337,11 @@ async fn resolve_hint(
         let Ok(id) = AccountId::parse(hint) else {
             return Ok(None);
         };
-        return state.store.account_by_id(tenant, id).await.map_err(Into::into);
+        return state
+            .store
+            .account_by_id(tenant, id)
+            .await
+            .map_err(Into::into);
     }
     // `account_by_email` returns the row plus the password hash; only the row is needed here, and
     // the hash must not travel further than this line.

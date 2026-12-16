@@ -7211,13 +7211,11 @@ impl Store {
                 tx.rollback().await?;
                 return Ok(CibaPoll::SlowDown);
             }
-            sqlx::query(
-                "UPDATE tenant.ciba_decoy_requests SET last_polled_at = $2 WHERE id = $1",
-            )
-            .bind(id)
-            .bind(now)
-            .execute(&mut *tx)
-            .await?;
+            sqlx::query("UPDATE tenant.ciba_decoy_requests SET last_polled_at = $2 WHERE id = $1")
+                .bind(id)
+                .bind(now)
+                .execute(&mut *tx)
+                .await?;
             tx.commit().await?;
             return Ok(CibaPoll::Pending);
         };
