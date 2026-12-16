@@ -555,8 +555,8 @@ const ACCEPTANCE_STEPS: { step: string; title: string; assertion: string }[] = [
       "captcha_token is 400 MONACA_CAPTCHA_FAILED, a token the local siteverify mock rejects is the same, and a " +
       "token it accepts completes the sign-in, while the verify steps stay reachable without a token; one wrong " +
       "password then a correct sign-in clears the counter, and login_lockout_threshold=2 with a 60-second " +
-      "duration makes two consecutive wrong passwords lock the identifier, the next attempt being 429 " +
-      "MONACA_ACCOUNT_LOCKED audited as interaction.sign_in.failed with reason account_locked",
+      "duration makes two consecutive wrong passwords lock the identifier while the next attempt " +
+      "keeps the generic invalid-credentials response, audited with reason account_locked",
   },
   {
     step: "53",
@@ -633,8 +633,8 @@ const ACCEPTANCE_STEPS: { step: string; title: string; assertion: string }[] = [
       "{base}/{site_key}/siteverify exactly as Cap Standalone documents, a token the local mock rejects with " +
       "its real 4xx answer is 400 MONACA_CAPTCHA_FAILED, and a minted {site_key}:id:secret token completes the " +
       "sign-in; the same token replayed is 400 because siteverify consumes it once; two wrong passwords with " +
-      "fresh tokens count, the next correct attempt is 429 MONACA_ACCOUNT_LOCKED and is audited as " +
-      "interaction.sign_in.failed with reason account_locked",
+      "fresh tokens count, the next correct attempt keeps the generic invalid-credentials response " +
+      "and is audited with reason account_locked",
   },
   {
     step: "59",
@@ -6915,11 +6915,11 @@ async function captchaFlow(base: string, adminToken: string): Promise<StepResult
       captcha_token: validToken,
     });
     checks.push([
-      "two wrong passwords lock the identifier, and the next attempt is 429 MONACA_ACCOUNT_LOCKED",
+      "two wrong passwords lock the identifier, and the next attempt keeps the generic response",
       wrongOne.status === 401 && wrongTwo.status === 401 &&
-        locked.status === 429 &&
+        locked.status === 401 &&
         (locked.body as { monaca_error_code?: unknown } | undefined)?.monaca_error_code ===
-          "MONACA_ACCOUNT_LOCKED",
+          "MONACA_INVALID_CREDENTIALS",
     ]);
 
     const audit = await call(
@@ -7262,11 +7262,11 @@ async function capCaptchaFlow(base: string, adminToken: string): Promise<StepRes
       captcha_token: mint(),
     });
     checks.push([
-      "two wrong passwords lock the identifier, and the next attempt is 429 MONACA_ACCOUNT_LOCKED",
+      "two wrong passwords lock the identifier, and the next attempt keeps the generic response",
       wrongOne.status === 401 && wrongTwo.status === 401 &&
-        locked.status === 429 &&
+        locked.status === 401 &&
         (locked.body as { monaca_error_code?: unknown } | undefined)?.monaca_error_code ===
-          "MONACA_ACCOUNT_LOCKED",
+          "MONACA_INVALID_CREDENTIALS",
     ]);
 
     const audit = await call(

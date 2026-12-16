@@ -1785,7 +1785,7 @@ async fn r3_01_scim_groups_round_trip_members_and_unbound_key_refusal() {
 
 /// Retention must remove expired/terminal data while preserving live security and delivery state.
 #[tokio::test]
-async fn retention_preserves_live_codes_pending_mail_and_import_idempotency() {
+async fn retention_prunes_old_import_reports_and_keeps_recent_idempotency() {
     let Some((state, tenant, _, _, _)) = setup_db_env("retention").await else {
         return;
     };
@@ -1839,7 +1839,8 @@ async fn retention_preserves_live_codes_pending_mail_and_import_idempotency() {
              (gen_random_uuid(), '00000000-0000-0000-0000-000000000001', 'test', false,
               3, 'recent_dead_letter', now() - interval '40 days', now(), NULL);
          INSERT INTO tenant.import_jobs (id, idempotency_key, digest, report, created_at)
-         VALUES (gen_random_uuid(), 'old-import', repeat('a', 64), '{}', now() - interval '400 days');",
+         VALUES (gen_random_uuid(), 'old-import', repeat('a', 64), '{}', now() - interval '400 days'),
+                (gen_random_uuid(), 'recent-import', repeat('b', 64), '{}', now() - interval '30 days');",
     )
     .execute(&pool)
     .await
@@ -1850,7 +1851,7 @@ async fn retention_preserves_live_codes_pending_mail_and_import_idempotency() {
         .prune_tenant_state(&tenant, 30, 5)
         .await
         .expect("prune");
-    assert_eq!(removed, 9);
+    assert_eq!(removed, 10);
     let codes: Vec<(String,)> =
         sqlx::query_as("SELECT identifier FROM tenant.verification_codes ORDER BY identifier")
             .fetch_all(&pool)
@@ -1890,6 +1891,14 @@ async fn retention_preserves_live_codes_pending_mail_and_import_idempotency() {
             .import_job_by_key(&tenant, "old-import")
             .await
             .expect("import")
+            .is_none()
+    );
+    assert!(
+        state
+            .store
+            .import_job_by_key(&tenant, "recent-import")
+            .await
+            .expect("recent import")
             .is_some()
     );
     assert_eq!(

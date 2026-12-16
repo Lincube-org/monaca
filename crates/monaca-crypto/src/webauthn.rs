@@ -698,11 +698,10 @@ mod tests {
     #[test]
     fn registration_requires_user_presence() {
         assert!(require_user_presence(FLAG_ATTESTED_CREDENTIAL, "registration").is_err());
-        assert!(require_user_presence(
-            FLAG_ATTESTED_CREDENTIAL | FLAG_USER_PRESENT,
-            "registration"
-        )
-        .is_ok());
+        assert!(
+            require_user_presence(FLAG_ATTESTED_CREDENTIAL | FLAG_USER_PRESENT, "registration")
+                .is_ok()
+        );
     }
 
     #[test]

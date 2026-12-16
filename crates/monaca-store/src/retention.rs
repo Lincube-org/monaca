@@ -6,6 +6,8 @@ use crate::{Store, StoreError, TenantRow, q};
 
 /// At most this many rows per table are removed by one tenant visit.
 pub const RETENTION_BATCH: u64 = 1_000;
+/// Import reports contain account data and their idempotency guarantee is intentionally bounded.
+const IMPORT_JOB_RETENTION: &str = "created_at < now() - interval '90 days'";
 
 /// All these records become unusable at `expires_at`. A one-hour grace period also covers
 /// protocol clock-skew allowances, including SAML assertion and logout replay protection.
@@ -61,6 +63,13 @@ impl Store {
             "rate_limit_counters",
             "window_start < now() - interval '2 days'",
             "window_start",
+        )
+        .await?;
+        removed += prune_batch(
+            &pool,
+            "import_jobs",
+            IMPORT_JOB_RETENTION,
+            "created_at",
         )
         .await?;
 

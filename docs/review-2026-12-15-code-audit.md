@@ -100,28 +100,28 @@
 - **P2-2 KEK 轮换后 rewrap 未覆盖的密封列将永久不可读**【复核，已修复于当前主线】— `TENANT_COLUMNS` 已覆盖 tenant DEK 封装的 SAML/checkpoint 私钥、MCP token 与 OAuth state、MCP upstream 凭据、LDAP bind 密码、hook、delivery connector、social/SSO state、password history 与既有密封列。新增清单覆盖测试，要求所有运行时密封列对应 rewrap 条目。
 - **P2-3 Device 与 CIBA 两条发牌路径跳过 `client_allows_account` / `check_scope_grants`**【复核】— 这两个函数只在 `protocol.rs:416,508,1156,1402,3887,3904,5007` 被调用，`device.rs`、`ciba.rs` 没有。被应用允许列表排除或缺少角色范围的用户，批准 device/CIBA 后仍拿到请求的 scope。
 - **P2-4 Refresh 不再复核组织成员资格与角色范围**【抽查】— `protocol.rs:5005-5045` 只重算 allowlist 与 `monaca:admin`。被移出组织或被收回角色的账号可持续轮换带原 `org`/`scope` 的 token 直到 refresh TTL。
-- **P2-5 未认证请求驱动、永不清理的表增长**【复核，清理实现待 CI 验证】— 服务启动后定期清理认证临时状态、SAML/OAuth 重放键、过期吊销记录与两天前的限流计数。每表每次最多 1000 行，逐表事务使用 `SKIP LOCKED` 和 statement/lock timeout。凭证与重放记录在到期后额外保留一小时。完成、耗尽或已过期的 outbox 消息与 webhook 投递记录默认保留 30 天，可通过 `MONACA_DELIVERY_RETENTION_DAYS` 调整；近期投递、重放和新死信会延长保留期。导入报告仍承担永久幂等重放语义，未设自动删除期限，该项仍保留为生产化待定事项。密码重置现已提取 `ClientIp` 并受 interaction 限流保护。
+- **P2-5 未认证请求驱动、永不清理的表增长**【复核，已修复于当前主线】— 服务启动后定期清理认证临时状态、SAML/OAuth 重放键、过期吊销记录与两天前的限流计数。每表每次最多 1000 行，逐表事务使用 `SKIP LOCKED` 和 statement/lock timeout。凭证与重放记录在到期后额外保留一小时。完成、耗尽或已过期的 outbox 消息与 webhook 投递记录默认保留 30 天，可通过 `MONACA_DELIVERY_RETENTION_DAYS` 调整；近期投递、重放和新死信会延长保留期。导入报告现在保留 90 天，报告过期后导入器仍通过已存在的账号行保持重放幂等。密码重置现已提取 `ClientIp` 并受 interaction 限流保护。
 - **P2-6 LDAP/SMTP 连接器绕过出站地址策略**【复核，修复实现待 CI 验证】— 两种传输都先调用共享 DNS/IP 策略，再直接连接获准的 socket addresses。生产环境拒绝私网、loopback 与 metadata 地址；开发和 CI 保留本地捕获服务。SMTP 保留原始域名的证书校验与强制 STARTTLS，连接阶段支持已检查地址间的故障转移。新增真实 listener 回归验证生产拒绝发生在建连之前，STARTTLS 拒绝时不发送密码或消息。
 - **P2-7 全局 JWKS 互斥锁跨越 DNS + HTTP 抓取**【复核，已修复于当前主线】— 缓存目录锁只覆盖查找和淘汰。每个 URL 使用独立刷新锁，网络抓取不占全局锁。缓存采用 256 项上限与 LRU 淘汰。
 - **P2-8 社交登录回调对每个垃圾请求写一条审计链并触发 webhook，无 IP 限流**【复核，已修复于当前主线】— 外围限流在 host 路由、CORS 和 handler 前拦截社交登录、SSO、SAML ACS/SLO/logout 回调与授权启动。每个入口使用独立 IP 桶，联邦入口的上限为每 IP 每分钟 120 次，并受 `MONACA_IP_RATE_LIMIT_PER_MINUTE` 进一步收紧。
 - **P2-9 WeCom corpsecret / access_token 进入日志**【抽查，已修复于当前主线】— 社交登录（含 WeCom、Feishu、DingTalk）、MCP OAuth、MCP 代理和 hook 的 reqwest 错误在日志与错误响应中统一通过 `without_url()` 去掉请求 URL，避免查询串中的密钥和令牌泄露。
 - **P2-10 组织角色对租户级身份表拥有完整 DML**【复核，已修复于当前主线】— `provision.rs` 曾把 `tenant.accounts`、`account_identifiers`、`credentials`、`sessions` 的完整 DML 授予每个 org role，并经 `ON ALL TABLES IN SCHEMA tenant` 授权迁移账本。org roles 现在对这些身份表、`organizations`、`agent_directory`、`revocation_log` 及 `_migrations`、`module_migrations` 均无表权限；组织成员查询先在自己的 org schema 读取成员 ID，再由 tenant pool 读取这些成员的邮箱。安全定义函数会校验 agent 注册和吊销 target 属于当前 SET ROLE 对应的组织。
-- **P2-11 MCP 代理**【抽查，部分已修复于当前主线】— 调用方携带的 `x-monaca-*`、`forwarded`、`x-forwarded-*` 与 `Connection` 声明的 hop-by-hop headers 会被丢弃；`tools/call` 的非 2.0 JSON-RPC 请求会留下 denial 审计并被拒绝；upstream path traversal 会拒绝；response stream 有 4 MiB 上限。仍需验证其它非工具方法和 `rest` 子路径是否符合产品允许的 MCP transport surface。
+- **P2-11 MCP 代理**【抽查，部分已修复于当前主线】— 调用方携带的 `x-monaca-*`、`forwarded`、`x-forwarded-*` 与 `Connection` 声明的 hop-by-hop headers 会被丢弃；`tools/call` 的非 2.0 JSON-RPC 请求会留下 denial 审计并被拒绝；upstream path traversal 会拒绝；response stream 有 4 MiB 上限；网关和进程内 demo MCP 现在只接受配置的根路径，嵌套 REST 子路径在认证与转发前返回 404。其它非工具方法的产品允许范围仍待确认。
 - **P2-12 生产接受 `http://` 的租户外连端点**【已修复于当前主线】— 所有租户控制的 HTTP 外连在发送前经过 `outbound::guard`，生产模式拒绝明文 HTTP；SSO、MCP、Webhook、Hook、邮件、短信、验证码、社交连接器和 JWKS 均在写入或请求时执行 HTTPS 与地址筛选。
 - **P2-13 账号合并在评估租户侧拒绝条件之前就逐组织提交**【抽查，已修复于当前主线】— 合并现在先锁定 survivor/absorbed 的 tenant rows 并检查管理员升级和标识符冲突，再在同一事务中切换每个组织角色、迁移全部组织数据、更新 tenant rows 并写入审计事件；任一步失败都会回滚整个合并。
-- **P2-14 其他**【抽查，部分已修复于当前主线】— 账号停用与删除已在租户事务内保护最后管理员；客户端 PATCH 已在同一事务写入 `jwks` 与 `backchannel_logout_uri`；限流配置现在要求 Full 权限并在配置、计数器清空和审计事件的同一事务中提交；组织角色可在 Write tier 定义与分配（`org_roles.rs:64-69, 217-222`），而租户角色与组要求 Full；工作负载断言现在必须带 `jti`，并在签名、issuer、audience、时间校验后通过 tenant 数据库原子消费 `(issuer,jti)`；账号枚举 oracle（CIBA `login_hint` 400 vs 200、密码重置第 6 次 429 vs 400、锁定响应）；账号中心密码修改现在受独立 per-IP 限流，Argon2 信号量仍无排队上限（`account.rs:733-770`）；CSV 导出已对公式前缀加文本标记并有回归测试；自定义文本字段即使省略 `max_length` 也按 4096 字符上限校验，避免无限增长进入每个 token；`/metrics` 也挂在主监听器上（`routes.rs:1329-1335`，compose 未发布 8081，gateway 代理也不覆盖它，属纵深防御）；CLI `tenant create --admin-password`/`--admin-client-secret` 只能走 argv（`cli.rs:79-90`）。
+- **P2-14 其他**【抽查，部分已修复于当前主线】— 账号停用与删除已在租户事务内保护最后管理员；客户端 PATCH 已在同一事务写入 `jwks` 与 `backchannel_logout_uri`；限流配置现在要求 Full 权限并在配置、计数器清空和审计事件的同一事务中提交；组织角色可在 Write tier 定义与分配（`org_roles.rs:64-69, 217-222`），而租户角色与组要求 Full；工作负载断言现在必须带 `jti`，并在签名、issuer、audience、时间校验后通过 tenant 数据库原子消费 `(issuer,jti)`；CIBA `login_hint` 状态码与密码重置第 6 次请求仍有账号枚举侧信道，普通密码登录已统一返回并执行 Argon2 工作；账号中心密码修改现在受独立 per-IP 限流，Argon2 信号量仍无排队上限（`account.rs:733-770`）；CSV 导出已对公式前缀加文本标记并有回归测试；自定义文本字段即使省略 `max_length` 也按 4096 字符上限校验，避免无限增长进入每个 token；`/metrics` 也挂在主监听器上（`routes.rs:1329-1335`，compose 未发布 8081，gateway 代理也不覆盖它，属纵深防御）；CLI `tenant create --admin-password`/`--admin-client-secret` 只能走 argv（`cli.rs:79-90`）。
 
 ### 资源泄漏
 - **P2-15 限流拒绝指标以未认证的 `client_id` 作标签**【已修复于当前主线】— 限流层仍区分 tenant、client 和 IP，但拒绝指标不再保存请求自选的 client_id，攻击者只能增加已有的有限维度。
 - **P2-16 `GET /v1/audit/verify` 把整条链读进内存**【复核，已修复于当前主线】— verifier 现在在 `REPEATABLE READ READ ONLY` 事务中按 128 行分页读取并增量校验，遇到首个破坏点立即停止，不再把整条链物化到进程内存。
 - **P2-17 处理失败时 syslog 的 `write_all` 无超时**【已修复于当前主线】— Syslog TCP 写入现在有 3 秒超时，超时会断开连接、计数并让后续消息尝试重连；审计主链仍不依赖 syslog。
-- **P2-22 网关 BFF**【抽查，部分已修复于当前主线】— cookie-authenticated POST/PATCH/PUT/DELETE 路由要求同源 `Origin` 或 `Sec-Fetch-Site`；同一会话的并行 refresh 由 SessionStorage 协调并只兑换一次；网络/5xx 暂时错误不会销毁会话；登出会调用上游 revoke endpoint 并删除本地会话；gateway 每分钟调用 `RevocationLog.prune()`，Web 回归测试已覆盖。仍需处理 SSE 读取超时。
+- **P2-22 网关 BFF**【抽查，部分已修复于当前主线】— cookie-authenticated POST/PATCH/PUT/DELETE 路由要求同源 `Origin` 或 `Sec-Fetch-Site`；同一会话的并行 refresh 由 SessionStorage 协调并只兑换一次；网络/5xx 暂时错误不会销毁会话；登出会调用上游 revoke endpoint 并删除本地会话；gateway 每分钟调用 `RevocationLog.prune()`，Web 回归测试已覆盖。BFF revocation SSE 现在有 60 秒读空闲超时，超时会取消读取并按退避策略重连。
 
 ### 性能
 - **P2-18 每次 `tenant_pool()` 都先做两次控制库查询 + KEK 解封，再查缓存**【已修复于当前主线】— 租户池现在先按 `db_name` 查询本地缓存，只有未命中时才查询集群、解封 app DSN 并建立连接；热租户请求不再占用控制池连接或执行 KEK 操作。
 - **P2-19 `GET /v1/me` 对租户内每个组织开一个事务**【复核】— `repo.rs:5669-5691` `account_orgs`；`delete_account`（`:4580-4632`）、`org_for_account`、`find_own_grant` 同形。
 - **P2-20 无 `X-Monaca-Tenant` 头的 API key 请求扫描所有租户**【已修复并经 CI/E2E 验证】— 单租户部署仍允许省略租户头，多租户部署在任何租户数据库查询前直接要求 `X-Monaca-Tenant`，避免未认证请求触发跨租户扫描；`/v1` 外围同时有认证前 per-IP 限流。
-- **P2-21 其他 N+1 / 无界读取**【抽查】— `list_accounts` 每行一次 `account_roles`（`management.rs:905-912`）；`list_clients` 每客户端三次查询且无分页；`list_agents` 每 agent 一次 `agent_keys`；SCIM `GET /Users` 每行一次 `scim_external_id`，`GET /Groups` 无 LIMIT；审计列表每次 `count(*)`；rewrap 全表 `fetch_all` 后逐行 UPDATE（`rewrap.rs:200-266`）；账户导出三份内存副本（`account_bulk.rs:936-1027`）；每次外连新建 `reqwest::Client`（`outbound.rs:128-137`）；大小写敏感租户的用户名登录走顺序扫描（`repo.rs:3322-3338`，仅 `lower(value)` 索引）。
+- **P2-21 其他 N+1 / 无界读取**【抽查，部分已修复于当前主线】— `list_accounts` 每行一次 `account_roles`（`management.rs:905-912`）；`list_clients` 每客户端三次查询且无分页；`list_agents` 每 agent 一次 `agent_keys`；SCIM `GET /Users` 每行一次 `scim_external_id`，`GET /Groups` 无 LIMIT；审计列表每次 `count(*)`；rewrap 全表 `fetch_all` 后逐行 UPDATE（`rewrap.rs:200-266`）；账户导出三份内存副本（`account_bulk.rs:936-1027`）；每次外连新建 `reqwest::Client`（`outbound.rs:128-137`）；大小写敏感租户的用户名登录走顺序扫描（`repo.rs:3322-3338`，仅 `lower(value)` 索引）。导入报告的永久无界增长已改为 90 天分批清理，列表型管理接口和导出仍待分页/流式化。
 
 ---
 
@@ -176,7 +176,7 @@ Token/Authorize、Management、Federation、SCIM/Accounts、Store core、Store p
 - **P2-2 补充**：KEK 轮换漏列的后果还包括 `fail_open` hook 在密钥打不开时被无密钥调用（`hooks.rs:180-182` 对 `open_tenant_id(...).ok()` 后继续），属静默降级。`scripts/verify-kek-rotation.ts` 只覆盖最初的 7 列，CI 不会发现。
 
 ### P3（第二批）
-- 登录是账号枚举 oracle：只有真实账号才计失败次数并跑 Argon2（`protocol.rs:826-850, 874-889`），锁定响应与延迟都和未知账号不同。
+- 登录账号枚举【密码登录已修复】— 未知、停用、无密码和锁定账号现在都执行一次 Argon2 工作并统一回答 `401 MONACA_INVALID_CREDENTIALS`；密码重置与 CIBA `login_hint` 仍存在报告上文描述的状态码侧信道。
 - `GET …/audit/verify?from=N`（N>1）总是 `prev_hash_mismatch`（`verify.rs:131-158` 用 GENESIS 而不是第 N-1 行的哈希作锚）。
 - **TOTP 登录验证不记录已使用的时间步，同一验证码可在 ±1 步窗口内重放**【已修复并经 E2E 验证】— `tenant.credentials.last_totp_step` 原子推进并拒绝已消费或更旧的计数，MFA TOTP 登录路径覆盖首次使用、并发重放与时钟偏差窗口；注册证明不消费登录计数。E2E 已通过普通 MFA、可信设备策略、强制 MFA 和跨重启流程。
 - `verify_jws` 不要求 `typ` 头存在（`jws.rs:202-208`）。
@@ -186,7 +186,7 @@ Token/Authorize、Management、Federation、SCIM/Accounts、Store core、Store p
 
 ## 主线修复状态更新（2026-12-16）
 
-第一批 P0、P1 的修复已合入主线。P2-1、P2-2、P2-3、P2-4、P2-6 至 P2-10、P2-12、P2-13、P2-16 和第二批 P2-23 至 P2-31 也已完成实现。`P2-5` 的清理任务仍保留导入幂等记录，`P2-11` 仍需审查非工具 MCP 方法与 REST 子路径。
+第一批 P0、P1 的修复已合入主线。P2-1、P2-2、P2-3、P2-4、P2-6 至 P2-10、P2-12、P2-13、P2-16 和第二批 P2-23 至 P2-31 也已完成实现。导入幂等记录现在有 90 天保留期，MCP 嵌套 REST 子路径在入口拒绝，BFF revocation SSE 也设置了读空闲超时。
 
 本次补上 P2-14 中停用最后一个租户管理员的路径。账号停用与删除在租户数据库事务内共享 advisory lock，并检查仍活跃的管理员数量，因此并发操作也不能同时移除最后一个管理员。CLI 管理员降级继续保留原有 owner override 语义。`/metrics` 限流拒绝序列不再保留请求自选的 client_id 标签。P2-14 的其余子项仍按上文记录跟进。
 
@@ -196,4 +196,4 @@ Rust 数据库回归测试覆盖最后管理员停用、删除及两个并发停
 
 当前源码复核确认以下审计项已经由后续主线实现关闭：P2-1 的客户端事务边界、P2-3 的 device/CIBA 发牌权限复核、P2-4 的 refresh 组织成员与 scope 复核、P2-12 的生产 HTTPS 外连、P2-14 的最后管理员保护、P2-15 的限流指标标签、P2-17 的 Syslog TCP 写超时，以及客户端 PATCH 的 JWKS/back-channel logout 持久化。
 
-仍需单独排期的项目包括 P2-5 中永久保留的导入幂等记录、P2-11 非工具 MCP transport surface、P2-21 中的无界读取与 N+1、P2-22 BFF SSE 读取超时、P3 中的运维和前端细节，以及 P2-14 里账号枚举等问题。
+仍需单独排期的项目包括 P2-11 非工具 MCP transport surface、P2-21 中的列表无界读取与 N+1、P3 中的运维和前端细节，以及 P2-14 里除密码登录外的账号枚举路径。导入报告保留期限与 MCP transport 根路径已在当前主线处理，BFF SSE 读取超时也已处理。

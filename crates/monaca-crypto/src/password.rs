@@ -112,11 +112,9 @@ impl Argon2Params {
     pub fn from_env() -> Self {
         let default = Self::default();
         Self {
-            memory_kib: env_u32("MONACA_ARGON2_MEMORY_KIB")
-                .unwrap_or(default.memory_kib),
+            memory_kib: env_u32("MONACA_ARGON2_MEMORY_KIB").unwrap_or(default.memory_kib),
             iterations: env_u32("MONACA_ARGON2_ITERATIONS").unwrap_or(default.iterations),
-            parallelism: env_u32("MONACA_ARGON2_PARALLELISM")
-                .unwrap_or(default.parallelism),
+            parallelism: env_u32("MONACA_ARGON2_PARALLELISM").unwrap_or(default.parallelism),
         }
         .enforce_minimum_cost()
     }

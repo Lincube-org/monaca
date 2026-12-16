@@ -1523,7 +1523,7 @@ export const tests: TestCase[] = [
   },
   {
     id: "T2-F05-03",
-    name: "Account lockout triggers 429 MONACA_ACCOUNT_LOCKED after threshold wrong passwords",
+    name: "Account lockout keeps the sign-in response indistinguishable",
     featureId: "F05",
     reqId: "R2 / M1",
     milestone: "M1",
@@ -1580,7 +1580,7 @@ export const tests: TestCase[] = [
               `/t/${ctx.tenant}/interaction/${encodeURIComponent(flow.interactionId)}/sign-in`,
               { email: account.email, password: account.password },
             );
-            ctx.assert.problem(locked, 429, "MONACA_ACCOUNT_LOCKED");
+            ctx.assert.problem(locked, 401, "MONACA_INVALID_CREDENTIALS");
           },
         );
       } finally {
