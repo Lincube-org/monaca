@@ -59,7 +59,6 @@ struct RejectionKey {
     tenant: String,
     endpoint: String,
     layer: String,
-    client: Option<String>,
 }
 
 /// The process metrics.
@@ -200,19 +199,21 @@ impl Metrics {
         }
     }
 
-    /// Record a rate-limit rejection, naming the tenant, endpoint, layer and client when known.
+    /// Record a rate-limit rejection by bounded dimensions.
+    ///
+    /// Client ids are request input and may be chosen by an unauthenticated caller. They are
+    /// intentionally excluded from the metric key to prevent unbounded series creation.
     pub fn record_rejection(
         &self,
         tenant: &str,
         endpoint: &str,
         layer: &str,
-        client: Option<&str>,
+        _client: Option<&str>,
     ) {
         let key = RejectionKey {
             tenant: tenant.to_owned(),
             endpoint: endpoint.to_owned(),
             layer: layer.to_owned(),
-            client: client.map(str::to_owned),
         };
         let mut rejections = lock(&self.rejections);
         if rejections.len() >= REJECTION_CAP && !rejections.contains_key(&key) {
@@ -301,13 +302,8 @@ impl Metrics {
             .iter()
             .map(|(key, value)| (key.clone(), *value))
         {
-            let client = key
-                .client
-                .as_deref()
-                .map(|client| format!(",client=\"{}\"", escape(client)))
-                .unwrap_or_default();
             out.push_str(&format!(
-                "monaca_rate_limit_rejections_total{{tenant=\"{}\",endpoint=\"{}\",layer=\"{}\"{client}}} {value}\n",
+                "monaca_rate_limit_rejections_total{{tenant=\"{}\",endpoint=\"{}\",layer=\"{}\"}} {value}\n",
                 escape(&key.tenant),
                 escape(&key.endpoint),
                 escape(&key.layer)
@@ -620,7 +616,7 @@ mod tests {
             "monaca_http_requests_total{tenant=\"demo\",endpoint=\"token\",method=\"POST\",status=\"200\"} 1"
         ));
         assert!(text.contains(
-            "monaca_rate_limit_rejections_total{tenant=\"demo\",endpoint=\"token\",layer=\"client\",client=\"monaca-admin\"} 1"
+            "monaca_rate_limit_rejections_total{tenant=\"demo\",endpoint=\"token\",layer=\"client\"} 1"
         ));
         assert!(text.contains("monaca_revoked_token_rejections_total{surface=\"management\"} 1"));
         assert!(text.contains("monaca_http_request_duration_seconds_bucket"));
