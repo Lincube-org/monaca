@@ -34,6 +34,10 @@ use crate::error::{ApiError, kinds};
 use crate::session;
 use crate::state::AppState;
 
+/// A fixed, non-account credential used to equalise password-verification work for unknown,
+/// inactive, passwordless and locked identifiers. The dummy secret is not accepted by any account.
+const DUMMY_PASSWORD_PHC: &str = "$argon2id$v=19$m=19456,t=2,p=1$oq1/jNIl9TQHBWzGr9pCVovOyDOVoDVQjAdRa5ZD1SY$/zr+2CLzEBKCVbGgTUKW8qQmBk3OOUu7QEaIbP2owSQ";
+
 /// `GET /t/{tenant}/.well-known/openid-configuration` and the RFC 8414 form.
 pub async fn discovery(
     State(state): State<Arc<AppState>>,
@@ -858,6 +862,14 @@ pub async fn sign_in(
     {
         match failure.locked_until {
             Some(until) if until > state.now() => {
+                // Keep a locked account on the same password-verification work path as an unknown
+                // identifier. Otherwise the quick 429 becomes an account-enumeration oracle.
+                let _ = verify_password(
+                    body.password.clone(),
+                    DUMMY_PASSWORD_PHC.to_owned(),
+                    state.argon,
+                )
+                .await;
                 let event = sign_in_event(
                     state.now(),
                     &org_ctx.org_id,
@@ -908,7 +920,17 @@ pub async fn sign_in(
             // An unknown identifier and a wrong password must be indistinguishable (§6.1). The
             // verifier path above and this branch both end in the same response; the audit event is
             // what records which one happened, and it is only visible to the tenant's own admins.
-            _ => None,
+            _ => {
+                // Unknown, disabled and passwordless accounts still perform a real Argon2 check,
+                // but against a credential no account owns. The result is deliberately ignored.
+                let _ = verify_password(
+                    body.password.clone(),
+                    DUMMY_PASSWORD_PHC.to_owned(),
+                    state.argon,
+                )
+                .await;
+                None
+            }
         },
     };
 
