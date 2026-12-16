@@ -25,6 +25,7 @@ use time::Duration;
 use uuid::Uuid;
 
 use crate::error::{ApiError, kinds};
+use crate::client_ip::ClientIp;
 use crate::protocol::{check_password, check_username};
 use crate::session;
 use crate::state::AppState;
@@ -733,9 +734,13 @@ pub struct ChangePasswordBody {
 pub async fn change_password(
     State(state): State<Arc<AppState>>,
     Path(tenant): Path<String>,
+    client_ip: ClientIp,
     headers: HeaderMap,
     Json(body): Json<ChangePasswordBody>,
 ) -> Result<StatusCode, ApiError> {
+    state
+        .enforce_ip_rate_limit(client_ip.0, "password_change")
+        .await?;
     let (tenant, account) = signed_in_account(&state, &tenant, &headers).await?;
     let Some(current_session) = session::session_id(&headers) else {
         return Err(no_session());
