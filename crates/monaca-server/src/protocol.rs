@@ -635,7 +635,6 @@ fn build_interaction(
         saml: None,
     }
 }
-
 /// The account's *remembered* approval for a client, if any.
 async fn remember_consent(
     state: &AppState,
@@ -6953,5 +6952,48 @@ mod acr_request_tests {
         assert!(!requests_multi_factor_acr(None));
         assert!(!requests_multi_factor_acr(Some("1")));
         assert!(!requests_multi_factor_acr(Some("0")));
+    }
+}
+
+#[cfg(test)]
+mod verification_attempt_limit_tests {
+    use super::*;
+
+    async fn problem_code(error: ApiError) -> (StatusCode, String) {
+        let response = error.into_response();
+        let status = response.status();
+        let bytes = axum::body::to_bytes(response.into_body(), 4096)
+            .await
+            .expect("response body reads");
+        let body: Value = serde_json::from_slice(&bytes).expect("problem body is JSON");
+        (
+            status,
+            body["monaca_error_code"]
+                .as_str()
+                .expect("problem has a code")
+                .to_owned(),
+        )
+    }
+
+    #[tokio::test]
+    async fn password_reset_guess_limit_matches_an_unknown_account() {
+        assert_eq!(
+            problem_code(verification_attempt_limit_error(PURPOSE_PASSWORD_RESET)).await,
+            (
+                StatusCode::UNAUTHORIZED,
+                "MONACA_INVALID_VERIFICATION_CODE".to_owned()
+            )
+        );
+    }
+
+    #[tokio::test]
+    async fn other_verification_codes_keep_the_retry_limit_response() {
+        assert_eq!(
+            problem_code(verification_attempt_limit_error(PURPOSE_SIGN_IN)).await,
+            (
+                StatusCode::TOO_MANY_REQUESTS,
+                "MONACA_TOO_MANY_ATTEMPTS".to_owned()
+            )
+        );
     }
 }
