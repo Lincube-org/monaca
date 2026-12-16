@@ -270,10 +270,8 @@ fn safe_upstream_path(base_url: &str, target: &str, rest: &str) -> bool {
         return false;
     }
 
-    let (Ok(base), Ok(target)) = (
-        reqwest::Url::parse(base_url),
-        reqwest::Url::parse(target),
-    ) else {
+    let (Ok(base), Ok(target)) = (reqwest::Url::parse(base_url), reqwest::Url::parse(target))
+    else {
         return false;
     };
     let base_path = base.path().trim_end_matches('/');
