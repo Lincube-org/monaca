@@ -110,6 +110,7 @@ enum LdapError {
     /// A TLS configuration, handshake or StartTLS failure. Never falls back to plaintext.
     Tls(String),
     PlaintextRemote,
+    OutboundPolicy(&'static str),
     Io(String),
     Truncated,
     IndefiniteLength,
@@ -145,6 +146,7 @@ impl LdapError {
             LdapError::UnsupportedScheme => "the connector URL scheme is not ldap or ldaps",
             LdapError::Tls(_) => "the TLS connection to the directory failed",
             LdapError::PlaintextRemote => "plaintext LDAP is restricted to loopback",
+            LdapError::OutboundPolicy(_) => "the directory address was refused by outbound policy",
             LdapError::Io(_) => "the directory could not be reached",
             LdapError::Truncated => "the directory closed the connection mid-frame",
             LdapError::IndefiniteLength => "the directory sent an indefinite BER length",
@@ -863,17 +865,30 @@ struct DirectoryIdentity {
     display_name: Option<String>,
 }
 
-async fn connect_tcp(endpoint: &Endpoint) -> Result<TcpStream, LdapError> {
-    match tokio::time::timeout(
-        CONNECT_TIMEOUT,
-        TcpStream::connect((endpoint.host.as_str(), endpoint.port)),
+async fn connect_tcp(endpoint: &Endpoint, allow_private: bool) -> Result<TcpStream, LdapError> {
+    let addresses = crate::outbound::resolve_addresses(
+        &endpoint.host,
+        endpoint.port,
+        allow_private,
     )
     .await
-    {
-        Ok(Ok(stream)) => Ok(stream),
-        Ok(Err(err)) => Err(LdapError::Io(err.to_string())),
-        Err(_) => Err(LdapError::Io("connect timed out".to_owned())),
+    .map_err(|refusal| LdapError::OutboundPolicy(refusal.detail()))?;
+    let deadline = tokio::time::Instant::now() + CONNECT_TIMEOUT;
+    let mut last_error = None;
+    for address in addresses {
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        if remaining.is_zero() {
+            break;
+        }
+        match tokio::time::timeout(remaining, TcpStream::connect(address)).await {
+            Ok(Ok(stream)) => return Ok(stream),
+            Ok(Err(err)) => last_error = Some(err.to_string()),
+            Err(_) => break,
+        }
     }
+    Err(LdapError::Io(
+        last_error.unwrap_or_else(|| "connect timed out".to_owned()),
+    ))
 }
 
 /// The StartTLS extended operation's OID (RFC 4511 §4.14).
@@ -885,12 +900,16 @@ const START_TLS_OID: &str = "1.3.6.1.4.1.1466.20037";
 /// `ldap://` URL upgrades the plaintext connection before the service bind, so no credential ever
 /// crosses an unencrypted link. Plaintext to a non-loopback host stays refused: a remote directory
 /// must be encrypted.
-async fn connect(endpoint: &Endpoint, row: &LdapConnectorRow) -> Result<LdapStream, LdapError> {
+async fn connect(
+    endpoint: &Endpoint,
+    row: &LdapConnectorRow,
+    allow_private: bool,
+) -> Result<LdapStream, LdapError> {
     if endpoint.scheme == "ldaps" {
-        let plain = connect_tcp(endpoint).await?;
+        let plain = connect_tcp(endpoint, allow_private).await?;
         return tls_wrap(plain, &endpoint.host, row).await;
     }
-    let plain = connect_tcp(endpoint).await?;
+    let plain = connect_tcp(endpoint, allow_private).await?;
     if row.use_start_tls {
         return start_tls(plain, &endpoint.host, row).await;
     }
@@ -1041,6 +1060,7 @@ async fn exchange(
     bind_password: &[u8],
     login: &str,
     password: &[u8],
+    allow_private: bool,
 ) -> Result<DirectoryIdentity, LdapError> {
     let endpoint = parse_ldap_url(&row.url)?;
     if password.is_empty() {
@@ -1061,7 +1081,7 @@ async fn exchange(
     let start_tls_used = endpoint.scheme == "ldap" && row.use_start_tls;
     let offset = if start_tls_used { 1 } else { 0 };
     let mut framed = FramedStream {
-        stream: connect(&endpoint, row).await?,
+        stream: connect(&endpoint, row, allow_private).await?,
         buffer: Vec::new(),
     };
 
@@ -1161,10 +1181,11 @@ async fn authenticate(
     bind_password: &[u8],
     login: &str,
     password: &str,
+    allow_private: bool,
 ) -> Result<DirectoryIdentity, LdapError> {
     match tokio::time::timeout(
         EXCHANGE_TIMEOUT,
-        exchange(row, bind_password, login, password.as_bytes()),
+        exchange(row, bind_password, login, password.as_bytes(), allow_private),
     )
     .await
     {
@@ -1199,7 +1220,8 @@ async fn attempt(
         // closed, and do not retry with a different key or fall back to a local check.
         return Ok(AuthAttempt::Unavailable);
     };
-    let result = authenticate(row, &bind_password, login, password).await;
+    let allow_private = state.config.allow_private_outbound || !state.config.production;
+    let result = authenticate(row, &bind_password, login, password, allow_private).await;
     bind_password.fill(0);
     Ok(match result {
         Ok(identity) => AuthAttempt::Accepted(identity),
@@ -2685,10 +2707,25 @@ mod tests {
         });
         let row = connector(&format!("ldaps://127.0.0.1:{port}"), false, None);
         let endpoint = parse_ldap_url(&row.url).expect("url");
-        match connect(&endpoint, &row).await {
+        match connect(&endpoint, &row, true).await {
             Err(LdapError::Tls(_)) => {}
             other => panic!("expected a TLS failure, got {other:?}"),
         }
+    }
+
+    #[tokio::test]
+    async fn outbound_policy_refuses_private_ldap_before_opening_a_socket() {
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .expect("bind");
+        let port = listener.local_addr().expect("addr").port();
+        let row = connector(&format!("ldaps://127.0.0.1:{port}"), false, None);
+        let endpoint = parse_ldap_url(&row.url).expect("url");
+        assert!(matches!(
+            connect(&endpoint, &row, false).await,
+            Err(LdapError::OutboundPolicy(_))
+        ));
+        assert!(tokio::time::timeout(Duration::from_millis(50), listener.accept()).await.is_err());
     }
 
     /// A StartTLS refusal is final: the connector does not continue on the plaintext socket.
@@ -2719,7 +2756,7 @@ mod tests {
         });
         let row = connector(&format!("ldap://127.0.0.1:{port}"), true, None);
         let endpoint = parse_ldap_url(&row.url).expect("url");
-        match connect(&endpoint, &row).await {
+        match connect(&endpoint, &row, true).await {
             Err(LdapError::Tls(_)) => {}
             other => panic!("expected the StartTLS refusal to be fatal, got {other:?}"),
         }

@@ -1646,7 +1646,11 @@ async fn retention_preserves_live_codes_pending_mail_and_import_idempotency() {
     let Some((state, tenant, _, _, _)) = setup_db_env("retention").await else {
         return;
     };
-    let pool = state.store.tenant_pool(&tenant.db_name).await.expect("pool");
+    let pool = state
+        .store
+        .tenant_pool(&tenant.db_name)
+        .await
+        .expect("pool");
     sqlx::raw_sql(
         "INSERT INTO tenant.verification_codes
              (id, purpose, identifier, code_hash, expires_at, consumed_at)
@@ -1698,38 +1702,152 @@ async fn retention_preserves_live_codes_pending_mail_and_import_idempotency() {
     .await
     .expect("seed retention cases");
 
-    let removed = state.store.prune_tenant_state(&tenant, 30, 5).await.expect("prune");
+    let removed = state
+        .store
+        .prune_tenant_state(&tenant, 30, 5)
+        .await
+        .expect("prune");
     assert_eq!(removed, 9);
-    let codes: Vec<(String,)> = sqlx::query_as(
-        "SELECT identifier FROM tenant.verification_codes ORDER BY identifier",
-    )
-    .fetch_all(&pool)
-    .await
-    .expect("codes");
+    let codes: Vec<(String,)> =
+        sqlx::query_as("SELECT identifier FROM tenant.verification_codes ORDER BY identifier")
+            .fetch_all(&pool)
+            .await
+            .expect("codes");
     assert_eq!(codes, vec![("grace".to_owned(),), ("live".to_owned(),)]);
-    let mail: Vec<(String,)> = sqlx::query_as(
-        "SELECT payload->>'case' FROM tenant.outbox ORDER BY payload->>'case'",
-    )
-    .fetch_all(&pool)
-    .await
-    .expect("mail");
-    assert_eq!(mail, vec![
-        ("malformed_expiry".to_owned(),),
-        ("pending".to_owned(),),
-        ("recently_delivered".to_owned(),),
-        ("retrying".to_owned(),),
-    ]);
+    let mail: Vec<(String,)> =
+        sqlx::query_as("SELECT payload->>'case' FROM tenant.outbox ORDER BY payload->>'case'")
+            .fetch_all(&pool)
+            .await
+            .expect("mail");
+    assert_eq!(
+        mail,
+        vec![
+            ("malformed_expiry".to_owned(),),
+            ("pending".to_owned(),),
+            ("recently_delivered".to_owned(),),
+            ("retrying".to_owned(),),
+        ]
+    );
     let deliveries: Vec<(String,)> = sqlx::query_as(
         "SELECT idempotency_key FROM tenant.webhook_deliveries ORDER BY idempotency_key",
     )
     .fetch_all(&pool)
     .await
     .expect("deliveries");
-    assert_eq!(deliveries, vec![
-        ("recent_dead_letter".to_owned(),), ("recent_replay".to_owned(),),
-    ]);
-    assert!(state.store.import_job_by_key(&tenant, "old-import").await.expect("import").is_some());
-    assert_eq!(state.store.prune_tenant_state(&tenant, 30, 5).await.expect("repeat"), 0);
+    assert_eq!(
+        deliveries,
+        vec![
+            ("recent_dead_letter".to_owned(),),
+            ("recent_replay".to_owned(),),
+        ]
+    );
+    assert!(
+        state
+            .store
+            .import_job_by_key(&tenant, "old-import")
+            .await
+            .expect("import")
+            .is_some()
+    );
+    assert_eq!(
+        state
+            .store
+            .prune_tenant_state(&tenant, 30, 5)
+            .await
+            .expect("repeat"),
+        0
+    );
+}
+
+/// Every SMTP transport must apply the production address screen before opening a socket.
+#[tokio::test]
+async fn smtp_production_screen_rejects_private_relays_before_connecting() {
+    let pool = sqlx::postgres::PgPoolOptions::new()
+        .connect_lazy("postgres://unused@127.0.0.1:1/unused")
+        .expect("lazy pool");
+    let store = monaca_store::Store::from_pools(
+        pool.clone(), pool, monaca_store::StoreConfig::default(),
+    );
+    let mut state = test_state(store);
+    let config = &mut std::sync::Arc::get_mut(&mut state).expect("unique state").config;
+    config.production = true;
+    config.allow_private_outbound = false;
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .expect("bind relay");
+    let port = listener.local_addr().expect("relay address").port();
+    for scheme in ["smtp", "smtps", "smtp+starttls"] {
+        let connector = monaca_store::DeliveryConnectorRow {
+            channel: "email".to_owned(),
+            provider: "smtp".to_owned(),
+            endpoint: format!("{scheme}://127.0.0.1:{port}"),
+            from_address: "sender@example.com".to_owned(),
+            from_name: None,
+            secret_enc: None,
+            enabled: true,
+            updated_at: time::OffsetDateTime::now_utc(),
+        };
+        let error = crate::delivery::deliver_smtp(
+            &state,
+            &connector,
+            Some("user:secret"),
+            &serde_json::json!({"to":"recipient@example.com", "subject":"Test", "body":"Test body"}),
+        )
+        .await
+        .expect_err("private relay must be screened before connecting");
+        assert_eq!(error, crate::outbound::OutboundRefusal::NonPublic.detail());
+    }
+    assert!(tokio::time::timeout(std::time::Duration::from_millis(50), listener.accept()).await.is_err());
+}
+
+#[tokio::test]
+async fn smtp_starttls_refusal_sends_neither_credentials_nor_message() {
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+    let pool = sqlx::postgres::PgPoolOptions::new()
+        .connect_lazy("postgres://unused@127.0.0.1:1/unused")
+        .expect("lazy pool");
+    let store = monaca_store::Store::from_pools(
+        pool.clone(), pool, monaca_store::StoreConfig::default(),
+    );
+    let state = test_state(store);
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .expect("bind relay");
+    let port = listener.local_addr().expect("relay address").port();
+    let server = tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.expect("accept");
+        let mut stream = BufReader::new(stream);
+        stream.get_mut().write_all(b"220 test relay\r\n").await.expect("greeting");
+        let mut command = String::new();
+        stream.read_line(&mut command).await.expect("EHLO");
+        assert!(command.starts_with("EHLO "));
+        stream.get_mut().write_all(b"250-test relay\r\n250 AUTH PLAIN LOGIN\r\n")
+            .await.expect("advertise auth without STARTTLS");
+        command.clear();
+        let read = tokio::time::timeout(
+            std::time::Duration::from_secs(2), stream.read_line(&mut command),
+        ).await.expect("client closes the refused connection").expect("read");
+        assert_eq!(read, 0, "credentials or mail must never cross the plaintext link");
+    });
+    let connector = monaca_store::DeliveryConnectorRow {
+        channel: "email".to_owned(),
+        provider: "smtp".to_owned(),
+        endpoint: format!("smtp+starttls://127.0.0.1:{port}"),
+        from_address: "sender@example.com".to_owned(),
+        from_name: None,
+        secret_enc: None,
+        enabled: true,
+        updated_at: time::OffsetDateTime::now_utc(),
+    };
+    let result = crate::delivery::deliver_smtp(
+        &state,
+        &connector,
+        Some("user:secret"),
+        &serde_json::json!({"to":"recipient@example.com", "subject":"Test", "body":"Test body"}),
+    ).await;
+    assert!(result.expect_err("STARTTLS is mandatory").contains("SMTP STARTTLS failed"));
+    server.await.expect("relay assertions");
 }
 
 /// A janitor skips row locks and can be run by two server instances without exceeding its batch.
@@ -1738,7 +1856,11 @@ async fn retention_is_bounded_and_skips_locked_rows_across_instances() {
     let Some((state, tenant, _, _, _)) = setup_db_env("retainbatch").await else {
         return;
     };
-    let pool = state.store.tenant_pool(&tenant.db_name).await.expect("pool");
+    let pool = state
+        .store
+        .tenant_pool(&tenant.db_name)
+        .await
+        .expect("pool");
     sqlx::query(
         "INSERT INTO tenant.verification_codes
              (id, purpose, identifier, code_hash, expires_at)
@@ -1753,13 +1875,27 @@ async fn retention_is_bounded_and_skips_locked_rows_across_instances() {
         .fetch_one(&mut *locked)
         .await
         .expect("lock one code");
-    let removed = state.store.prune_tenant_state(&tenant, 30, 5).await.expect("first batch");
+    let removed = state
+        .store
+        .prune_tenant_state(&tenant, 30, 5)
+        .await
+        .expect("first batch");
     assert_eq!(removed, monaca_store::RETENTION_BATCH);
     let (first, second) = tokio::join!(
         state.store.prune_tenant_state(&tenant, 30, 5),
         state.store.prune_tenant_state(&tenant, 30, 5),
     );
-    assert_eq!(first.expect("first instance") + second.expect("second instance"), 4);
+    assert_eq!(
+        first.expect("first instance") + second.expect("second instance"),
+        4
+    );
     locked.rollback().await.expect("unlock");
-    assert_eq!(state.store.prune_tenant_state(&tenant, 30, 5).await.expect("last batch"), 1);
+    assert_eq!(
+        state
+            .store
+            .prune_tenant_state(&tenant, 30, 5)
+            .await
+            .expect("last batch"),
+        1
+    );
 }

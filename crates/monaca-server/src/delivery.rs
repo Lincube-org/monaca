@@ -15,9 +15,10 @@
 use std::time::Duration;
 
 use lettre::message::Mailbox;
-use lettre::transport::smtp::authentication::Credentials;
-use lettre::transport::smtp::client::{Tls, TlsParameters};
-use lettre::{AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor};
+use lettre::transport::smtp::authentication::{Credentials, DEFAULT_MECHANISMS};
+use lettre::transport::smtp::client::{AsyncSmtpConnection, TlsParameters};
+use lettre::transport::smtp::extension::ClientId;
+use lettre::Message;
 use monaca_store::{DeliveryConnectorRow, OutboxMailRow, TenantRow};
 use serde_json::{Value, json};
 
@@ -56,7 +57,7 @@ pub async fn deliver(
 ) -> Result<String, String> {
     match (connector.channel.as_str(), connector.provider.as_str()) {
         (EMAIL, "http") => deliver_email_http(state, tenant, connector, secret, row).await,
-        (EMAIL, "smtp") => deliver_smtp(connector, secret, &row.payload).await,
+        (EMAIL, "smtp") => deliver_smtp(state, connector, secret, &row.payload).await,
         (SMS, "http") => deliver_sms_http(state, tenant, connector, secret, row).await,
         (SMS, "twilio") => deliver_twilio(state, connector, secret, row).await,
         // The China providers sign their requests, so they need the credential; a missing one is
@@ -239,7 +240,8 @@ fn url_encode(value: &str) -> String {
 }
 
 /// Deliver one message over SMTP.
-async fn deliver_smtp(
+pub(crate) async fn deliver_smtp(
+    state: &AppState,
     connector: &DeliveryConnectorRow,
     secret: Option<&str>,
     payload: &Value,
@@ -281,33 +283,47 @@ async fn deliver_smtp(
         .body(body.to_owned())
         .map_err(|err| format!("invalid SMTP message: {err}"))?;
 
-    let mut builder = match mode {
-        SmtpMode::Plain => {
-            AsyncSmtpTransport::<Tokio1Executor>::builder_dangerous(&host).port(port)
-        }
-        SmtpMode::Starttls => AsyncSmtpTransport::<Tokio1Executor>::starttls_relay(&host)
-            .map_err(|err| format!("SMTP STARTTLS configuration: {err}"))?
-            .port(port),
-        SmtpMode::ImplicitTls => {
-            let tls = TlsParameters::new(host.clone())
-                .map_err(|err| format!("SMTP TLS parameters: {err}"))?;
-            AsyncSmtpTransport::<Tokio1Executor>::builder_dangerous(&host)
-                .tls(Tls::Wrapper(tls))
-                .port(port)
-        }
-    };
-    if let Some(secret) = secret {
-        let (user, password) = secret
-            .split_once(':')
-            .ok_or_else(|| "the SMTP credential must be `username:password`".to_owned())?;
-        builder = builder.credentials(Credentials::new(user.to_owned(), password.to_owned()));
-    }
-
-    let transport = builder.build();
-    let sent = tokio::time::timeout(DELIVERY_TIMEOUT, transport.send(message))
+    let sent = tokio::time::timeout(DELIVERY_TIMEOUT, async {
+        let allow_private = state.config.allow_private_outbound || !state.config.production;
+        let addresses = crate::outbound::resolve_addresses(&host, port, allow_private)
+            .await
+            .map_err(|refusal| refusal.detail().to_owned())?;
+        let implicit_tls = match mode {
+            SmtpMode::ImplicitTls => Some(TlsParameters::new(host.clone())
+                .map_err(|err| format!("SMTP TLS parameters: {err}"))?),
+            _ => None,
+        };
+        let hello = ClientId::default();
+        // The socket-address slice preserves DNS failover without resolving the hostname again.
+        // TLS verifies the original configured name for both implicit TLS and STARTTLS.
+        let mut connection = AsyncSmtpConnection::connect_tokio1(
+            addresses.as_slice(),
+            Some(DELIVERY_TIMEOUT),
+            &hello,
+            implicit_tls,
+            None,
+        )
         .await
-        .map_err(|_| "SMTP delivery timed out".to_owned())?
-        .map_err(|err| format!("SMTP delivery failed: {err}"))?;
+        .map_err(|err| format!("SMTP connection failed: {err}"))?;
+        if mode == SmtpMode::Starttls {
+            let tls = TlsParameters::new(host)
+                .map_err(|err| format!("SMTP TLS parameters: {err}"))?;
+            connection.starttls(tls, &hello).await
+                .map_err(|err| format!("SMTP STARTTLS failed: {err}"))?;
+        }
+        if let Some(secret) = secret {
+            let (user, password) = secret
+                .split_once(':')
+                .ok_or_else(|| "the SMTP credential must be `username:password`".to_owned())?;
+            connection.auth(DEFAULT_MECHANISMS, &Credentials::new(user.to_owned(), password.to_owned()))
+                .await
+                .map_err(|err| format!("SMTP authentication failed: {err}"))?;
+        }
+        connection.send(message.envelope(), &message.formatted()).await
+            .map_err(|err| format!("SMTP delivery failed: {err}"))
+    })
+    .await
+    .map_err(|_| "SMTP delivery timed out".to_owned())??;
     Ok(format!("smtp accepted ({})", sent.code()))
 }
 

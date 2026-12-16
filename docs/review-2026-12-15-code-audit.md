@@ -101,7 +101,7 @@
 - **P2-3 Device 与 CIBA 两条发牌路径跳过 `client_allows_account` / `check_scope_grants`**【复核】— 这两个函数只在 `protocol.rs:416,508,1156,1402,3887,3904,5007` 被调用，`device.rs`、`ciba.rs` 没有。被应用允许列表排除或缺少角色范围的用户，批准 device/CIBA 后仍拿到请求的 scope。
 - **P2-4 Refresh 不再复核组织成员资格与角色范围**【抽查】— `protocol.rs:5005-5045` 只重算 allowlist 与 `monaca:admin`。被移出组织或被收回角色的账号可持续轮换带原 `org`/`scope` 的 token 直到 refresh TTL。
 - **P2-5 未认证请求驱动、永不清理的表增长**【复核，清理实现待 CI 验证】— 服务启动后定期清理认证临时状态、SAML/OAuth 重放键、过期吊销记录与两天前的限流计数。每表每次最多 1000 行，逐表事务使用 `SKIP LOCKED` 和 statement/lock timeout。凭证与重放记录在到期后额外保留一小时。完成、耗尽或已过期的 outbox 消息与 webhook 投递记录默认保留 30 天，可通过 `MONACA_DELIVERY_RETENTION_DAYS` 调整；近期投递、重放和新死信会延长保留期。导入报告仍承担永久幂等重放语义，未设自动删除期限，该项仍保留为生产化待定事项。密码重置现已提取 `ClientIp` 并受 interaction 限流保护。
-- **P2-6 LDAP 连接器绕过出站地址策略**【复核】— `ldap.rs:866-878` 直接 `TcpStream::connect((host, port))`，不经 `outbound::guard`；租户管理员可用 `ldaps://10.0.0.5:6379` 之类做内网端口探测。邮件 SMTP 连接器同样（`email_connector.rs:254-257`、`delivery.rs:286-288` `builder_dangerous`）【抽查】。
+- **P2-6 LDAP/SMTP 连接器绕过出站地址策略**【复核，修复实现待 CI 验证】— 两种传输都先调用共享 DNS/IP 策略，再直接连接获准的 socket addresses。生产环境拒绝私网、loopback 与 metadata 地址；开发和 CI 保留本地捕获服务。SMTP 保留原始域名的证书校验与强制 STARTTLS，连接阶段支持已检查地址间的故障转移。新增真实 listener 回归验证生产拒绝发生在建连之前，STARTTLS 拒绝时不发送密码或消息。
 - **P2-7 全局 JWKS 互斥锁跨越 DNS + HTTP 抓取**【复核，已修复于当前主线】— 缓存目录锁只覆盖查找和淘汰。每个 URL 使用独立刷新锁，网络抓取不占全局锁。缓存采用 256 项上限与 LRU 淘汰。
 - **P2-8 社交登录回调对每个垃圾请求写一条审计链并触发 webhook，无 IP 限流**【复核，已修复于当前主线】— 外围限流在 host 路由、CORS 和 handler 前拦截社交登录、SSO、SAML ACS/SLO/logout 回调与授权启动。每个入口使用独立 IP 桶，联邦入口的上限为每 IP 每分钟 120 次，并受 `MONACA_IP_RATE_LIMIT_PER_MINUTE` 进一步收紧。
 - **P2-9 WeCom corpsecret / access_token 进入日志**【抽查，已修复于当前主线】— 社交登录（含 WeCom、Feishu、DingTalk）、MCP OAuth、MCP 代理和 hook 的 reqwest 错误在日志与错误响应中统一通过 `without_url()` 去掉请求 URL，避免查询串中的密钥和令牌泄露。

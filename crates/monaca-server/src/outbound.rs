@@ -113,7 +113,24 @@ pub async fn guard(
     }
     let host = url.host_str().ok_or(OutboundRefusal::NotHttp)?.to_owned();
     let port = url.port_or_known_default().unwrap_or(default_port);
-    let resolved: Vec<SocketAddr> = tokio::net::lookup_host((host.as_str(), port))
+    let resolved = resolve_addresses(&host, port, allow_private).await?;
+    Ok(Guarded {
+        url,
+        host,
+        addresses: resolved,
+    })
+}
+
+/// Resolve and screen a TCP endpoint for protocols that do not use HTTP.
+///
+/// Callers connect directly to one of the returned socket addresses. That keeps a later DNS answer
+/// from moving an approved LDAP or SMTP connection to a private address.
+pub async fn resolve_addresses(
+    host: &str,
+    port: u16,
+    allow_private: bool,
+) -> Result<Vec<SocketAddr>, OutboundRefusal> {
+    let resolved: Vec<SocketAddr> = tokio::net::lookup_host((host, port))
         .await
         .map_err(|_| OutboundRefusal::Unresolvable)?
         .collect();
@@ -130,11 +147,7 @@ pub async fn guard(
     {
         return Err(OutboundRefusal::NonPublic);
     }
-    Ok(Guarded {
-        url,
-        host,
-        addresses: resolved,
-    })
+    Ok(resolved)
 }
 
 /// A client pinned to the addresses `guard` checked, with redirects refused.
@@ -186,6 +199,21 @@ mod tests {
             .await
             .err();
         assert_eq!(refusal, Some(OutboundRefusal::NonPublic));
+    }
+
+    #[tokio::test]
+    async fn tcp_screen_rejects_private_dns_answers_and_returns_approved_addresses() {
+        assert_eq!(
+            resolve_addresses("localhost", 25, false).await,
+            Err(OutboundRefusal::NonPublic)
+        );
+        let allowed = resolve_addresses("localhost", 25, true)
+            .await
+            .expect("development may use local relays");
+        assert!(!allowed.is_empty());
+        assert!(allowed
+            .iter()
+            .all(|address| !is_public_address(address.ip())));
     }
 
     #[tokio::test]
