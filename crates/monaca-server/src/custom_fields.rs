@@ -1103,9 +1103,7 @@ mod tests {
     #[test]
     fn text_values_use_the_default_token_safe_limit_when_none_is_declared() {
         let def = definition("bio", "text", false, None, None);
-        assert!(
-            validate_value(&def, &Value::String("x".repeat(MAX_TEXT_LEN as usize))).is_ok()
-        );
+        assert!(validate_value(&def, &Value::String("x".repeat(MAX_TEXT_LEN as usize))).is_ok());
         assert!(
             validate_value(&def, &Value::String("x".repeat(MAX_TEXT_LEN as usize + 1))).is_err()
         );
