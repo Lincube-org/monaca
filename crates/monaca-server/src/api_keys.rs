@@ -344,12 +344,7 @@ async fn tenant_for_key(
             )
         });
     };
-    if state
-        .store
-        .api_key_by_id(tenant, key_id)
-        .await?
-        .is_some()
-    {
+    if state.store.api_key_by_id(tenant, key_id).await?.is_some() {
         return Ok(tenant.clone());
     }
     // No tenant holds the id. The answer must not distinguish "wrong tenant" from "wrong secret",
