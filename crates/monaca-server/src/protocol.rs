@@ -10,8 +10,8 @@ use monaca_agent::{Permission, attenuate};
 use monaca_audit::{AuditActor, AuditActorType, AuditDecision, AuditEvent, AuditSubject};
 use monaca_crypto::{
     DEFAULT_CODE_DIGITS, assertion_user_verified, generate_challenge, generate_numeric_code,
-    generate_totp_secret, hash_password, hash_secret, normalize_backup_code, seal, totp_base32,
-    totp_otpauth_url, verify_assertion, verify_password, verify_secret, verify_totp,
+    generate_totp_secret, hash_password, hash_secret, matching_totp_step, normalize_backup_code,
+    seal, totp_base32, totp_otpauth_url, verify_assertion, verify_password, verify_secret,
 };
 use monaca_oidc::{
     AccessTokenClaims, AuthorizeParams, DiscoveryDocument, DpopProof, GrantType, IdTokenClaims,
@@ -3230,13 +3230,16 @@ pub async fn mfa_verify(
                 .open_tenant(&tenant, &sealed)
                 .map_err(|err| ApiError::internal(format!("totp secret: {err}")))?;
 
-            if !verify_totp(&secret, &body.code, state.now()) {
+            let Some(step) = matching_totp_step(&secret, &body.code, state.now()) else {
+                return Err(refuse_mfa_code(&state, &tenant, &iid).await?);
+            };
+            if !state
+                .store
+                .consume_totp_step(&tenant, account.account_id(), step, state.now())
+                .await?
+            {
                 return Err(refuse_mfa_code(&state, &tenant, &iid).await?);
             }
-            state
-                .store
-                .touch_totp(&tenant, account.account_id(), state.now())
-                .await?;
         }
         "backup_code" => {
             // A malformed code is indistinguishable from a used or unknown one: both are a single
@@ -3380,12 +3383,12 @@ pub async fn mfa_enroll_verify(
             "no enrollment is pending; start again",
         ));
     };
-    if !verify_totp(&secret, &body.code, state.now()) {
+    let Some(step) = matching_totp_step(&secret, &body.code, state.now()) else {
         return Err(ApiError::problem(
             kinds::INVALID_VERIFICATION_CODE,
             "the code is incorrect or expired",
         ));
-    }
+    };
     let account_id = AccountId::from_uuid(account_id);
     if state
         .store
@@ -3405,6 +3408,17 @@ pub async fn mfa_enroll_verify(
         .store
         .set_totp_secret(&tenant, account_id, &sealed)
         .await?;
+    let consumed = state
+        .store
+        .consume_totp_step(&tenant, account_id, step, state.now())
+        .await?;
+    if !consumed {
+        state
+            .store
+            .delete_totp_secret(&tenant, account_id)
+            .await?;
+        return Err(ApiError::internal("could not record the TOTP enrollment"));
+    }
     state.drop_totp_enrollment(&tenant, account_id.uuid()).await;
     state
         .mark_mfa_satisfied(&tenant, &iid)

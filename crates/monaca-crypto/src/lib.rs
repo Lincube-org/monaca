@@ -45,7 +45,7 @@ pub use secret::{
 pub use totp::{
     DIGITS as TOTP_DIGITS, PERIOD_SECS as TOTP_PERIOD_SECS, SECRET_LEN as TOTP_SECRET_LEN,
     base32_secret as totp_base32, code_at as totp_code, generate_secret as generate_totp_secret,
-    otpauth_url as totp_otpauth_url, verify as verify_totp,
+    matching_step as matching_totp_step, otpauth_url as totp_otpauth_url, verify as verify_totp,
 };
 pub use webauthn::{
     RegisteredCredential, assertion_user_verified, decode_base64url, encode_base64url,

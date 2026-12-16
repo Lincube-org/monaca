@@ -52,17 +52,31 @@ pub fn code_at(secret: &[u8], at: OffsetDateTime) -> String {
 /// Every comparison is constant-time and every candidate is evaluated, so the answer reveals
 /// nothing about which step was near.
 pub fn verify(secret: &[u8], code: &str, at: OffsetDateTime) -> bool {
+    matching_step(secret, code, at).is_some()
+}
+
+/// Return the matching TOTP counter within the accepted clock-skew window.
+///
+/// Authentication callers persist this counter after a successful check so one displayed code
+/// cannot be accepted twice. Returning the greatest matching counter also prevents a rare
+/// six-digit collision from moving the replay watermark backwards.
+pub fn matching_step(secret: &[u8], code: &str, at: OffsetDateTime) -> Option<i64> {
     let code = code.trim();
     if code.len() != DIGITS as usize || !code.bytes().all(|byte| byte.is_ascii_digit()) {
-        return false;
+        return None;
     }
     let step = at.unix_timestamp() / PERIOD_SECS;
-    let mut matched = false;
+    let mut matched_step = None;
     for delta in -1..=1 {
-        let candidate = truncated_code(secret, step + delta);
-        matched |= bool::from(candidate.as_bytes().ct_eq(code.as_bytes()));
+        let candidate_step = step + delta;
+        let candidate = truncated_code(secret, candidate_step);
+        if bool::from(candidate.as_bytes().ct_eq(code.as_bytes())) {
+            matched_step = Some(matched_step.map_or(candidate_step, |previous| {
+                previous.max(candidate_step)
+            }));
+        }
     }
-    matched
+    matched_step
 }
 
 /// The `otpauth://` URI an authenticator app scans or imports by hand.
@@ -123,6 +137,18 @@ mod tests {
         assert!(verify(&secret, &current, at(2 * PERIOD_SECS)));
         assert!(!verify(&secret, &current, at(5 * PERIOD_SECS)));
         assert!(!verify(&secret, &current, at(PERIOD_SECS)));
+    }
+
+    #[test]
+    fn verification_returns_the_matching_counter_for_replay_tracking() {
+        let secret = generate_secret();
+        let moment = at(3 * PERIOD_SECS);
+        let current = code_at(&secret, moment);
+
+        assert_eq!(matching_step(&secret, &current, moment), Some(3));
+        assert_eq!(matching_step(&secret, &current, at(4 * PERIOD_SECS)), Some(3));
+        assert_eq!(matching_step(&secret, &current, at(2 * PERIOD_SECS)), Some(3));
+        assert_eq!(matching_step(&secret, "not-a-code", moment), None);
     }
 
     #[test]

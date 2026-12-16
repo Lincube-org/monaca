@@ -14,8 +14,8 @@ use axum::response::{IntoResponse, Response};
 use monaca_audit::{AuditActor, AuditActorType, AuditDecision, AuditEvent, AuditSubject};
 use monaca_crypto::{
     BACKUP_CODE_COUNT, format_backup_code, generate_backup_codes, generate_challenge,
-    generate_totp_secret, hash_password, hash_secret, seal, totp_base32, totp_otpauth_url,
-    verify_password, verify_registration, verify_totp,
+    generate_totp_secret, hash_password, hash_secret, matching_totp_step, seal, totp_base32,
+    totp_otpauth_url, verify_password, verify_registration,
 };
 use monaca_store::{AccountRow, PasskeyRow, SessionRow, TenantRow, TrustedDeviceRow, topics};
 use monaca_types::{AccountId, EventId, PasskeyId, SessionId, TrustedDeviceId, TypedId};
@@ -1179,12 +1179,12 @@ pub async fn verify_totp_enrollment(
             "no TOTP enrollment is pending; start again",
         ));
     };
-    if !verify_totp(&secret, &body.code, state.now()) {
+    let Some(step) = matching_totp_step(&secret, &body.code, state.now()) else {
         return Err(ApiError::problem(
             kinds::INVALID_VERIFICATION_CODE,
             "the code is incorrect or expired",
         ));
-    }
+    };
 
     let sealed = seal(&state.tenant_dek(&tenant)?, &secret)
         .map_err(|err| ApiError::internal(format!("totp secret: {err}")))?;
@@ -1192,6 +1192,17 @@ pub async fn verify_totp_enrollment(
         .store
         .set_totp_secret(&tenant, account.account_id(), &sealed)
         .await?;
+    let consumed = state
+        .store
+        .consume_totp_step(&tenant, account.account_id(), step, state.now())
+        .await?;
+    if !consumed {
+        state
+            .store
+            .delete_totp_secret(&tenant, account.account_id())
+            .await?;
+        return Err(ApiError::internal("could not record the TOTP enrollment"));
+    }
     state.drop_totp_enrollment(&tenant, account.id).await;
     Ok(Json(json!({ "enabled": true })))
 }

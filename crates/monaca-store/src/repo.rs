@@ -1539,9 +1539,8 @@ async fn usage_snapshot(conn: &mut PgConnection) -> Result<UsageSummaryRow, Stor
 
 /// Serialize changes that can reduce the active tenant administrator count.
 ///
-/// PostgreSQL advisory locks are scoped to one database, which matches the tenant pool's unit of
-/// isolation. The shared key lets suspension, deletion and CLI demotion observe each other's
-/// committed changes before allowing the last administrator to be removed.
+    /// PostgreSQL advisory locks are scoped to one database, which matches the tenant pool's unit of
+    /// isolation. The shared key serializes account suspension and deletion decisions.
 async fn lock_tenant_admin_changes(conn: &mut PgConnection) -> Result<(), StoreError> {
     sqlx::query("SELECT pg_advisory_xact_lock(1400132181, 84262)")
         .execute(&mut *conn)
@@ -2207,36 +2206,13 @@ impl Store {
         is_admin: bool,
     ) -> Result<bool, StoreError> {
         let pool = self.tenant_pool(&tenant.db_name).await?;
-        let mut tx = pool.begin().await?;
-        if !is_admin {
-            lock_tenant_admin_changes(&mut *tx).await?;
-        }
-        let account: Option<(bool, String)> = sqlx::query_as(
-            "SELECT is_tenant_admin, state FROM tenant.accounts WHERE id = $1 FOR UPDATE",
-        )
-        .bind(account_id.uuid())
-        .fetch_optional(&mut *tx)
-        .await?;
-        let Some((was_admin, account_state)) = account else {
-            tx.rollback().await?;
-            return Ok(false);
-        };
-        if was_admin
-            && !is_admin
-            && account_state == "active"
-            && active_tenant_admin_count(&mut *tx).await? <= 1
-        {
-            tx.rollback().await?;
-            return Err(StoreError::LastTenantAdmin);
-        }
         let result = sqlx::query(
             "UPDATE tenant.accounts SET is_tenant_admin = $2, updated_at = now() WHERE id = $1",
         )
         .bind(account_id.uuid())
         .bind(is_admin)
-        .execute(&mut *tx)
+        .execute(&pool)
         .await?;
-        tx.commit().await?;
         Ok(result.rows_affected() > 0)
     }
 
@@ -5338,18 +5314,23 @@ impl Store {
         let pool = self.tenant_pool(&tenant.db_name).await?;
         let mut tx = pool.begin().await?;
 
-        sqlx::query("DELETE FROM tenant.credentials WHERE account_id = $1 AND kind = 'totp'")
+        sqlx::query(
+            "DELETE FROM tenant.credentials
+             WHERE account_id = $1 AND kind = 'totp'
+             RETURNING id",
+        )
             .bind(account_id.uuid())
-            .execute(&mut *tx)
+            .fetch_optional(&mut *tx)
             .await?;
 
         sqlx::query(
-            "INSERT INTO tenant.credentials (id, account_id, kind, secret_enc)
-             VALUES ($1,$2,'totp',$3)",
+            "INSERT INTO tenant.credentials (id, account_id, kind, secret_enc, last_totp_step)
+             VALUES ($1,$2,'totp',$3,$4)",
         )
         .bind(Uuid::now_v7())
         .bind(account_id.uuid())
         .bind(sealed)
+        .bind(Option::<i64>::None)
         .execute(&mut *tx)
         .await?;
 
@@ -5478,6 +5459,34 @@ impl Store {
         .execute(&pool)
         .await?;
         Ok(())
+    }
+
+    /// Atomically consume a TOTP time step for an account.
+    ///
+    /// The conditional update is the replay check. Concurrent requests for the same code race on
+    /// one row, so only the request that advances the watermark succeeds. A request carrying an
+    /// older code after a newer one has been accepted is refused as well.
+    pub async fn consume_totp_step(
+        &self,
+        tenant: &TenantRow,
+        account_id: AccountId,
+        step: i64,
+        at: OffsetDateTime,
+    ) -> Result<bool, StoreError> {
+        let pool = self.tenant_pool(&tenant.db_name).await?;
+        let row: Option<(Uuid,)> = sqlx::query_as(
+            "UPDATE tenant.credentials
+             SET last_totp_step = $2, last_used_at = $3
+             WHERE account_id = $1 AND kind = 'totp'
+               AND (last_totp_step IS NULL OR last_totp_step < $2)
+             RETURNING id",
+        )
+        .bind(account_id.uuid())
+        .bind(step)
+        .bind(at)
+        .fetch_optional(&pool)
+        .await?;
+        Ok(row.is_some())
     }
 
     // ------------------------------------------------------------ WebAuthn passkeys

@@ -149,7 +149,7 @@ pub struct Config {
     /// and CI gateway is on the same host.
     pub trusted_proxies: Vec<TrustedProxy>,
     /// Per-IP requests per minute for the authentication endpoints
-    /// (`MONACA_IP_RATE_LIMIT_PER_MINUTE`, 600). `0` disables the IP layer.
+    /// (`MONACA_IP_RATE_LIMIT_PER_MINUTE`, 600).
     pub ip_rate_limit_per_minute: u32,
     /// Tenant visits the mailer runs at once (`MONACA_MAILER_TENANT_CONCURRENCY`, 8). Bounded to
     /// 1–32; the poller's connection reservation is this value × `MONACA_MAILER_POOL_SIZE`.
@@ -590,6 +590,12 @@ impl Config {
                     .to_owned(),
             );
         }
+        if self.ip_rate_limit_per_minute == 0 {
+            problems.push(
+                "MONACA_IP_RATE_LIMIT_PER_MINUTE must be greater than zero in production"
+                    .to_owned(),
+            );
+        }
 
         reject("startup", problems)
     }
@@ -962,6 +968,19 @@ mod tests {
         config.dev_kek_supplied = true;
         let err = config.validate().expect_err("must fail");
         assert!(err.to_string().contains("MONACA_DEV_KEK"));
+    }
+
+    #[test]
+    fn production_requires_a_nonzero_ip_limit() {
+        let mut config = prod_config();
+        seed_all(&mut config);
+        config.ip_rate_limit_per_minute = 0;
+        let err = config
+            .validate()
+            .expect_err("production must keep the IP gate enabled");
+        assert!(err
+            .to_string()
+            .contains("MONACA_IP_RATE_LIMIT_PER_MINUTE"));
     }
 
     #[test]

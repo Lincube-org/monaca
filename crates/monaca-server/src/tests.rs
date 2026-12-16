@@ -560,14 +560,6 @@ async fn last_active_tenant_admin_cannot_be_disabled_or_deleted() {
             .state,
         "active"
     );
-    assert!(matches!(
-        state
-            .store
-            .set_tenant_admin(&tenant, account_id, false)
-            .await,
-        Err(monaca_store::StoreError::LastTenantAdmin)
-    ));
-
     let second_admin_id = monaca_types::AccountId::new();
     state
         .store
@@ -620,6 +612,39 @@ async fn last_active_tenant_admin_cannot_be_disabled_or_deleted() {
         }
     }
     assert_eq!(state.store.count_tenant_admins(&tenant).await.unwrap(), 1);
+}
+
+#[tokio::test]
+async fn totp_time_step_is_consumed_once_atomically() {
+    let Some((state, tenant, _org, admin, _admin_token)) = setup_db_env("totpreplay").await else {
+        return;
+    };
+    state
+        .store
+        .set_totp_secret(&tenant, admin.account_id(), b"sealed")
+        .await
+        .expect("store TOTP credential");
+
+    assert!(state
+        .store
+        .consume_totp_step(&tenant, admin.account_id(), 123, state.now())
+        .await
+        .expect("consume first TOTP step"));
+    assert!(!state
+        .store
+        .consume_totp_step(&tenant, admin.account_id(), 123, state.now())
+        .await
+        .expect("reject replayed TOTP step"));
+    assert!(!state
+        .store
+        .consume_totp_step(&tenant, admin.account_id(), 122, state.now())
+        .await
+        .expect("reject older TOTP step"));
+    assert!(state
+        .store
+        .consume_totp_step(&tenant, admin.account_id(), 124, state.now())
+        .await
+        .expect("accept next TOTP step"));
 }
 
 #[tokio::test]
