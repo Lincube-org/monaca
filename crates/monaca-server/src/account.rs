@@ -1179,12 +1179,12 @@ pub async fn verify_totp_enrollment(
             "no TOTP enrollment is pending; start again",
         ));
     };
-    let Some(step) = matching_totp_step(&secret, &body.code, state.now()) else {
+    if matching_totp_step(&secret, &body.code, state.now()).is_none() {
         return Err(ApiError::problem(
             kinds::INVALID_VERIFICATION_CODE,
             "the code is incorrect or expired",
         ));
-    };
+    }
 
     let sealed = seal(&state.tenant_dek(&tenant)?, &secret)
         .map_err(|err| ApiError::internal(format!("totp secret: {err}")))?;
@@ -1192,17 +1192,6 @@ pub async fn verify_totp_enrollment(
         .store
         .set_totp_secret(&tenant, account.account_id(), &sealed)
         .await?;
-    let consumed = state
-        .store
-        .consume_totp_step(&tenant, account.account_id(), step, state.now())
-        .await?;
-    if !consumed {
-        state
-            .store
-            .delete_totp_secret(&tenant, account.account_id())
-            .await?;
-        return Err(ApiError::internal("could not record the TOTP enrollment"));
-    }
     state.drop_totp_enrollment(&tenant, account.id).await;
     Ok(Json(json!({ "enabled": true })))
 }

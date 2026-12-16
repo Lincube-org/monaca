@@ -178,7 +178,7 @@ Token/Authorize、Management、Federation、SCIM/Accounts、Store core、Store p
 ### P3（第二批）
 - 登录是账号枚举 oracle：只有真实账号才计失败次数并跑 Argon2（`protocol.rs:826-850, 874-889`），锁定响应与延迟都和未知账号不同。
 - `GET …/audit/verify?from=N`（N>1）总是 `prev_hash_mismatch`（`verify.rs:131-158` 用 GENESIS 而不是第 N-1 行的哈希作锚）。
-- TOTP 验证不记录已使用的时间步，同一验证码在 ±1 步窗口内可重放（`totp.rs:54-65`、`protocol.rs:1182-1197`）。
+- **TOTP 登录验证不记录已使用的时间步，同一验证码可在 ±1 步窗口内重放**【已修复于当前主线，等待 E2E】— `tenant.credentials.last_totp_step` 原子推进并拒绝已消费或更旧的计数，MFA TOTP 登录路径覆盖首次使用、并发重放与时钟偏差窗口；注册证明不消费登录计数。
 - `verify_jws` 不要求 `typ` 头存在（`jws.rs:202-208`）。
 - WebAuthn 注册断言不检查 UP 标志（`webauthn.rs:80-118`）；备用码是无盐 SHA-256（`secret.rs:44-46`）；Argon2 参数没有下限，客户端密钥校验与密码共用 4 个许可（`password.rs:102-133`）；Cedar 策略集每次判定解析两遍（`cedar.rs:48-53`）。
 - 生产配置缺项：接受 `MONACA_KEK=1111…11`、全空白的 `MONACA_INTERNAL_CLIENT_CERT_SHA256`（pin 被关）、`MONACA_IP_RATE_LIMIT_PER_MINUTE=0`、`0.0.0.0/0` 的可信代理（`config.rs:262-320`）。
@@ -188,6 +188,6 @@ Token/Authorize、Management、Federation、SCIM/Accounts、Store core、Store p
 
 第一批 P0、P1 的修复已合入主线。P2-1、P2-2、P2-3、P2-4、P2-6 至 P2-10、P2-12、P2-13、P2-16 和第二批 P2-23 至 P2-31 也已完成实现。`P2-5` 的清理任务仍保留导入幂等记录，`P2-11` 仍需审查非工具 MCP 方法与 REST 子路径。
 
-本次补上 P2-14 中停用最后一个租户管理员的路径。账号停用与删除在租户数据库事务内共享 advisory lock，并检查仍活跃的管理员数量，因此并发操作也不能同时移除最后一个管理员。CLI 管理员降级继续保留原有 owner override 语义。P2-14 的其余子项仍按上文记录跟进。
+本次补上 P2-14 中停用最后一个租户管理员的路径。账号停用与删除在租户数据库事务内共享 advisory lock，并检查仍活跃的管理员数量，因此并发操作也不能同时移除最后一个管理员。CLI 管理员降级继续保留原有 owner override 语义。`/metrics` 限流拒绝序列不再保留请求自选的 client_id 标签。P2-14 的其余子项仍按上文记录跟进。
 
-Rust 数据库回归测试覆盖最后管理员停用、删除及两个并发停用请求。该补丁尚未运行本机 Rust 工具链，需等待主线 Rust CI 验证。
+Rust 数据库回归测试覆盖最后管理员停用、删除及两个并发停用请求，也覆盖 TOTP 时间步的单次、旧步拒绝与正常步进。主线 Rust 测试、格式、Clippy、Linux/Windows 构建和 codegen 已通过；当前针对 TOTP 注册与登录边界的 E2E 重跑仍待完成。
