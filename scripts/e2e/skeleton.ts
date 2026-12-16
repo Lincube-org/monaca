@@ -17006,6 +17006,12 @@ async function roleTierFlow(
       headers: managementHeaders(token),
       body: JSON.stringify({ name, permissions }),
     });
+  const patchRateLimits = (token: string, items: unknown[]): Promise<HttpResult> =>
+    call(`${base}/v1/rate-limits`, {
+      method: "PATCH",
+      headers: managementHeaders(token),
+      body: JSON.stringify({ items }),
+    });
   const audit = (token: string, query: Record<string, string>): Promise<HttpResult> =>
     call(`${base}/v1/audit?${new URLSearchParams(query)}`, { headers: managementHeaders(token) });
 
@@ -17112,6 +17118,10 @@ async function roleTierFlow(
         headers: managementHeaders(token0),
       })).status === 403,
     ]);
+    checks.push([
+      "write tier cannot change rate-limit configuration",
+      (await patchRateLimits(token0, [{ endpoint: "token", limit: 5, window_secs: 60 }])).status === 403,
+    ]);
 
     // --- full tier ------------------------------------------------------------------------------
     checks.push([
@@ -17143,6 +17153,21 @@ async function roleTierFlow(
     checks.push([
       "issuance keeps monaca:admin for an account whose role grants it",
       Array.isArray(scope1) && scope1.map(String).includes("monaca:admin"),
+    ]);
+    const rateLimitsBefore = await call(`${base}/v1/rate-limits`, {
+      headers: managementHeaders(token1),
+    });
+    const rateLimitsUpdated = await call(`${base}/v1/rate-limits`, {
+      method: "PATCH",
+      headers: managementHeaders(token1),
+      body: JSON.stringify({ items: [{ endpoint: "token", limit: 5, window_secs: 60 }] }),
+    });
+    const rateAudit = await audit(token1, { action: "rate_limits.updated", limit: "10" });
+    checks.push([
+      "full tier can change rate limits and the change is audited",
+      rateLimitsBefore.status === 200 &&
+        rateLimitsUpdated.status === 200 &&
+        JSON.stringify(rateAudit.body).includes('"action":"rate_limits.updated"'),
     ]);
     const recoveryPassword = `Recovered-${runId}-Password9!`;
     checks.push([
