@@ -203,7 +203,10 @@ mod tests {
             ("tenant.password_history", "secret_enc"),
             ("tenant.email_connector", "secret_enc"),
         ] {
-            assert!(covered(table, column), "missing rewrap entry for {table}.{column}");
+            assert!(
+                covered(table, column),
+                "missing rewrap entry for {table}.{column}"
+            );
         }
     }
 }
