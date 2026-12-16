@@ -5790,7 +5790,10 @@ async fn workload_token(
         .filter(|value| !value.trim().is_empty())
         .ok_or_else(|| invalid("assertion must carry jti"))?;
     let expires_at = OffsetDateTime::from_unix_timestamp(
-        claims.get("exp").and_then(Value::as_i64).unwrap_or_default(),
+        claims
+            .get("exp")
+            .and_then(Value::as_i64)
+            .unwrap_or_default(),
     )
     .map_err(|_| invalid("assertion expiry is invalid"))?;
     if !state
