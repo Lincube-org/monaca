@@ -16482,7 +16482,10 @@ async function trustedDevicePolicyFlow(base: string, adminToken: string): Promis
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
-          code: totpFromBase32(secret),
+          // The previous successful challenge consumed the current RFC 6238 time step. The
+          // policy-off check is a separate successful MFA verification, so use the next step
+          // while it remains inside the server's ±1-step clock-skew window.
+          code: totpFromBase32(secret, Date.now() + 30_000),
           factor: "totp",
           remember_device: true,
         }),
