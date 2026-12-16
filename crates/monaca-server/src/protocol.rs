@@ -858,8 +858,8 @@ pub async fn sign_in(
     {
         match failure.locked_until {
             Some(until) if until > state.now() => {
-                // Keep a locked account on the same password-verification work path as an unknown
-                // identifier. Otherwise the quick 429 becomes an account-enumeration oracle.
+                // Keep a locked account on the same password-hashing work path as an unknown
+                // identifier. Otherwise the quick response becomes an account-enumeration oracle.
                 let _ = hash_password(body.password.clone(), state.argon).await;
                 let event = sign_in_event(
                     state.now(),
@@ -912,8 +912,8 @@ pub async fn sign_in(
             // verifier path above and this branch both end in the same response; the audit event is
             // what records which one happened, and it is only visible to the tenant's own admins.
             _ => {
-                // Unknown, disabled and passwordless accounts still perform a real Argon2 check,
-                // but against a credential no account owns. The result is deliberately ignored.
+                // Unknown, disabled and passwordless accounts still perform real Argon2 work. The
+                // generated hash is deliberately discarded.
                 let _ = hash_password(body.password.clone(), state.argon).await;
                 None
             }
