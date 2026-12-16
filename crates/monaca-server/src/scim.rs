@@ -875,7 +875,7 @@ pub async fn list_users(
     let total = resources.len();
     Ok(scim_response(
         StatusCode::OK,
-        list_response(resources, total, start_index as usize),
+        list_response(resources, total as usize, start_index as usize),
     ))
 }
 
