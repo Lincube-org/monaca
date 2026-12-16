@@ -4596,10 +4596,10 @@ pub async fn update_rate_limits(
     headers: HeaderMap,
     Json(body): Json<RateLimitsPatch>,
 ) -> Result<Json<RateLimitsDocument>, ApiError> {
-    let (tenant, _) = authorize_admin_family(
+    let (tenant, admin) = authorize_admin_family(
         &state,
         &headers,
-        ManagementAccess::Write,
+        ManagementAccess::Full,
         ManagementFamily::Usage,
     )
     .await?;
@@ -4646,8 +4646,32 @@ pub async fn update_rate_limits(
         rows.push((item.endpoint, item.client_id, item.limit, item.window_secs));
     }
 
-    state.store.replace_rate_limits(&tenant, &rows).await?;
-    state.store.reset_rate_limit_counters(&tenant).await?;
+    let event = AuditEvent {
+        id: EventId::new(),
+        at: state.now(),
+        action: "rate_limits.updated".into(),
+        actor_chain: vec![admin.actor()],
+        subject: AuditSubject {
+            subject_type: AuditActorType::Tenant,
+            id: Some(tenant.tenant_id().to_typed_string()),
+        },
+        decision: AuditDecision::Allow,
+        grant_id: None,
+        jti: None,
+        payload: json!({
+            "items": rows.iter().map(|(endpoint, client_id, limit, window)| json!({
+                "endpoint": endpoint,
+                "client_id": client_id,
+                "limit": limit,
+                "window_secs": window,
+            })).collect::<Vec<_>>(),
+        }),
+    };
+    state
+        .store
+        .replace_rate_limits(&tenant, &rows, Some(&event))
+        .await?;
+    state.audit_after_commit(&tenant, &event).await;
     state.invalidate_rate_limits(&tenant).await;
     let saved = state.store.rate_limits(&tenant).await?;
     Ok(Json(rate_limits_document(&state, &saved, &[])))

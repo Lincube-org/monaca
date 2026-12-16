@@ -9488,10 +9488,14 @@ impl Store {
         &self,
         tenant: &TenantRow,
         rows: &[(String, Option<String>, i32, i32)],
+        event: Option<&monaca_audit::AuditEvent>,
     ) -> Result<(), StoreError> {
         let pool = self.tenant_pool(&tenant.db_name).await?;
         let mut tx = pool.begin().await?;
         sqlx::query("DELETE FROM tenant.rate_limits")
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("DELETE FROM tenant.rate_limit_counters")
             .execute(&mut *tx)
             .await?;
         for (endpoint, client_id, limit_count, window_secs) in rows {
@@ -9507,6 +9511,9 @@ impl Store {
             .bind(window_secs)
             .execute(&mut *tx)
             .await?;
+        }
+        if let Some(event) = event {
+            self.audit_append(&mut *tx, "tenant", event).await?;
         }
         tx.commit().await?;
         Ok(())
