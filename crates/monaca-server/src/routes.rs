@@ -229,13 +229,6 @@ pub fn router(state: Arc<AppState>) -> Router {
             state.clone(),
             crate::client_ip::stamp,
         ))
-        // Management and readiness requests perform database work before a bearer token can be
-        // checked. Count them at the perimeter so forged credentials cannot turn that work into an
-        // unlimited unauthenticated query surface. `/v1` and `/readyz` use separate buckets.
-        .layer(axum::middleware::from_fn_with_state(
-            state.clone(),
-            unauthenticated_perimeter,
-        ))
         // RFC 8705: the certificate fingerprint is a header here because the TLS handshake happens
         // at the terminator. A header is only worth what its writer is worth, so it is dropped
         // unless the socket peer is a configured proxy — before any handler can read it.
@@ -252,6 +245,12 @@ pub fn router(state: Arc<AppState>) -> Router {
             state.clone(),
             crate::domains::custom_host_gate,
         ))
+        // Count expensive unauthenticated endpoints before host routing, CORS and handler work.
+        // These include management/readiness requests and external identity-provider callbacks.
+        .layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            unauthenticated_perimeter,
+        ))
         // Outermost: every response, including a CORS preflight or an error page, is counted.
         .layer(axum::middleware::from_fn_with_state(
             state,
@@ -265,12 +264,7 @@ async fn unauthenticated_perimeter(
     request: axum::extract::Request,
     next: axum::middleware::Next,
 ) -> axum::response::Response {
-    let endpoint = match request.uri().path() {
-        "/readyz" => Some("readyz"),
-        "/v1" => Some("v1"),
-        path if path.starts_with("/v1/") => Some("v1"),
-        _ => None,
-    };
+    let endpoint = unauthenticated_endpoint(request.uri().path());
     if let Some(endpoint) = endpoint {
         let ip = crate::client_ip::request_client_ip(&request, &state.config.trusted_proxies);
         if let Err(error) = state.enforce_ip_rate_limit(ip, endpoint).await {
@@ -278,6 +272,45 @@ async fn unauthenticated_perimeter(
         }
     }
     next.run(request).await
+}
+
+fn unauthenticated_endpoint(path: &str) -> Option<&'static str> {
+    let endpoint = match path {
+        "/readyz" => Some("readyz"),
+        "/v1" => Some("v1"),
+        path if path.starts_with("/v1/") => Some("v1"),
+        _ => {
+            let Some(path) = path.strip_prefix("/t/") else {
+                return None;
+            };
+            let mut segments = path.split('/');
+            match (
+                segments.next(),
+                segments.next(),
+                segments.next(),
+                segments.next(),
+                segments.next(),
+            ) {
+                (Some(_), Some("connectors"), Some(_), Some("authorize"), None) => {
+                    Some("social_authorize")
+                }
+                (Some(_), Some("connectors"), Some(_), Some("callback"), None) => {
+                    Some("social_callback")
+                }
+                (Some(_), Some("sso"), Some(_), Some("authorize"), None) => {
+                    Some("sso_authorize")
+                }
+                (Some(_), Some("sso"), Some(_), Some("callback"), None) => {
+                    Some("sso_callback")
+                }
+                (Some(_), Some("sso"), Some(_), Some("acs"), None) => Some("saml_acs"),
+                (Some(_), Some("sso"), Some(_), Some("slo"), None) => Some("saml_slo"),
+                (Some(_), Some("sso"), Some(_), Some("logout"), None) => Some("saml_logout"),
+                _ => None,
+            }
+        }
+    };
+    endpoint
 }
 
 /// The generated OpenAPI document.

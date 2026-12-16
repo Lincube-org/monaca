@@ -34,6 +34,7 @@ use crate::rate_limit::RateLimiter;
 const SIGNING_CACHE_CAP: usize = 256;
 const CORS_CACHE_CAP: usize = 1_024;
 const CORS_CACHE_TTL_SECS: i64 = 5;
+const FEDERATION_IP_RATE_LIMIT_PER_MINUTE: u32 = 120;
 
 /// How long a provider's JWKS is reused before a scheduled refresh. An unknown `kid` forces a
 /// refresh immediately, which is the rotation path that matters.
@@ -386,13 +387,29 @@ impl AppState {
         if self.config.ip_rate_limit_per_minute == 0 {
             return Ok(());
         }
+        let limit = if matches!(
+            endpoint,
+            "social_authorize"
+                | "social_callback"
+                | "sso_authorize"
+                | "sso_callback"
+                | "saml_acs"
+                | "saml_slo"
+                | "saml_logout"
+        ) {
+            self.config
+                .ip_rate_limit_per_minute
+                .min(FEDERATION_IP_RATE_LIMIT_PER_MINUTE)
+        } else {
+            self.config.ip_rate_limit_per_minute
+        };
         match self
             .ip_limit
             .hit(
                 &self.store,
                 ip,
                 endpoint,
-                self.config.ip_rate_limit_per_minute,
+                limit,
                 self.now(),
             )
             .await
@@ -618,8 +635,8 @@ impl AppState {
         if let Some(cached) = &cached {
             let cache_is_fresh = request_started_at - cached.fetched_at
                 < time::Duration::seconds(GOOGLE_JWKS_TTL_SECS);
-            let another_request_refreshed = entry.refresh_generation.load(Ordering::Relaxed)
-                != refresh_generation;
+            let another_request_refreshed =
+                entry.refresh_generation.load(Ordering::Relaxed) != refresh_generation;
             if (!force_refresh && cache_is_fresh) || (force_refresh && another_request_refreshed) {
                 return Ok(Arc::clone(&cached.keys));
             }
