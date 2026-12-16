@@ -918,10 +918,17 @@ pub async fn list_accounts(
         .map(str::trim)
         .filter(|value| !value.is_empty());
     let rows = state.store.accounts(&tenant, needle, limit).await?;
+    let account_ids: Vec<Uuid> = rows.iter().map(|row| row.id).collect();
+    let roles = state
+        .store
+        .account_roles_for_accounts(&tenant, &account_ids)
+        .await?;
     let mut items = Vec::with_capacity(rows.len());
     for row in &rows {
-        let roles = state.store.account_roles(&tenant, row.account_id()).await?;
-        items.push(account_json(row, &roles));
+        items.push(account_json(
+            row,
+            roles.get(&row.id).map(Vec::as_slice).unwrap_or(&[]),
+        ));
     }
     Ok(Json(AccountList { items, next: None }))
 }
@@ -3455,10 +3462,18 @@ pub async fn list_agents(
     let ctx = org.ctx(&tenant);
     let mut tx = state.store.begin_org(&ctx).await?;
     let agents = state.store.agents(&mut *tx).await?;
+    let agent_ids: Vec<Uuid> = agents.iter().map(|agent| agent.id).collect();
+    let keys_by_agent = state
+        .store
+        .agent_keys_for_agents(&mut *tx, &agent_ids)
+        .await?;
     let mut items = Vec::with_capacity(agents.len());
     for agent in agents {
-        let keys = state.store.agent_keys(&mut *tx, agent.agent_id()).await?;
-        items.push(agent_json(&org, &agent, &keys));
+        items.push(agent_json(
+            &org,
+            &agent,
+            keys_by_agent.get(&agent.id).map(Vec::as_slice).unwrap_or(&[]),
+        ));
     }
     tx.rollback().await?;
     Ok(Json(json!({ "items": items, "next": null })))

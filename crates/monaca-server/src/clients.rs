@@ -20,6 +20,7 @@ use monaca_types::{
 };
 use serde::Deserialize;
 use serde_json::json;
+use uuid::Uuid;
 
 use crate::error::{ApiError, kinds};
 use crate::management::{
@@ -345,10 +346,17 @@ pub async fn list_clients(
     )
     .await?;
     let rows = state.store.clients(&tenant).await?;
+    let client_ids: Vec<Uuid> = rows.iter().map(|row| row.id).collect();
+    let metadata = state
+        .store
+        .client_redirect_metadata(&tenant, &client_ids)
+        .await?;
     let mut items = Vec::with_capacity(rows.len());
     for row in &rows {
-        let (redirect_uris, post_logout, backchannel) =
-            registered_uris(&state, &tenant, row).await?;
+        let (redirect_uris, post_logout, backchannel) = metadata
+            .get(&row.id)
+            .cloned()
+            .unwrap_or_default();
         items.push(client_json(
             row,
             &redirect_uris,

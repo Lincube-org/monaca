@@ -5,11 +5,23 @@
 //! untouched.
 
 use monaca_types::AccountId;
-use sqlx::PgConnection;
+use sqlx::{FromRow, PgConnection};
 
 use crate::provision::TenantRow;
 use crate::repo::{AccountRow, unique_conflict};
 use crate::{Store, StoreError};
+
+#[derive(Debug, FromRow)]
+struct ScimAccountPageRow {
+    id: uuid::Uuid,
+    primary_email: String,
+    display_name: String,
+    avatar_url: Option<String>,
+    state: String,
+    is_tenant_admin: bool,
+    created_at: time::OffsetDateTime,
+    external_id: Option<String>,
+}
 
 impl Store {
     /// The provider's correlation id for an account, when one was recorded.
@@ -88,6 +100,50 @@ impl Store {
         .fetch_all(&pool)
         .await?;
         Ok((rows, total.0))
+    }
+
+    /// One page of SCIM users and their external ids, loaded without per-account lookups.
+    pub async fn scim_users_page(
+        &self,
+        tenant: &TenantRow,
+        offset: i64,
+        limit: i64,
+    ) -> Result<(Vec<(AccountRow, Option<String>)>, i64), StoreError> {
+        let pool = self.tenant_pool(&tenant.db_name).await?;
+        let total: (i64,) = sqlx::query_as("SELECT count(*) FROM tenant.accounts")
+            .fetch_one(&pool)
+            .await?;
+        let rows = sqlx::query_as::<_, ScimAccountPageRow>(
+            "SELECT a.id, a.primary_email, a.display_name, a.avatar_url, a.state,
+                    a.is_tenant_admin, a.created_at, s.external_id
+             FROM tenant.accounts a
+             LEFT JOIN tenant.scim_user_external_ids s ON s.account_id = a.id
+             ORDER BY a.primary_email, a.id
+             OFFSET $1 LIMIT $2",
+        )
+        .bind(offset.max(0))
+        .bind(limit.clamp(1, 200))
+        .fetch_all(&pool)
+        .await?;
+        Ok((
+            rows.into_iter()
+                .map(|row| {
+                    (
+                        AccountRow {
+                            id: row.id,
+                            primary_email: row.primary_email,
+                            display_name: row.display_name,
+                            avatar_url: row.avatar_url,
+                            state: row.state,
+                            is_tenant_admin: row.is_tenant_admin,
+                            created_at: row.created_at,
+                        },
+                        row.external_id,
+                    )
+                })
+                .collect(),
+            total.0,
+        ))
     }
 
     /// The same write on a caller's transaction, so a user and its `externalId` are one commit.

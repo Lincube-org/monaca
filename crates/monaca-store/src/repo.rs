@@ -725,6 +725,33 @@ pub struct RoleRow {
     pub updated_at: OffsetDateTime,
 }
 
+/// One tenant role assignment joined to its account, used by directory list endpoints.
+#[derive(Debug, Clone, FromRow)]
+pub struct AccountRoleRow {
+    /// `account_roles.account_id`.
+    pub account_id: Uuid,
+    /// Role fields.
+    pub role_id: Uuid,
+    pub name: String,
+    pub description: String,
+    pub permissions: Vec<String>,
+    pub created_at: OffsetDateTime,
+    pub updated_at: OffsetDateTime,
+}
+
+impl AccountRoleRow {
+    fn role(&self) -> RoleRow {
+        RoleRow {
+            id: self.role_id,
+            name: self.name.clone(),
+            description: self.description.clone(),
+            permissions: self.permissions.clone(),
+            created_at: self.created_at,
+            updated_at: self.updated_at,
+        }
+    }
+}
+
 /// An arbitrary role in an org schema's `roles` table (§5.7).
 ///
 /// Distinct from [`RoleRow`]: tenant roles grant scopes tenant-wide, organization roles grant them
@@ -4942,6 +4969,34 @@ impl Store {
         .await?)
     }
 
+    /// Roles for a directory page in one bounded query, grouped by account id.
+    pub async fn account_roles_for_accounts(
+        &self,
+        tenant: &TenantRow,
+        account_ids: &[Uuid],
+    ) -> Result<HashMap<Uuid, Vec<RoleRow>>, StoreError> {
+        if account_ids.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let pool = self.tenant_pool(&tenant.db_name).await?;
+        let rows = sqlx::query_as::<_, AccountRoleRow>(
+            "SELECT ar.account_id, r.id AS role_id, r.name, r.description, r.permissions,
+                    r.created_at, r.updated_at
+             FROM tenant.account_roles ar
+             JOIN tenant.roles r ON r.id = ar.role_id
+             WHERE ar.account_id = ANY($1::uuid[])
+             ORDER BY ar.account_id, r.name",
+        )
+        .bind(account_ids)
+        .fetch_all(&pool)
+        .await?;
+        let mut grouped: HashMap<Uuid, Vec<RoleRow>> = HashMap::new();
+        for row in rows {
+            grouped.entry(row.account_id).or_default().push(row.role());
+        }
+        Ok(grouped)
+    }
+
     /// The account's password lifecycle: when it last changed and whether a change is forced.
     pub async fn account_password_state(
         &self,
@@ -6515,6 +6570,34 @@ impl Store {
                 .fetch_optional(&pool)
                 .await?;
         Ok(row.map(|(uris,)| uris).unwrap_or_default())
+    }
+
+    /// All redirect metadata for a client page, loaded in one bounded query.
+    pub async fn client_redirect_metadata(
+        &self,
+        tenant: &TenantRow,
+        client_ids: &[Uuid],
+    ) -> Result<HashMap<Uuid, (Vec<String>, Vec<String>, Option<String>)>, StoreError> {
+        if client_ids.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let pool = self.tenant_pool(&tenant.db_name).await?;
+        let rows = sqlx::query_as::<_, (Uuid, Vec<String>, Vec<String>, Option<String>)>(
+            "SELECT c.id, COALESCE(array_agg(DISTINCT r.redirect_uri) FILTER (WHERE r.redirect_uri IS NOT NULL), '{}'),
+                    c.post_logout_redirect_uris, b.uri
+             FROM tenant.clients c
+             LEFT JOIN tenant.redirect_uris r ON r.client_id = c.id
+             LEFT JOIN tenant.client_backchannel_logout b ON b.client_id = c.id
+             WHERE c.id = ANY($1::uuid[])
+             GROUP BY c.id, c.post_logout_redirect_uris, b.uri",
+        )
+        .bind(client_ids)
+        .fetch_all(&pool)
+        .await?;
+        Ok(rows
+            .into_iter()
+            .map(|(id, redirect, post_logout, backchannel)| (id, (redirect, post_logout, backchannel)))
+            .collect())
     }
 
     /// Create a client and its redirect URIs, atomically.
@@ -8998,6 +9081,30 @@ impl Store {
         .await?)
     }
 
+    /// Keys for all agents in one organisation, grouped by agent id.
+    pub async fn agent_keys_for_agents(
+        &self,
+        conn: &mut PgConnection,
+        agent_ids: &[Uuid],
+    ) -> Result<HashMap<Uuid, Vec<AgentKeyRow>>, StoreError> {
+        if agent_ids.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let rows = sqlx::query_as::<_, AgentKeyRow>(
+            "SELECT id, agent_id, public_jwk, kid, fingerprint, created_at, revoked_at
+             FROM agent_keys WHERE agent_id = ANY($1::uuid[])
+             ORDER BY agent_id, created_at DESC",
+        )
+        .bind(agent_ids)
+        .fetch_all(&mut *conn)
+        .await?;
+        let mut grouped: HashMap<Uuid, Vec<AgentKeyRow>> = HashMap::new();
+        for row in rows {
+            grouped.entry(row.agent_id).or_default().push(row);
+        }
+        Ok(grouped)
+    }
+
     /// Register a public key for an agent.
     #[allow(clippy::too_many_arguments)]
     pub async fn insert_agent_key(
@@ -10765,6 +10872,30 @@ impl Store {
         .await?;
         tx.rollback().await?;
         Ok(rows)
+    }
+
+    /// One bounded page of groups and the total count for SCIM pagination.
+    pub async fn groups_page(
+        &self,
+        tenant: &TenantRow,
+        org: &OrgRow,
+        offset: i64,
+        limit: i64,
+    ) -> Result<(Vec<GroupRow>, i64), StoreError> {
+        let mut tx = self.begin_org(&org.ctx(tenant)).await?;
+        let (total,): (i64,) = sqlx::query_as("SELECT count(*) FROM groups")
+            .fetch_one(&mut *tx)
+            .await?;
+        let rows = sqlx::query_as::<_, GroupRow>(
+            "SELECT id, name, display_name, created_at FROM groups
+             ORDER BY name LIMIT $1 OFFSET $2",
+        )
+        .bind(limit)
+        .bind(offset.max(0))
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.rollback().await?;
+        Ok((rows, total))
     }
 
     /// One group by id, for the SCIM read-by-id that provisioning clients make after a create.

@@ -821,14 +821,10 @@ pub async fn list_users(
     let Some(filter) = filter else {
         let (rows, total) = state
             .store
-            .scim_accounts_page(&tenant, start_index - 1, count)
+            .scim_users_page(&tenant, start_index - 1, count)
             .await?;
         let mut resources = Vec::with_capacity(rows.len());
-        for row in &rows {
-            let external_id = state
-                .store
-                .scim_external_id(&tenant, row.account_id())
-                .await?;
+        for (row, external_id) in &rows {
             resources.push(user_resource(
                 &monaca_types::AccountId::from_uuid(row.id).to_typed_string(),
                 &row.primary_email,
@@ -1040,14 +1036,12 @@ pub async fn list_scim_groups(
     }
     let start_index = query.start_index.unwrap_or(1).max(1);
     let count = query.count.unwrap_or(100).clamp(1, 200);
-    let groups = state.store.groups(&tenant, &org).await?;
-    let total = groups.len();
-    let mut resources = Vec::with_capacity(count as usize);
-    for group in groups
-        .into_iter()
-        .skip((start_index - 1) as usize)
-        .take(count as usize)
-    {
+    let (groups, total) = state
+        .store
+        .groups_page(&tenant, &org, start_index - 1, count)
+        .await?;
+    let mut resources = Vec::with_capacity(groups.len());
+    for group in groups {
         // A SCIM list is how an IdP reconciles membership. Omitting `members` here makes every
         // group look empty, so the connector either removes everybody or re-adds them on every
         // sweep. Read membership from `group_members`; an empty group then legitimately omits
