@@ -457,7 +457,10 @@ async fn post_form(
     let response = request.form(form).send().await.map_err(|err| {
         ApiError::problem(
             kinds::UNAVAILABLE,
-            format!("the token endpoint could not be reached: {}", err.without_url()),
+            format!(
+                "the token endpoint could not be reached: {}",
+                err.without_url()
+            ),
         )
     })?;
     if response.status().as_u16() == 401 {

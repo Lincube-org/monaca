@@ -1,6 +1,7 @@
 //! Shared application state: the store, the configuration, the key cache and the interaction map.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
 
 use monaca_audit::{AuditActor, AuditActorType, AuditDecision, AuditEvent, AuditSubject};
@@ -34,12 +35,22 @@ const SIGNING_CACHE_CAP: usize = 256;
 const CORS_CACHE_CAP: usize = 1_024;
 const CORS_CACHE_TTL_SECS: i64 = 5;
 
-/// How long Google's JWKS is reused before a scheduled refresh. An unknown `kid` forces a refresh
-/// immediately, which is the rotation path that matters.
+/// How long a provider's JWKS is reused before a scheduled refresh. An unknown `kid` forces a
+/// refresh immediately, which is the rotation path that matters.
 const GOOGLE_JWKS_TTL_SECS: i64 = 3_600;
+/// Bound the endpoint-keyed cache even when tenants configure many different issuers.
+const GOOGLE_JWKS_CACHE_CAP: usize = 256;
 
-/// One fetched copy of Google's signing keys.
+/// One cached copy of a provider's signing keys.
 struct GoogleJwksCache {
+    value: Mutex<Option<CachedJwks>>,
+    refresh: Mutex<()>,
+    last_access: AtomicU64,
+    refresh_generation: AtomicU64,
+}
+
+#[derive(Clone)]
+struct CachedJwks {
     keys: Arc<Vec<Value>>,
     fetched_at: time::OffsetDateTime,
 }
@@ -84,11 +95,11 @@ pub struct AppState {
     syslog: Option<std::sync::Arc<crate::syslog::SyslogSink>>,
     /// Object-storage archival of every audit event (R10-01). `None` when unconfigured.
     archive: Option<std::sync::Arc<crate::archive::ArchiveSink>>,
-    /// Signing keys fetched from an absolute JWKS URL, keyed by that URL.
-    ///
-    /// One map serves every consumer — the Google connector and, later, workload identity
-    /// federation (R4-06). Provider-global, so one entry serves every tenant that trusts it.
-    jwks_cache: Mutex<HashMap<String, GoogleJwksCache>>,
+    /// Signing keys fetched from an absolute JWKS URL, keyed by that URL. This outer lock is held
+    /// only while finding or evicting entries. Each URL has its own refresh lock, so a slow issuer
+    /// cannot block another tenant's key fetch.
+    jwks_cache: Mutex<HashMap<String, Arc<GoogleJwksCache>>>,
+    jwks_cache_tick: AtomicU64,
     /// Hostname → tenant slug for custom domains that currently serve. Rebuilt from the control
     /// plane on an interval and after a management write; a request-path read takes only this
     /// lock, so host routing never adds a database round trip.
@@ -141,6 +152,7 @@ impl AppState {
                 crate::archive::ArchiveSink::start(&config)
             }),
             jwks_cache: Mutex::new(HashMap::new()),
+            jwks_cache_tick: AtomicU64::new(0),
             domain_routes: RwLock::new(HashMap::new()),
             dns: tokio::sync::OnceCell::new(),
             cors_cache: Mutex::new(HashMap::new()),
@@ -598,13 +610,19 @@ impl AppState {
         url: &str,
         force_refresh: bool,
     ) -> Result<Arc<Vec<Value>>, ApiError> {
-        let now = self.now();
-        let mut cache = self.jwks_cache.lock().await;
-        if !force_refresh
-            && let Some(entry) = cache.get(url)
-            && now - entry.fetched_at < time::Duration::seconds(GOOGLE_JWKS_TTL_SECS)
-        {
-            return Ok(Arc::clone(&entry.keys));
+        let request_started_at = self.now();
+        let entry = self.jwks_cache_entry(url).await;
+        let refresh_generation = entry.refresh_generation.load(Ordering::Relaxed);
+        let _refresh = entry.refresh.lock().await;
+        let cached = entry.value.lock().await.clone();
+        if let Some(cached) = &cached {
+            let cache_is_fresh = request_started_at - cached.fetched_at
+                < time::Duration::seconds(GOOGLE_JWKS_TTL_SECS);
+            let another_request_refreshed = entry.refresh_generation.load(Ordering::Relaxed)
+                != refresh_generation;
+            if (!force_refresh && cache_is_fresh) || (force_refresh && another_request_refreshed) {
+                return Ok(Arc::clone(&cached.keys));
+            }
         }
 
         let fetched = async {
@@ -635,7 +653,7 @@ impl AppState {
                 return Err("non-success status");
             }
             let document: Value = response.json().await.map_err(|err| {
-                tracing::warn!(%err, "Google JWKS is not JSON");
+                tracing::warn!(error = %err.without_url(), "Google JWKS is not JSON");
                 "invalid JSON"
             })?;
             let keys = document
@@ -655,19 +673,17 @@ impl AppState {
 
         match fetched {
             Ok(keys) => {
-                cache.insert(
-                    url.to_owned(),
-                    GoogleJwksCache {
-                        keys: Arc::clone(&keys),
-                        fetched_at: now,
-                    },
-                );
+                *entry.value.lock().await = Some(CachedJwks {
+                    keys: Arc::clone(&keys),
+                    fetched_at: self.now(),
+                });
+                entry.refresh_generation.fetch_add(1, Ordering::Relaxed);
                 Ok(keys)
             }
             Err(reason) => {
-                if let Some(entry) = cache.get(url) {
+                if let Some(cached) = cached {
                     tracing::warn!(reason, "using the stale JWKS");
-                    return Ok(Arc::clone(&entry.keys));
+                    return Ok(Arc::clone(&cached.keys));
                 }
                 Err(ApiError::problem(
                     kinds::SOCIAL_PROVIDER_ERROR,
@@ -675,6 +691,33 @@ impl AppState {
                 ))
             }
         }
+    }
+
+    async fn jwks_cache_entry(&self, url: &str) -> Arc<GoogleJwksCache> {
+        let mut cache = self.jwks_cache.lock().await;
+        let access = self.jwks_cache_tick.fetch_add(1, Ordering::Relaxed);
+        if let Some(entry) = cache.get(url) {
+            entry.last_access.store(access, Ordering::Relaxed);
+            return Arc::clone(entry);
+        }
+
+        if cache.len() >= GOOGLE_JWKS_CACHE_CAP
+            && let Some(oldest_url) = cache
+                .iter()
+                .min_by_key(|(_, entry)| entry.last_access.load(Ordering::Relaxed))
+                .map(|(url, _)| url.clone())
+        {
+            cache.remove(&oldest_url);
+        }
+
+        let entry = Arc::new(GoogleJwksCache {
+            value: Mutex::new(None),
+            refresh: Mutex::new(()),
+            last_access: AtomicU64::new(access),
+            refresh_generation: AtomicU64::new(0),
+        });
+        cache.insert(url.to_owned(), Arc::clone(&entry));
+        entry
     }
 
     /// Google's signing keys — the URL-keyed cache, addressed by the configured endpoint.

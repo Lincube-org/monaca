@@ -574,7 +574,10 @@ async fn forward(
     while let Some(chunk) = response.chunk().await.map_err(|err| {
         ApiError::problem(
             kinds::UPSTREAM_UNAVAILABLE,
-            format!("the MCP server's response was not readable: {}", err.without_url()),
+            format!(
+                "the MCP server's response was not readable: {}",
+                err.without_url()
+            ),
         )
     })? {
         if bytes.len().saturating_add(chunk.len()) > MAX_UPSTREAM_RESPONSE_BYTES {
