@@ -515,6 +515,10 @@ impl From<monaca_store::StoreError> for ApiError {
                 kinds::QUOTA_EXCEEDED,
                 "the tenant's account quota is exhausted",
             ),
+            monaca_store::StoreError::LastTenantAdmin => ApiError::problem(
+                kinds::INVALID_REQUEST,
+                "the last active tenant administrator cannot be disabled or deleted",
+            ),
             _ => ApiError::internal(err),
         }
     }

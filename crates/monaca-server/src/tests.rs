@@ -513,6 +513,120 @@ async fn setup_db_env(
 }
 
 #[tokio::test]
+async fn last_active_tenant_admin_cannot_be_disabled_or_deleted() {
+    use monaca_types::TypedId;
+
+    let Some((state, tenant, _org, admin, admin_token)) = setup_db_env("lastadmin").await else {
+        return;
+    };
+    let router = crate::routes::router(state.clone());
+    let account_id = admin.account_id();
+    let response = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("PATCH")
+                .uri(format!("/v1/accounts/{}", account_id.to_typed_string()))
+                .header("authorization", format!("Bearer {admin_token}"))
+                .header("content-type", "application/json")
+                .body(Body::from(r#"{"state":"disabled"}"#))
+                .expect("request"),
+        )
+        .await
+        .expect("router response");
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(
+        state
+            .store
+            .account_by_id(&tenant, account_id)
+            .await
+            .expect("read account")
+            .expect("account exists")
+            .state,
+        "active"
+    );
+
+    assert!(matches!(
+        state.store.delete_account(&tenant, account_id, None).await,
+        Err(monaca_store::StoreError::LastTenantAdmin)
+    ));
+    assert_eq!(
+        state
+            .store
+            .account_by_id(&tenant, account_id)
+            .await
+            .expect("read account after refused deletion")
+            .expect("account remains")
+            .state,
+        "active"
+    );
+    assert!(matches!(
+        state
+            .store
+            .set_tenant_admin(&tenant, account_id, false)
+            .await,
+        Err(monaca_store::StoreError::LastTenantAdmin)
+    ));
+
+    let second_admin_id = monaca_types::AccountId::new();
+    state
+        .store
+        .create_account(
+            &tenant,
+            second_admin_id,
+            "second-admin@example.test",
+            "Second admin",
+            None,
+            true,
+            None,
+            None,
+            None,
+        )
+        .await
+        .expect("create second tenant administrator");
+    let event_for = |subject: monaca_types::AccountId| monaca_audit::AuditEvent {
+        id: monaca_types::EventId::new(),
+        at: state.now(),
+        action: "account.suspended".into(),
+        actor_chain: vec![monaca_audit::AuditActor::tenant(tenant.tenant_id())],
+        subject: monaca_audit::AuditSubject {
+            subject_type: monaca_audit::AuditActorType::Account,
+            id: Some(subject.to_typed_string()),
+        },
+        decision: monaca_audit::AuditDecision::Allow,
+        grant_id: None,
+        jti: None,
+        payload: serde_json::json!({}),
+    };
+    let first_event = event_for(account_id);
+    let second_event = event_for(second_admin_id);
+    let (first, second) = tokio::join!(
+        state.store.set_account_state_audited(
+            &tenant,
+            account_id,
+            "disabled",
+            true,
+            &first_event,
+        ),
+        state.store.set_account_state_audited(
+            &tenant,
+            second_admin_id,
+            "disabled",
+            true,
+            &second_event,
+        )
+    );
+    match (first, second) {
+        (Ok(true), Err(monaca_store::StoreError::LastTenantAdmin))
+        | (Err(monaca_store::StoreError::LastTenantAdmin), Ok(true)) => {}
+        (first, second) => {
+            panic!("unexpected simultaneous admin suspensions: {first:?}, {second:?}")
+        }
+    }
+    assert_eq!(state.store.count_tenant_admins(&tenant).await.unwrap(), 1);
+}
+
+#[tokio::test]
 async fn audit_verification_walks_across_multiple_pages() {
     use monaca_audit::{AuditActor, AuditActorType, AuditDecision, AuditEvent, AuditSubject};
     use monaca_types::{EventId, TypedId};

@@ -140,6 +140,9 @@ pub enum StoreError {
     /// The tenant's account quota is exhausted; the creation was refused.
     #[error("the tenant's account quota is exhausted")]
     QuotaExceeded,
+    /// The tenant's last active administrator cannot be disabled or deleted.
+    #[error("the last active tenant administrator cannot be removed")]
+    LastTenantAdmin,
     /// A value that must be a SQL identifier is not one.
     #[error("refusing to use `{0}` as a SQL identifier")]
     BadIdentifier(String),

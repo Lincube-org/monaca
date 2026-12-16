@@ -1537,6 +1537,28 @@ async fn usage_snapshot(conn: &mut PgConnection) -> Result<UsageSummaryRow, Stor
     .await?)
 }
 
+/// Serialize changes that can reduce the active tenant administrator count.
+///
+/// PostgreSQL advisory locks are scoped to one database, which matches the tenant pool's unit of
+/// isolation. The shared key lets suspension, deletion and CLI demotion observe each other's
+/// committed changes before allowing the last administrator to be removed.
+async fn lock_tenant_admin_changes(conn: &mut PgConnection) -> Result<(), StoreError> {
+    sqlx::query("SELECT pg_advisory_xact_lock(1400132181, 84262)")
+        .execute(&mut *conn)
+        .await?;
+    Ok(())
+}
+
+async fn active_tenant_admin_count(conn: &mut PgConnection) -> Result<i64, StoreError> {
+    let (count,): (i64,) = sqlx::query_as(
+        "SELECT count(*) FROM tenant.accounts
+         WHERE is_tenant_admin AND state = 'active'",
+    )
+    .fetch_one(&mut *conn)
+    .await?;
+    Ok(count)
+}
+
 /// One configured rate-limit layer (§6.2).
 #[derive(Debug, Clone, FromRow)]
 pub struct RateLimitRow {
@@ -2109,18 +2131,32 @@ impl Store {
     ) -> Result<bool, StoreError> {
         let pool = self.tenant_pool(&tenant.db_name).await?;
         let mut tx = pool.begin().await?;
-        let changed =
-            sqlx::query("UPDATE tenant.accounts SET state = $2, updated_at = now() WHERE id = $1")
-                .bind(account_id.uuid())
-                .bind(state)
-                .execute(&mut *tx)
-                .await?
-                .rows_affected()
-                > 0;
-        if !changed {
+        if state == "disabled" {
+            lock_tenant_admin_changes(&mut *tx).await?;
+        }
+        let account: Option<(bool, String)> = sqlx::query_as(
+            "SELECT is_tenant_admin, state FROM tenant.accounts WHERE id = $1 FOR UPDATE",
+        )
+        .bind(account_id.uuid())
+        .fetch_optional(&mut *tx)
+        .await?;
+        let Some((is_tenant_admin, current_state)) = account else {
             tx.rollback().await?;
             return Ok(false);
+        };
+        if is_tenant_admin
+            && current_state == "active"
+            && state == "disabled"
+            && active_tenant_admin_count(&mut *tx).await? <= 1
+        {
+            tx.rollback().await?;
+            return Err(StoreError::LastTenantAdmin);
         }
+        sqlx::query("UPDATE tenant.accounts SET state = $2, updated_at = now() WHERE id = $1")
+            .bind(account_id.uuid())
+            .bind(state)
+            .execute(&mut *tx)
+            .await?;
         if revoke_access {
             sqlx::query(
                 "UPDATE tenant.sessions SET revoked_at = now()
@@ -2171,13 +2207,36 @@ impl Store {
         is_admin: bool,
     ) -> Result<bool, StoreError> {
         let pool = self.tenant_pool(&tenant.db_name).await?;
+        let mut tx = pool.begin().await?;
+        if !is_admin {
+            lock_tenant_admin_changes(&mut *tx).await?;
+        }
+        let account: Option<(bool, String)> = sqlx::query_as(
+            "SELECT is_tenant_admin, state FROM tenant.accounts WHERE id = $1 FOR UPDATE",
+        )
+        .bind(account_id.uuid())
+        .fetch_optional(&mut *tx)
+        .await?;
+        let Some((was_admin, account_state)) = account else {
+            tx.rollback().await?;
+            return Ok(false);
+        };
+        if was_admin
+            && !is_admin
+            && account_state == "active"
+            && active_tenant_admin_count(&mut *tx).await? <= 1
+        {
+            tx.rollback().await?;
+            return Err(StoreError::LastTenantAdmin);
+        }
         let result = sqlx::query(
             "UPDATE tenant.accounts SET is_tenant_admin = $2, updated_at = now() WHERE id = $1",
         )
         .bind(account_id.uuid())
         .bind(is_admin)
-        .execute(&pool)
+        .execute(&mut *tx)
         .await?;
+        tx.commit().await?;
         Ok(result.rows_affected() > 0)
     }
 
@@ -4635,18 +4694,30 @@ impl Store {
         let pool = self.tenant_pool(&tenant.db_name).await?;
         {
             let mut tx = pool.begin().await?;
-            let found = sqlx::query(
-                "UPDATE tenant.accounts SET state = 'disabled', updated_at = now()
-                 WHERE id = $1
-                 RETURNING id",
+            lock_tenant_admin_changes(&mut *tx).await?;
+            let account: Option<(bool, String)> = sqlx::query_as(
+                "SELECT is_tenant_admin, state FROM tenant.accounts WHERE id = $1 FOR UPDATE",
             )
             .bind(account_id.uuid())
             .fetch_optional(&mut *tx)
             .await?;
-            if found.is_none() {
+            let Some((is_tenant_admin, account_state)) = account else {
                 tx.rollback().await?;
                 return Ok(false);
+            };
+            if is_tenant_admin
+                && account_state == "active"
+                && active_tenant_admin_count(&mut *tx).await? <= 1
+            {
+                tx.rollback().await?;
+                return Err(StoreError::LastTenantAdmin);
             }
+            sqlx::query(
+                "UPDATE tenant.accounts SET state = 'disabled', updated_at = now() WHERE id = $1",
+            )
+            .bind(account_id.uuid())
+            .execute(&mut *tx)
+            .await?;
             sqlx::query(
                 "UPDATE tenant.sessions SET revoked_at = now()
                  WHERE account_id = $1 AND revoked_at IS NULL",
