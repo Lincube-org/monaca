@@ -190,6 +190,23 @@ function problem(status: number, code: string, title: string, detail?: string): 
   return problemResponse({ code, status, title, detail });
 }
 
+/** Cookie-authenticated mutations accept only same-origin browser requests. */
+function sameOriginRequest(request: Request, publicBaseUrl: string): boolean {
+  const origin = request.headers.get("origin");
+  if (origin !== null) {
+    try {
+      return new URL(origin).origin === new URL(publicBaseUrl).origin;
+    } catch {
+      return false;
+    }
+  }
+  return request.headers.get("sec-fetch-site") === "same-origin";
+}
+
+function matchesSafeMethod(method: string): boolean {
+  return method === "GET" || method === "HEAD" || method === "OPTIONS";
+}
+
 /** Refreshes the access token when it expires inside the 30 s window; throws when the session is dead. */
 async function ensureFreshToken(session: BffSession, deps: BffDeps): Promise<void> {
   if (session.tokens.expiresAt - Date.now() > REFRESH_WINDOW_MS) return;
@@ -316,6 +333,9 @@ export function registerBffRoutes(app: Hono, deps: BffDeps): void {
   // --- sign-out -------------------------------------------------------------------------------
 
   app.post("/bff/logout", async (c) => {
+    if (!sameOriginRequest(c.req.raw, config.publicBaseUrl)) {
+      return problem(403, "MONACA_CSRF_BLOCKED", "Cross-origin request refused");
+    }
     const id = readCookie(c.req.header("cookie"), config.sessionCookieName);
     await sessions.destroy(id);
     logger.debug("bff: logout", { had_session: id !== undefined });
@@ -359,6 +379,9 @@ export function registerBffRoutes(app: Hono, deps: BffDeps): void {
     const incoming = new URL(c.req.url);
     if (!isSafeProxyPath(incoming.pathname) || !incoming.pathname.startsWith("/bff/api/")) {
       return c.notFound();
+    }
+    if (!matchesSafeMethod(c.req.method) && !sameOriginRequest(c.req.raw, config.publicBaseUrl)) {
+      return problem(403, "MONACA_CSRF_BLOCKED", "Cross-origin request refused");
     }
     let session: BffSession | undefined;
     try {

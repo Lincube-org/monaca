@@ -390,7 +390,7 @@ describe("BFF session and API rewrite", () => {
     const res = await gateway.app.request(
       new Request(`${PUBLIC}/bff/api/orgs/acme/members`, {
         method: "POST",
-        headers: { cookie, "content-type": "application/json" },
+        headers: { cookie, origin: PUBLIC, "content-type": "application/json" },
         body: JSON.stringify({ account_id: "acc_x", role: "member" }),
       }),
     );
@@ -441,7 +441,7 @@ describe("BFF session and API rewrite", () => {
   test("/bff/logout clears the session, the cookie, and points at the provider", async () => {
     const gateway = makeGateway();
     const { cookie, sessionId } = await signIn(gateway);
-    const res = await gateway.app.request(new Request(`${PUBLIC}/bff/logout`, { method: "POST", headers: { cookie } }));
+    const res = await gateway.app.request(new Request(`${PUBLIC}/bff/logout`, { method: "POST", headers: { cookie, origin: PUBLIC } }));
     expect(res.status).toBe(200);
     expect(res.headers.get("set-cookie")).toContain("Max-Age=0");
     expect(await gateway.sessions.get(sessionId)).toBeUndefined();
@@ -452,6 +452,22 @@ describe("BFF session and API rewrite", () => {
 
     const after = await gateway.app.request(new Request(`${PUBLIC}/bff/session`, { headers: { cookie } }));
     expect((await after.json() as { authenticated: boolean }).authenticated).toBe(false);
+  });
+
+  test("cookie-authenticated mutations reject cross-origin requests", async () => {
+    const gateway = makeGateway();
+    const { cookie } = await signIn(gateway);
+    const logout = await gateway.app.request(new Request(`${PUBLIC}/bff/logout`, {
+      method: "POST",
+      headers: { cookie, origin: "http://evil.example" },
+    }));
+    expect(logout.status).toBe(403);
+    const mutation = await gateway.app.request(new Request(`${PUBLIC}/bff/api/orgs/acme/members`, {
+      method: "POST",
+      headers: { cookie, origin: "http://evil.example", "content-type": "application/json" },
+      body: "{}",
+    }));
+    expect(mutation.status).toBe(403);
   });
 });
 
