@@ -5784,6 +5784,23 @@ async fn workload_token(
     {
         return Err(invalid("the assertion is not valid yet"));
     }
+    let jti = claims
+        .get("jti")
+        .and_then(Value::as_str)
+        .filter(|value| !value.trim().is_empty())
+        .ok_or_else(|| invalid("assertion must carry jti"))?;
+    let expires_at = OffsetDateTime::from_unix_timestamp(
+        claims.get("exp").and_then(Value::as_i64).unwrap_or_default(),
+    )
+    .map_err(|_| invalid("assertion expiry is invalid"))?;
+    if !state
+        .store
+        .record_workload_assertion_jti(&tenant, &trust.issuer, jti, expires_at)
+        .await
+        .map_err(|_| invalid("assertion replay state is unavailable"))?
+    {
+        return Err(invalid("assertion jti was already used"));
+    }
 
     let agent_id = AgentId::from_uuid(trust.agent_id);
     let org = state

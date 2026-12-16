@@ -109,7 +109,7 @@
 - **P2-11 MCP 代理**【抽查，部分已修复于当前主线】— 调用方携带的 `x-monaca-*`、`forwarded`、`x-forwarded-*` 与 `Connection` 声明的 hop-by-hop headers 会被丢弃；`tools/call` 的非 2.0 JSON-RPC 请求会留下 denial 审计并被拒绝；upstream path traversal 会拒绝；response stream 有 4 MiB 上限。仍需验证其它非工具方法和 `rest` 子路径是否符合产品允许的 MCP transport surface。
 - **P2-12 生产接受 `http://` 的租户外连端点**【已修复于当前主线】— 所有租户控制的 HTTP 外连在发送前经过 `outbound::guard`，生产模式拒绝明文 HTTP；SSO、MCP、Webhook、Hook、邮件、短信、验证码、社交连接器和 JWKS 均在写入或请求时执行 HTTPS 与地址筛选。
 - **P2-13 账号合并在评估租户侧拒绝条件之前就逐组织提交**【抽查，已修复于当前主线】— 合并现在先锁定 survivor/absorbed 的 tenant rows 并检查管理员升级和标识符冲突，再在同一事务中切换每个组织角色、迁移全部组织数据、更新 tenant rows 并写入审计事件；任一步失败都会回滚整个合并。
-- **P2-14 其他**【抽查，部分已修复于当前主线】— 账号停用与删除已在租户事务内保护最后管理员；客户端 PATCH 已在同一事务写入 `jwks` 与 `backchannel_logout_uri`；限流配置现在要求 Full 权限并在配置、计数器清空和审计事件的同一事务中提交；组织角色可在 Write tier 定义与分配（`org_roles.rs:64-69, 217-222`），而租户角色与组要求 Full；工作负载信任只绑定 `(iss, aud)` 且断言无 `jti` 重放保护（`protocol.rs:5415-5505`，ADR-0009 的设计，但对共享 issuer 等于把 grant 交给该平台上任何工作负载）；账号枚举 oracle（CIBA `login_hint` 400 vs 200、密码重置第 6 次 429 vs 400、锁定响应）；修改密码无限流，且 Argon2 信号量（默认 4 个许可）无排队上限（`account.rs:733-770`）；CSV 导出已对公式前缀加文本标记并有回归测试；自定义字段 `max_length` 为空时无上限且整段进入每个 token（`custom_fields.rs:340-352`，与 `tenant_72.sql:45-47` 的注释相反）；`/metrics` 也挂在主监听器上（`routes.rs:1329-1335`，compose 未发布 8081，gateway 代理也不覆盖它，属纵深防御）；CLI `tenant create --admin-password`/`--admin-client-secret` 只能走 argv（`cli.rs:79-90`）。
+- **P2-14 其他**【抽查，部分已修复于当前主线】— 账号停用与删除已在租户事务内保护最后管理员；客户端 PATCH 已在同一事务写入 `jwks` 与 `backchannel_logout_uri`；限流配置现在要求 Full 权限并在配置、计数器清空和审计事件的同一事务中提交；组织角色可在 Write tier 定义与分配（`org_roles.rs:64-69, 217-222`），而租户角色与组要求 Full；工作负载断言现在必须带 `jti`，并在签名、issuer、audience、时间校验后通过 tenant 数据库原子消费 `(issuer,jti)`；账号枚举 oracle（CIBA `login_hint` 400 vs 200、密码重置第 6 次 429 vs 400、锁定响应）；修改密码无限流，且 Argon2 信号量（默认 4 个许可）无排队上限（`account.rs:733-770`）；CSV 导出已对公式前缀加文本标记并有回归测试；自定义字段 `max_length` 为空时无上限且整段进入每个 token（`custom_fields.rs:340-352`，与 `tenant_72.sql:45-47` 的注释相反）；`/metrics` 也挂在主监听器上（`routes.rs:1329-1335`，compose 未发布 8081，gateway 代理也不覆盖它，属纵深防御）；CLI `tenant create --admin-password`/`--admin-client-secret` 只能走 argv（`cli.rs:79-90`）。
 
 ### 资源泄漏
 - **P2-15 限流拒绝指标以未认证的 `client_id` 作标签**【已修复于当前主线】— 限流层仍区分 tenant、client 和 IP，但拒绝指标不再保存请求自选的 client_id，攻击者只能增加已有的有限维度。
@@ -196,4 +196,4 @@ Rust 数据库回归测试覆盖最后管理员停用、删除及两个并发停
 
 当前源码复核确认以下审计项已经由后续主线实现关闭：P2-1 的客户端事务边界、P2-3 的 device/CIBA 发牌权限复核、P2-4 的 refresh 组织成员与 scope 复核、P2-12 的生产 HTTPS 外连、P2-14 的最后管理员保护、P2-15 的限流指标标签、P2-17 的 Syslog TCP 写超时，以及客户端 PATCH 的 JWKS/back-channel logout 持久化。
 
-仍需单独排期的项目包括 P2-5 中永久保留的导入幂等记录、P2-11 非工具 MCP transport surface、P2-21 中的无界读取与 N+1、P2-22 BFF 上游 refresh 撤销、吊销日志清理与 SSE 读取超时、P3 中的运维和前端细节，以及 P2-14 里工作负载信任 jti、账号枚举、密码修改限流和自定义字段 token 体积等问题。
+仍需单独排期的项目包括 P2-5 中永久保留的导入幂等记录、P2-11 非工具 MCP transport surface、P2-21 中的无界读取与 N+1、P2-22 BFF 上游 refresh 撤销、吊销日志清理与 SSE 读取超时、P3 中的运维和前端细节，以及 P2-14 里账号枚举、密码修改限流和自定义字段 token 体积等问题。

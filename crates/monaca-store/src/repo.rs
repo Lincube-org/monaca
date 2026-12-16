@@ -8753,6 +8753,34 @@ impl Store {
         Ok(inserted == 1)
     }
 
+    /// Record one external workload assertion jti until its expiry.
+    ///
+    /// The issuer is part of the key because independent trusted platforms may legitimately reuse
+    /// a local jti value. The insert is the replay check and is atomic across server instances.
+    pub async fn record_workload_assertion_jti(
+        &self,
+        tenant: &TenantRow,
+        issuer: &str,
+        jti: &str,
+        expires_at: OffsetDateTime,
+    ) -> Result<bool, StoreError> {
+        let pool = self.tenant_pool(&tenant.db_name).await?;
+        let inserted = sqlx::query(
+            "INSERT INTO tenant.workload_assertion_replays (issuer, jti, expires_at)
+             VALUES ($1,$2,$3) ON CONFLICT (issuer, jti) DO NOTHING",
+        )
+        .bind(issuer)
+        .bind(jti)
+        .bind(expires_at)
+        .execute(&pool)
+        .await?
+        .rows_affected();
+        sqlx::query("DELETE FROM tenant.workload_assertion_replays WHERE expires_at < now()")
+            .execute(&pool)
+            .await?;
+        Ok(inserted == 1)
+    }
+
     /// Record a revoked access-token `jti` until the token would have expired.
     pub async fn revoke_access_token(
         &self,

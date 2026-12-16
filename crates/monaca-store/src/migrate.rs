@@ -602,6 +602,11 @@ const TENANT: &[(i64, &str, &str)] = &[
         "single-use TOTP time steps",
         include_str!("../migrations/tenant_102.sql"),
     ),
+    (
+        103,
+        "single-use workload federation assertions",
+        include_str!("../migrations/tenant_103.sql"),
+    ),
 ];
 
 /// The org template (§5.7). Applied to a fresh `org_<oshort>` schema and replayed on every
@@ -880,11 +885,11 @@ mod tests {
     }
 
     #[test]
-    fn tenant_migrations_are_sequential_through_102() {
+    fn tenant_migrations_are_sequential_through_103() {
         for (idx, (version, _, _)) in TENANT.iter().enumerate() {
             assert_eq!(*version, (idx + 1) as i64);
         }
-        assert_eq!(TENANT.last().map(|t| t.0), Some(102));
+        assert_eq!(TENANT.last().map(|t| t.0), Some(103));
         assert!(TENANT[90].2.contains("password_history"));
         assert!(TENANT[90].2.contains("password_must_change"));
         assert!(TENANT[91].2.contains("client_access_rules"));
@@ -896,6 +901,7 @@ mod tests {
         assert!(TENANT[99].2.contains("publish_org_revocation"));
         assert!(TENANT[100].2.contains("webhook_deliveries_retention_idx"));
         assert!(TENANT[101].2.contains("last_totp_step"));
+        assert!(TENANT[102].2.contains("workload_assertion_replays"));
         // R4-04: acceptance of encrypted assertions is a per-connector column that defaults to off.
         assert!(TENANT[87].2.contains("accept_encrypted_assertions"));
         // P0: the SSO round-trip must have a verifier to send and a nonce to compare.
