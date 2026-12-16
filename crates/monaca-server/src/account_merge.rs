@@ -47,47 +47,51 @@ pub async fn merge_account(
     let absorbed = AccountId::parse(&body.absorbed)
         .map_err(|_| ApiError::problem(kinds::INVALID_REQUEST, "invalid absorbed account id"))?;
 
-    // Org rows first: every organization the tenant has, cheapest-to-retry step first.
-    let orgs = state.store.orgs(&tenant).await?;
-    for org in &orgs {
-        let ctx = org.ctx(&tenant);
-        let mut tx = state.store.begin_org(&ctx).await?;
-        monaca_store::Store::merge_account_in_org(&mut tx, survivor.uuid(), absorbed.uuid())
-            .await?;
-        tx.commit().await?;
+    // Lock and check the tenant accounts before touching any organization schema. Every org write
+    // and the tenant-side merge then share one database transaction.
+    let orgs = state.store.all_orgs(&tenant).await?;
+    let mut tx = state.store.begin_tenant(&tenant).await?;
+    if let Err(refusal) = state
+        .store
+        .check_merge_accounts(&mut tx, survivor.uuid(), absorbed.uuid())
+        .await?
+    {
+        tx.rollback().await?;
+        return Err(merge_refusal_error(refusal));
     }
 
-    // Then the tenant rows, and the deletion of the absorbed account.
+    for org in &orgs {
+        let ctx = org.ctx(&tenant);
+        state
+            .store
+            .set_org_transaction_context(&mut tx, &ctx)
+            .await?;
+        monaca_store::Store::merge_account_in_org(&mut tx, survivor.uuid(), absorbed.uuid())
+            .await?;
+    }
+    state
+        .store
+        .set_tenant_transaction_context(&mut tx)
+        .await?;
+
     match state
         .store
-        .merge_accounts(&tenant, survivor.uuid(), absorbed.uuid())
+        .merge_accounts_in_transaction(&mut tx, survivor.uuid(), absorbed.uuid())
         .await?
     {
         Ok(()) => {}
-        Err(MergeRefusal::WouldEscalate) => {
-            return Err(ApiError::problem(
-                kinds::INVALID_REQUEST,
-                "the absorbed account is a tenant administrator and the survivor is not; a merge \
-                 must not hand over administrator rights as a side effect",
-            ));
-        }
-        Err(MergeRefusal::IdentifierCollision(which)) => {
-            return Err(ApiError::problem(
-                kinds::INVALID_REQUEST,
-                format!("the absorbed account has an identifier the survivor already has: {which}"),
-            ));
-        }
-        Err(MergeRefusal::UnknownAccount) => {
-            return Err(ApiError::problem(kinds::INVALID_REQUEST, "unknown account"));
+        Err(refusal) => {
+            tx.rollback().await?;
+            return Err(merge_refusal_error(refusal));
         }
     }
 
-    // The only place that can answer "who merged whom" after the absorbed account is gone. It is
-    // written even though the merge already committed: an audit failure must not undo an identity
-    // change, but it must be visible in the log.
+    // This is the only surviving record of the absorbed account's identity, so it commits with the
+    // cross-organization account changes.
+    let merged_at = state.now();
     let event = AuditEvent {
         id: EventId::new(),
-        at: state.now(),
+        at: merged_at,
         action: "account.merged".into(),
         actor_chain: vec![admin.actor()],
         subject: AuditSubject {
@@ -102,13 +106,31 @@ pub async fn merge_account(
             "absorbed": absorbed.to_typed_string(),
         }),
     };
-    if let Err(err) = state.audit_tenant(&tenant, &event).await {
-        tracing::warn!(%err, "could not append account.merged audit event");
-    }
+    state
+        .store
+        .audit_append(&mut tx, "tenant", &event)
+        .await?;
+    tx.commit().await?;
+
     Ok(Json(json!({
         "survivor": survivor.to_typed_string(),
         "absorbed": absorbed.to_typed_string(),
-        "merged_at": ts(time::OffsetDateTime::now_utc()),
+        "merged_at": ts(merged_at),
     }))
     .into_response())
+}
+
+fn merge_refusal_error(refusal: MergeRefusal) -> ApiError {
+    match refusal {
+        MergeRefusal::WouldEscalate => ApiError::problem(
+            kinds::INVALID_REQUEST,
+            "the absorbed account is a tenant administrator and the survivor is not; a merge \
+             must not hand over administrator rights as a side effect",
+        ),
+        MergeRefusal::IdentifierCollision(which) => ApiError::problem(
+            kinds::INVALID_REQUEST,
+            format!("the absorbed account has an identifier the survivor already has: {which}"),
+        ),
+        MergeRefusal::UnknownAccount => ApiError::problem(kinds::INVALID_REQUEST, "unknown account"),
+    }
 }

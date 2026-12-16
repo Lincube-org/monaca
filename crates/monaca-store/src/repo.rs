@@ -7846,37 +7846,41 @@ impl Store {
     ) -> Result<Result<(), MergeRefusal>, StoreError> {
         let pool = self.tenant_pool(&tenant.db_name).await?;
         let mut tx = pool.begin().await?;
-        let emails: Vec<(Uuid, String, bool)> = sqlx::query_as(
-            "SELECT id, primary_email, is_tenant_admin FROM tenant.accounts WHERE id = ANY($1)",
+        let result = self
+            .merge_accounts_in_transaction(&mut tx, survivor, absorbed)
+            .await?;
+        if result.is_ok() {
+            tx.commit().await?;
+        } else {
+            tx.rollback().await?;
+        }
+        Ok(result)
+    }
+
+    /// Check merge refusals and lock both tenant accounts before any organization rows move.
+    pub async fn check_merge_accounts(
+        &self,
+        conn: &mut PgConnection,
+        survivor: Uuid,
+        absorbed: Uuid,
+    ) -> Result<Result<(), MergeRefusal>, StoreError> {
+        let emails: Vec<(Uuid, bool)> = sqlx::query_as(
+            "SELECT id, is_tenant_admin FROM tenant.accounts
+             WHERE id = ANY($1) ORDER BY id FOR UPDATE",
         )
         .bind(&[survivor, absorbed][..])
-        .fetch_all(&mut *tx)
+        .fetch_all(&mut *conn)
         .await?;
-        let Some((_, survivor_email, survivor_admin)) =
-            emails.iter().find(|(id, _, _)| *id == survivor)
-        else {
+        let Some((_, survivor_admin)) = emails.iter().find(|(id, _)| *id == survivor) else {
             return Ok(Err(MergeRefusal::UnknownAccount));
         };
-        let Some((_, absorbed_email, absorbed_admin)) =
-            emails.iter().find(|(id, _, _)| *id == absorbed)
-        else {
+        let Some((_, absorbed_admin)) = emails.iter().find(|(id, _)| *id == absorbed) else {
             return Ok(Err(MergeRefusal::UnknownAccount));
         };
-        // Authority must not be inherited by accident: absorbing an administrator into an ordinary
-        // account is an escalation, and it is refused rather than performed quietly.
         if *absorbed_admin && !*survivor_admin {
             return Ok(Err(MergeRefusal::WouldEscalate));
         }
-        // The two addresses are necessarily different — `accounts.primary_email` is unique — so
-        // refusing on a difference would refuse every merge. The right move is to keep the
-        // survivor's address and carry the absorbed one over as an **identifier**, which is what
-        // lets the person still sign in with the address they used before.
-        // `account_identifiers` is unique on `(kind, value)` **globally**, not per account. So the
-        // absorbed account's address is not inserted here: its own identifier row is moved by the
-        // `UPDATE` below, and inserting it first would collide with that very row. If the absorbed
-        // account had no email identifier of its own, one is added after the move.
-        // An identifier that already exists on the survivor cannot be moved; silently dropping it
-        // would leave the person unable to sign in the way they used to.
+
         let collision: Option<(String, String)> = sqlx::query_as(
             "SELECT l.kind, l.value FROM tenant.account_identifiers l
               WHERE l.account_id = $1
@@ -7887,20 +7891,41 @@ impl Store {
         )
         .bind(absorbed)
         .bind(survivor)
-        .fetch_optional(&mut *tx)
+        .fetch_optional(&mut *conn)
         .await?;
         if let Some((kind, value)) = collision {
             return Ok(Err(MergeRefusal::IdentifierCollision(format!(
                 "{kind}:{value}"
             ))));
         }
+        Ok(Ok(()))
+    }
+
+    /// Merge tenant-side rows into the survivor inside an existing tenant transaction.
+    ///
+    /// Call [`Self::check_merge_accounts`] before applying organization changes. This method
+    /// checks again after those changes and performs every tenant-side write without committing.
+    pub async fn merge_accounts_in_transaction(
+        &self,
+        conn: &mut PgConnection,
+        survivor: Uuid,
+        absorbed: Uuid,
+    ) -> Result<Result<(), MergeRefusal>, StoreError> {
+        if let Err(refusal) = self.check_merge_accounts(conn, survivor, absorbed).await? {
+            return Ok(Err(refusal));
+        }
+        let (absorbed_email,): (String,) =
+            sqlx::query_as("SELECT primary_email FROM tenant.accounts WHERE id = $1")
+        .bind(absorbed)
+        .fetch_one(&mut *conn)
+        .await?;
         // A person has **one** password. Moving the absorbed account's password credential would
         // leave the survivor with two, and a sign-in that picks the other one rejects the password
         // the person actually uses. Other credential kinds (passkeys, social identities) move: they
         // are additional doors into the same person, not a second password.
         sqlx::query("DELETE FROM tenant.credentials WHERE account_id = $1 AND kind = 'password'")
             .bind(absorbed)
-            .execute(&mut *tx)
+            .execute(&mut *conn)
             .await?;
         for statement in [
             "UPDATE tenant.account_identifiers SET account_id = $1 WHERE account_id = $2",
@@ -7911,7 +7936,7 @@ impl Store {
             sqlx::query(statement)
                 .bind(survivor)
                 .bind(absorbed)
-                .execute(&mut *tx)
+                .execute(&mut *conn)
                 .await?;
         }
         // Now that the absorbed row has moved, make sure the absorbed address survives as an
@@ -7926,19 +7951,18 @@ impl Store {
         .bind(Uuid::now_v7())
         .bind(survivor)
         .bind(absorbed_email)
-        .execute(&mut *tx)
+        .execute(&mut *conn)
         .await?;
         // Not moved: a merge must not extend the authority of whoever was signed in as the
         // duplicate.
         sqlx::query("DELETE FROM tenant.sessions WHERE account_id = $1")
             .bind(absorbed)
-            .execute(&mut *tx)
+            .execute(&mut *conn)
             .await?;
         sqlx::query("DELETE FROM tenant.accounts WHERE id = $1")
             .bind(absorbed)
-            .execute(&mut *tx)
+            .execute(&mut *conn)
             .await?;
-        tx.commit().await?;
         Ok(Ok(()))
     }
 

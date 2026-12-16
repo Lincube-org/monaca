@@ -513,6 +513,121 @@ async fn setup_db_env(
 }
 
 #[tokio::test]
+async fn account_merge_refusal_leaves_every_organization_unchanged() {
+    use monaca_types::{AccountId, TypedId};
+
+    let Some((state, tenant, org, _admin, admin_token)) = setup_db_env("mergerefusal").await else {
+        return;
+    };
+    let survivor_id = AccountId::new();
+    let absorbed_id = AccountId::new();
+    let survivor = state
+        .store
+        .create_account(
+            &tenant,
+            survivor_id,
+            "survivor@example.test",
+            "Survivor",
+            None,
+            false,
+            None,
+            None,
+            None,
+        )
+        .await
+        .expect("survivor account");
+    let absorbed = state
+        .store
+        .create_account(
+            &tenant,
+            absorbed_id,
+            "absorbed@example.test",
+            "Absorbed",
+            None,
+            false,
+            None,
+            None,
+            None,
+        )
+        .await
+        .expect("absorbed account");
+    state
+        .store
+        .set_tenant_admin(&tenant, absorbed_id, true)
+        .await
+        .expect("promote absorbed account");
+    let mut tx = state
+        .store
+        .begin_org(&org.ctx(&tenant))
+        .await
+        .expect("organization transaction");
+    state
+        .store
+        .org_member_add(&mut tx, survivor_id, "member")
+        .await
+        .expect("survivor membership");
+    state
+        .store
+        .org_member_add(&mut tx, absorbed_id, "member")
+        .await
+        .expect("absorbed membership");
+    tx.commit().await.expect("commit memberships");
+
+    let response = crate::routes::router(state.clone())
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!(
+                    "/v1/accounts/{}/merge",
+                    survivor.account_id().to_typed_string()
+                ))
+                .header("authorization", format!("Bearer {admin_token}"))
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    serde_json::json!({ "absorbed": absorbed.account_id().to_typed_string() })
+                        .to_string(),
+                ))
+                .expect("merge request"),
+        )
+        .await
+        .expect("router response");
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+
+    let mut tx = state
+        .store
+        .begin_org(&org.ctx(&tenant))
+        .await
+        .expect("organization transaction after refusal");
+    assert_eq!(
+        state
+            .store
+            .org_member_role(&mut tx, survivor_id)
+            .await
+            .expect("survivor membership after refusal")
+            .as_deref(),
+        Some("member")
+    );
+    assert_eq!(
+        state
+            .store
+            .org_member_role(&mut tx, absorbed_id)
+            .await
+            .expect("absorbed membership after refusal")
+            .as_deref(),
+        Some("member")
+    );
+    tx.rollback().await.expect("finish read transaction");
+    assert!(
+        state
+            .store
+            .account_by_id(&tenant, absorbed_id)
+            .await
+            .expect("absorbed account after refusal")
+            .is_some()
+    );
+}
+
+#[tokio::test]
 async fn organization_roles_cannot_read_or_write_tenant_account_tables() {
     use monaca_types::{AgentId, OrgId};
 

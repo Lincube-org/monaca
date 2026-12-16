@@ -41,7 +41,7 @@ use std::time::{Duration, Instant};
 use monaca_crypto::KeyProvider;
 use monaca_types::{OrgCtx, OrgId, TenantId};
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
-use sqlx::{PgPool, Postgres, Transaction};
+use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use tokio::sync::{Mutex, OnceCell};
 
 pub use account_bulk::{
@@ -806,26 +806,38 @@ impl Store {
         &self,
         ctx: &OrgCtx,
     ) -> Result<Transaction<'static, Postgres>, StoreError> {
-        validate_schema_name(&ctx.schema_name)?;
-        validate_role_name(&ctx.role_name)?;
-
         let pool = self.tenant_pool(&ctx.tenant.db_name).await?;
         let mut tx = pool.begin().await?;
+        self.set_org_transaction_context(&mut tx, ctx).await?;
+        Ok(tx)
+    }
+
+    /// Apply an organization role and search path to an existing tenant transaction.
+    ///
+    /// This lets multi-schema operations keep all organization writes on one transaction and
+    /// connection. The previous role is cleared before selecting another organization's role.
+    pub async fn set_org_transaction_context(
+        &self,
+        conn: &mut PgConnection,
+        ctx: &OrgCtx,
+    ) -> Result<(), StoreError> {
+        validate_schema_name(&ctx.schema_name)?;
+        validate_role_name(&ctx.role_name)?;
+        sqlx::query("RESET ROLE").execute(&mut *conn).await?;
 
         sqlx::query(q(format!(
             "SET LOCAL search_path = {}, tenant",
             quote_ident(&ctx.schema_name)
         )))
-        .execute(&mut *tx)
+        .execute(&mut *conn)
         .await?;
 
         if self.config.org_role_enforcement {
             sqlx::query(q(format!("SET LOCAL ROLE {}", quote_ident(&ctx.role_name))))
-                .execute(&mut *tx)
+                .execute(&mut *conn)
                 .await?;
         }
-
-        Ok(tx)
+        Ok(())
     }
 
     /// Open a tenant-level transaction (`search_path = tenant`), for writes to the tenant chain
@@ -836,10 +848,20 @@ impl Store {
     ) -> Result<Transaction<'static, Postgres>, StoreError> {
         let pool = self.tenant_pool(&tenant.db_name).await?;
         let mut tx = pool.begin().await?;
-        sqlx::query("SET LOCAL search_path = tenant")
-            .execute(&mut *tx)
-            .await?;
+        self.set_tenant_transaction_context(&mut tx).await?;
         Ok(tx)
+    }
+
+    /// Restore the least-privilege tenant context after an organization-scoped transaction step.
+    pub async fn set_tenant_transaction_context(
+        &self,
+        conn: &mut PgConnection,
+    ) -> Result<(), StoreError> {
+        sqlx::query("RESET ROLE").execute(&mut *conn).await?;
+        sqlx::query("SET LOCAL search_path = tenant")
+            .execute(&mut *conn)
+            .await?;
+        Ok(())
     }
 
     /// The tenant row for an id.
