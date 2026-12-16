@@ -892,6 +892,41 @@ export interface paths {
         patch: operations["update_org"];
         trace?: never;
     };
+    "/v1/orgs/{org}/agents": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List organization agents */
+        get: operations["list_agents"];
+        put?: never;
+        /** Agents */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description See docs/contracts/m0.md for the body. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/orgs/{org}/groups": {
         parameters: {
             query?: never;
@@ -5279,58 +5314,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/v1/orgs/{org}/agents": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Agents */
-        get: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
-                cookie?: never;
-            };
-            requestBody?: never;
-            responses: {
-                /** @description See docs/contracts/m0.md for the body. */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content?: never;
-                };
-            };
-        };
-        put?: never;
-        /** Agents */
-        post: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
-                cookie?: never;
-            };
-            requestBody?: never;
-            responses: {
-                /** @description See docs/contracts/m0.md for the body. */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content?: never;
-                };
-            };
-        };
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/v1/orgs/{org}/agents/{agent}": {
         parameters: {
             query?: never;
@@ -7214,7 +7197,7 @@ export interface components {
         ClientList: {
             /** @description The applications. */
             items: components["schemas"]["ClientView"][];
-            /** @description Cursor for the next page; always `null` in M0. */
+            /** @description The `cli_…` row id to pass as `cursor` for the next page. */
             next?: string | null;
         };
         /** @description `GET /v1/clients/{client}/secret`. */
@@ -9432,7 +9415,12 @@ export interface operations {
     };
     list_clients: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Page size, default 50, maximum 200. */
+                limit?: number | null;
+                /** @description The `cli_…` id returned by the previous page. */
+                cursor?: string | null;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -10483,6 +10471,32 @@ export interface operations {
             };
             /** @description No such organization. */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    list_agents: {
+        parameters: {
+            query?: {
+                /** @description Page size, default 50, maximum 200. */
+                limit?: number | null;
+                /** @description The `agt_…` id returned by the previous page. */
+                cursor?: string | null;
+            };
+            header?: never;
+            path: {
+                /** @description The organization slug. */
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The agents in this organization. */
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };

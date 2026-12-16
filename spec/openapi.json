@@ -1707,6 +1707,33 @@
         ],
         "summary": "List applications",
         "operationId": "list_clients",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Page size, default 50, maximum 200.",
+            "required": false,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int64"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `cli_…` id returned by the previous page.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "The applications.",
@@ -2974,6 +3001,74 @@
           },
           "404": {
             "description": "No such organization."
+          }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          }
+        ]
+      }
+    },
+    "/v1/orgs/{org}/agents": {
+      "get": {
+        "tags": [
+          "management"
+        ],
+        "summary": "List organization agents",
+        "operationId": "list_agents",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "description": "The organization slug.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Page size, default 50, maximum 200.",
+            "required": false,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int64"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `agt_…` id returned by the previous page.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The agents in this organization."
+          }
+        },
+        "security": [
+          {
+            "adminBearer": []
+          }
+        ]
+      },
+      "post": {
+        "summary": "Agents",
+        "responses": {
+          "200": {
+            "description": "See docs/contracts/m0.md for the body."
           }
         },
         "security": [
@@ -5863,34 +5958,6 @@
         ]
       }
     },
-    "/v1/orgs/{org}/agents": {
-      "get": {
-        "summary": "Agents",
-        "responses": {
-          "200": {
-            "description": "See docs/contracts/m0.md for the body."
-          }
-        },
-        "security": [
-          {
-            "adminBearer": []
-          }
-        ]
-      },
-      "post": {
-        "summary": "Agents",
-        "responses": {
-          "200": {
-            "description": "See docs/contracts/m0.md for the body."
-          }
-        },
-        "security": [
-          {
-            "adminBearer": []
-          }
-        ]
-      }
-    },
     "/v1/orgs/{org}/agents/{agent}": {
       "get": {
         "summary": "One agent with its keys, and the switch that pauses it",
@@ -7055,7 +7122,7 @@
               "string",
               "null"
             ],
-            "description": "Cursor for the next page; always `null` in M0."
+            "description": "The `cli_…` row id to pass as `cursor` for the next page."
           }
         }
       },
