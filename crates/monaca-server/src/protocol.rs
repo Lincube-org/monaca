@@ -2171,17 +2171,31 @@ pub(crate) async fn request_verification_on(
     })))
 }
 
-/// Verify and redeem a code, counting the attempt before comparing so guesses cost.
-///
-/// Every rejection is the same 401 except the brute-force limit, which is a 429: an attacker
-/// learns nothing about whether a live code existed, only that they have exhausted it.
-pub(crate) async fn take_verification_code(
+fn verification_attempt_limit_error(purpose: &str) -> ApiError {
+    if purpose == PURPOSE_PASSWORD_RESET {
+        // An unknown account's reset request also creates an outbox code. Keep the exhausted-code
+        // response indistinguishable from the unknown-account response.
+        ApiError::problem(
+            kinds::INVALID_VERIFICATION_CODE,
+            "the code is incorrect or expired",
+        )
+    } else {
+        ApiError::problem(
+            kinds::TOO_MANY_ATTEMPTS,
+            "too many guesses; request a new code",
+        )
+    }
+}
+
+/// Verify a code and count the attempt before comparing so guesses cost. Consumption is separate
+/// for password reset so account lookup and password-history checks can follow code validation.
+async fn verify_verification_code(
     state: &Arc<AppState>,
     tenant: &TenantRow,
     purpose: &str,
     email: &str,
     code: &str,
-) -> Result<(), ApiError> {
+) -> Result<Uuid, ApiError> {
     let invalid = || {
         ApiError::problem(
             kinds::INVALID_VERIFICATION_CODE,
@@ -2200,10 +2214,7 @@ pub(crate) async fn take_verification_code(
         return Err(invalid());
     }
     if row.attempts >= MAX_VERIFICATION_ATTEMPTS {
-        return Err(ApiError::problem(
-            kinds::TOO_MANY_ATTEMPTS,
-            "too many guesses; request a new code",
-        ));
+        return Err(verification_attempt_limit_error(purpose));
     }
     let Some(attempts) = state
         .store
@@ -2213,22 +2224,39 @@ pub(crate) async fn take_verification_code(
         return Err(invalid());
     };
     if attempts > MAX_VERIFICATION_ATTEMPTS {
-        return Err(ApiError::problem(
-            kinds::TOO_MANY_ATTEMPTS,
-            "too many guesses; request a new code",
-        ));
+        return Err(verification_attempt_limit_error(purpose));
     }
     if !verify_secret(code.trim(), &row.code_hash) {
         return Err(invalid());
     }
-    if !state
-        .store
-        .consume_verification_code(tenant, row.id)
-        .await?
-    {
-        return Err(invalid());
+    Ok(row.id)
+}
+
+async fn consume_verified_code(
+    state: &Arc<AppState>,
+    tenant: &TenantRow,
+    id: Uuid,
+) -> Result<(), ApiError> {
+    if state.store.consume_verification_code(tenant, id).await? {
+        Ok(())
+    } else {
+        Err(ApiError::problem(
+            kinds::INVALID_VERIFICATION_CODE,
+            "the code is incorrect or expired",
+        ))
     }
-    Ok(())
+}
+
+/// Verify and redeem a code, counting the attempt before comparing so guesses cost.
+pub(crate) async fn take_verification_code(
+    state: &Arc<AppState>,
+    tenant: &TenantRow,
+    purpose: &str,
+    email: &str,
+    code: &str,
+) -> Result<(), ApiError> {
+    let id = verify_verification_code(state, tenant, purpose, email, code).await?;
+    consume_verified_code(state, tenant, id).await
 }
 
 /// Validate the optional profile fields a sign-up carries against the tenant's policy.
@@ -2988,24 +3016,34 @@ pub async fn password_reset(
     let email = normalise_email(&body.email)?;
     let local_part = email.split('@').next().unwrap_or(&email);
     check_password(&body.password, &experience, &[local_part])?;
+    let code_id = verify_verification_code(
+        &state,
+        &tenant,
+        PURPOSE_PASSWORD_RESET,
+        &email,
+        &body.code,
+    )
+    .await?;
 
     let Some((account, _)) = state.store.account_by_email(&tenant, &email).await? else {
+        consume_verified_code(&state, &tenant, code_id).await?;
         return Err(ApiError::problem(
             kinds::INVALID_VERIFICATION_CODE,
             "the code is incorrect or expired",
         ));
     };
     if account.state != "active" {
+        consume_verified_code(&state, &tenant, code_id).await?;
         return Err(ApiError::problem(
             kinds::INVALID_VERIFICATION_CODE,
             "the code is incorrect or expired",
         ));
     }
     // Checked before the code is burned, so a reused password does not cost the user a new
-    // emailed code. The lookup discloses nothing: an unknown address and a wrong code answer the
-    // same.
+    // emailed code. Code validation precedes account lookup so unknown addresses and wrong codes
+    // follow the same password-reset attempt path.
     check_password_history(&state, &tenant, account.account_id(), &body.password).await?;
-    take_verification_code(&state, &tenant, PURPOSE_PASSWORD_RESET, &email, &body.code).await?;
+    consume_verified_code(&state, &tenant, code_id).await?;
 
     let phc = hash_password(body.password.clone(), state.argon)
         .await
