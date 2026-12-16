@@ -1173,15 +1173,13 @@ mod tests {
 
     #[test]
     fn csv_export_neutralizes_spreadsheet_formula_prefixes() {
-        let text = export_csv(&[
-            export_row(
-                "=cmd@example.com",
-                "+447700900000",
-                Some("@formula"),
-                Some("-1"),
-                "active",
-            ),
-        ]);
+        let text = export_csv(&[export_row(
+            "=cmd@example.com",
+            "+447700900000",
+            Some("@formula"),
+            Some("-1"),
+            "active",
+        )]);
         assert!(text.contains("'=cmd@example.com"));
         assert!(text.contains("'+447700900000"));
         assert!(text.contains("'@formula"));
