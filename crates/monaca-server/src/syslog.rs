@@ -171,7 +171,9 @@ impl SyslogSink {
                     };
                     let mut framed = line.into_bytes();
                     framed.push(b'\n');
-                    let write = tokio::time::timeout(Duration::from_secs(3), active.write_all(&framed)).await;
+                    let write =
+                        tokio::time::timeout(Duration::from_secs(3), active.write_all(&framed))
+                            .await;
                     if let Err(err) = match write {
                         Ok(result) => result,
                         Err(_) => Err(std::io::Error::new(
