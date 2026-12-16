@@ -1,6 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import { RevocationLog, parseRevocationEvent } from "../src/revocation.ts";
-import { parseSseRecord, streamRevocations, takeRecords } from "../src/revocation-stream.ts";
+import {
+  parseSseRecord,
+  readRevocationStreamOnce,
+  streamRevocations,
+  takeRecords,
+} from "../src/revocation-stream.ts";
 
 /** A clock the tests control, so "now" never depends on how fast the suite ran. */
 function fixedClock(start = Date.UTC(2026, 0, 1, 0, 0, 0)) {
@@ -196,19 +201,17 @@ describe("streamRevocations", () => {
       ]);
     }) as unknown as typeof fetch;
 
-    await streamRevocations({
+    await readRevocationStreamOnce({
       url: "http://x/internal/tenants/demo/revocations",
       secret: "s3cret",
       log,
       fetchImpl,
-      // No abort: the body closes on its own, and a single connection is all this test needs — the
-      // loop would reconnect forever otherwise.
-      signal: AbortSignal.abort(),
     });
 
-    // The signal was already aborted, so nothing ran: the guard is that an aborted stream is a no-op.
-    expect(seen.length).toBe(0);
-    expect(log.size).toBe(0);
+    expect(seen.length).toBe(1);
+    expect(log.cursor).toBe(2);
+    expect(log.isRevoked({ grantId: "grt_a", jti: "j" })).toBe(true);
+    expect(log.isRevoked({ jti: "jti-b" })).toBe(true);
   });
 
   test("resumes with Last-Event-ID carrying the cursor", async () => {
@@ -382,5 +385,36 @@ describe("streamRevocations", () => {
     expect(statuses.filter((status) => status === 200).length).toBeGreaterThanOrEqual(1);
     expect(statuses.filter((status) => status === 503).length).toBeGreaterThanOrEqual(1);
     expect(log.size).toBe(0);
+  });
+
+  test("an idle stream is cancelled and reconnected after the read timeout", async () => {
+    const log = new RevocationLog();
+    let calls = 0;
+    const fetchImpl = (async () => {
+      calls += 1;
+      return new Response(new ReadableStream<Uint8Array>(), {
+        status: 200,
+        headers: { "content-type": "text/event-stream" },
+      });
+    }) as unknown as typeof fetch;
+    const errors: unknown[] = [];
+    const controller = new AbortController();
+    const promise = streamRevocations({
+      url: "http://x/r",
+      secret: "s3cret",
+      log,
+      fetchImpl,
+      signal: controller.signal,
+      retryDelayMs: 1,
+      readIdleTimeoutMs: 10,
+      onReconnect: ({ error }) => {
+        if (error !== undefined) errors.push(error);
+      },
+    });
+    await new Promise((resolve) => setTimeout(resolve, 35));
+    controller.abort();
+    await promise;
+    expect(calls).toBeGreaterThanOrEqual(2);
+    expect(String(errors[0])).toContain("read timed out");
   });
 });

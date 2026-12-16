@@ -91,6 +91,8 @@ export interface RevocationStreamOptions {
   readonly retryDelayMs?: number;
   /** Backoff ceiling, in ms. Defaults to 30 000. */
   readonly maxRetryDelayMs?: number;
+  /** Maximum silence between stream chunks, in ms. Defaults to 60 000. */
+  readonly readIdleTimeoutMs?: number;
   /** Called after a stream ends and before the reconnect, for logging. */
   readonly onReconnect?: (info: { attempt: number; error?: unknown }) => void;
 }
@@ -98,6 +100,7 @@ export interface RevocationStreamOptions {
 /** Longest backoff the reader will wait, so one long outage does not push the retry to hours. */
 const DEFAULT_MAX_RETRY_MS = 30_000;
 const DEFAULT_RETRY_MS = 250;
+const DEFAULT_READ_IDLE_TIMEOUT_MS = 60_000;
 
 /** `true` when this abort reason means "the caller asked us to stop". */
 function isAbort(error: unknown, signal?: AbortSignal): boolean {
@@ -120,6 +123,7 @@ export async function streamRevocations(options: RevocationStreamOptions): Promi
     fetchImpl = fetch,
     retryDelayMs = DEFAULT_RETRY_MS,
     maxRetryDelayMs = DEFAULT_MAX_RETRY_MS,
+    readIdleTimeoutMs = DEFAULT_READ_IDLE_TIMEOUT_MS,
     onReconnect,
   } = options;
 
@@ -129,7 +133,7 @@ export async function streamRevocations(options: RevocationStreamOptions): Promi
   while (!signal?.aborted) {
     let error: unknown;
     try {
-      await readOnce({ url, secret, log, signal, fetchImpl });
+      await readOnce({ url, secret, log, signal, fetchImpl, readIdleTimeoutMs });
       // A clean end without an abort means the server closed the stream; reconnect immediately
       // after the normal delay rather than treating it as a failure.
     } catch (caught) {
@@ -172,8 +176,9 @@ async function readOnce(options: {
   log: RevocationLog;
   signal?: AbortSignal;
   fetchImpl: typeof fetch;
+  readIdleTimeoutMs: number;
 }): Promise<void> {
-  const { url, secret, log, signal, fetchImpl } = options;
+  const { url, secret, log, signal, fetchImpl, readIdleTimeoutMs } = options;
   // `Last-Event-ID` is what an `EventSource` sends on reconnect and what the server prefers over
   // `?since=`; sending the cursor here is the whole difference between "resumed" and "started over".
   const headers: Record<string, string> = {
@@ -193,7 +198,11 @@ async function readOnce(options: {
 
   const decoder = new TextDecoder();
   let buffer = "";
-  for await (const chunk of response.body as unknown as AsyncIterable<Uint8Array>) {
+  const reader = response.body.getReader() as unknown as RevocationReader;
+  while (true) {
+    const result = await readWithTimeout(reader, readIdleTimeoutMs, signal);
+    if (result.done) break;
+    const chunk = result.value;
     buffer += decoder.decode(chunk, { stream: true });
     const { records, rest } = takeRecords(buffer);
     buffer = rest;
@@ -214,6 +223,43 @@ async function readOnce(options: {
   }
 }
 
+type RevocationReadResult =
+  | { readonly done: true; readonly value?: undefined }
+  | { readonly done: false; readonly value: Uint8Array };
+type RevocationReader = {
+  read(): Promise<RevocationReadResult>;
+  cancel(): Promise<void>;
+};
+
+async function readWithTimeout(
+  reader: RevocationReader,
+  timeoutMs: number,
+  signal?: AbortSignal,
+): Promise<RevocationReadResult> {
+  if (signal?.aborted) throw new DOMException("The operation was aborted", "AbortError");
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let onAbort: (() => void) | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      reject(new Error("revocation stream read timed out"));
+      void reader.cancel().catch(() => undefined);
+    }, timeoutMs);
+  });
+  const aborted = new Promise<never>((_, reject) => {
+    onAbort = () => {
+      reject(new DOMException("The operation was aborted", "AbortError"));
+      void reader.cancel().catch(() => undefined);
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+  try {
+    return await Promise.race([reader.read(), timeout, aborted]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+    if (onAbort !== undefined) signal?.removeEventListener("abort", onAbort);
+  }
+}
+
 /** Read exactly one connection's worth of events, for tests and one-shot tooling. */
 export async function readRevocationStreamOnce(
   options: Omit<RevocationStreamOptions, "retryDelayMs" | "maxRetryDelayMs" | "onReconnect">,
@@ -224,6 +270,7 @@ export async function readRevocationStreamOnce(
     log: options.log,
     ...(options.signal === undefined ? {} : { signal: options.signal }),
     fetchImpl: options.fetchImpl ?? fetch,
+    readIdleTimeoutMs: options.readIdleTimeoutMs ?? DEFAULT_READ_IDLE_TIMEOUT_MS,
   });
 }
 
