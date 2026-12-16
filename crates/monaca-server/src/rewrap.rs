@@ -74,6 +74,12 @@ const TENANT_COLUMNS: &[SealedColumn] = &[
         filter: None,
     },
     SealedColumn {
+        table: "tenant.password_history",
+        key: "id",
+        column: "secret_enc",
+        filter: None,
+    },
+    SealedColumn {
         table: "tenant.webhooks",
         key: "id",
         column: "secret_enc",
@@ -151,11 +157,56 @@ const TENANT_COLUMNS: &[SealedColumn] = &[
         column: "secret_enc",
         filter: None,
     },
+    SealedColumn {
+        table: "tenant.email_connector",
+        key: "",
+        column: "secret_enc",
+        filter: None,
+    },
 ];
 
 /// The control-plane DSNs, sealed directly with the platform KEK rather than a tenant DEK.
 const CLUSTER_COLUMNS: &[(&str, &str)] =
     &[("clusters", "admin_dsn_enc"), ("clusters", "app_dsn_enc")];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rewrap_covers_every_sealed_runtime_column() {
+        let covered = |table: &str, column: &str| {
+            TENANT_COLUMNS
+                .iter()
+                .any(|entry| entry.table == table && entry.column == column)
+        };
+        for (table, column) in [
+            ("tenant.signing_keys", "private_enc"),
+            ("tenant.credentials", "secret_enc"),
+            ("tenant.totp_enrollments", "secret_enc"),
+            ("tenant.social_connectors", "client_secret_enc"),
+            ("tenant.sso_connectors", "client_secret_enc"),
+            ("tenant.delivery_connector", "secret_enc"),
+            ("tenant.webhooks", "secret_enc"),
+            ("tenant.sign_in_experience", "captcha_secret_enc"),
+            ("tenant.social_states", "code_verifier_enc"),
+            ("tenant.sso_states", "code_verifier_enc"),
+            ("tenant.saml_sp_keys", "private_enc"),
+            ("tenant.audit_checkpoint_keys", "private_enc"),
+            ("tenant.mcp_servers", "static_headers_enc"),
+            ("tenant.mcp_servers", "oauth_client_secret_enc"),
+            ("tenant.mcp_upstream_tokens", "access_token_enc"),
+            ("tenant.mcp_upstream_tokens", "refresh_token_enc"),
+            ("tenant.mcp_oauth_states", "code_verifier_enc"),
+            ("tenant.ldap_connectors", "bind_password_sealed"),
+            ("tenant.hooks", "secret_enc"),
+            ("tenant.password_history", "secret_enc"),
+            ("tenant.email_connector", "secret_enc"),
+        ] {
+            assert!(covered(table, column), "missing rewrap entry for {table}.{column}");
+        }
+    }
+}
 
 #[derive(Debug, Default)]
 struct Counts {
