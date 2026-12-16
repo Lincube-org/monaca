@@ -27,6 +27,7 @@ mod migrate;
 mod module_migrations;
 mod provision;
 mod repo;
+mod retention;
 mod runtime_state;
 mod scim;
 mod templates;
@@ -70,6 +71,7 @@ pub use repo::{
     SocialStateRow, SsoConnectorRow, SsoStateRow, TrustedDeviceRow, UsageSummaryRow,
     VerificationRow, WebhookDeliveryRow, WebhookRow,
 };
+pub use retention::RETENTION_BATCH;
 pub use runtime_state::InteractionRow;
 pub use workload_trust::{NewWorkloadTrust, WorkloadTrustRow};
 

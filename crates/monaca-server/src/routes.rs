@@ -297,12 +297,8 @@ fn unauthenticated_endpoint(path: &str) -> Option<&'static str> {
                 (Some(_), Some("connectors"), Some(_), Some("callback"), None) => {
                     Some("social_callback")
                 }
-                (Some(_), Some("sso"), Some(_), Some("authorize"), None) => {
-                    Some("sso_authorize")
-                }
-                (Some(_), Some("sso"), Some(_), Some("callback"), None) => {
-                    Some("sso_callback")
-                }
+                (Some(_), Some("sso"), Some(_), Some("authorize"), None) => Some("sso_authorize"),
+                (Some(_), Some("sso"), Some(_), Some("callback"), None) => Some("sso_callback"),
                 (Some(_), Some("sso"), Some(_), Some("acs"), None) => Some("saml_acs"),
                 (Some(_), Some("sso"), Some(_), Some("slo"), None) => Some("saml_slo"),
                 (Some(_), Some("sso"), Some(_), Some("logout"), None) => Some("saml_logout"),

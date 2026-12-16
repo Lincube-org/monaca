@@ -1639,3 +1639,127 @@ async fn r3_01_scim_groups_round_trip_members_and_unbound_key_refusal() {
         "a rejected member must roll back the group creation, got {after_partial}"
     );
 }
+
+/// Retention must remove expired/terminal data while preserving live security and delivery state.
+#[tokio::test]
+async fn retention_preserves_live_codes_pending_mail_and_import_idempotency() {
+    let Some((state, tenant, _, _, _)) = setup_db_env("retention").await else {
+        return;
+    };
+    let pool = state.store.tenant_pool(&tenant.db_name).await.expect("pool");
+    sqlx::raw_sql(
+        "INSERT INTO tenant.verification_codes
+             (id, purpose, identifier, code_hash, expires_at, consumed_at)
+         VALUES
+             (gen_random_uuid(), 'sign_in', 'expired', 'hash', now() - interval '2 hours', NULL),
+             (gen_random_uuid(), 'sign_in', 'consumed', 'hash', now() - interval '2 hours', now()),
+             (gen_random_uuid(), 'sign_in', 'live', 'hash', now() + interval '1 hour', NULL),
+             (gen_random_uuid(), 'sign_in', 'grace', 'hash', now() - interval '10 minutes', NULL);
+         INSERT INTO tenant.rate_limit_counters (bucket_key, window_start, count)
+         VALUES ('old', now() - interval '3 days', 1), ('live', now(), 1);
+         INSERT INTO tenant.revoked_access_tokens (jti, expires_at)
+         VALUES (gen_random_uuid(), now() - interval '2 hours'),
+                (gen_random_uuid(), now() + interval '1 hour');
+         INSERT INTO tenant.outbox
+             (id, topic, payload, created_at, published_at, attempts, next_attempt_at)
+         VALUES
+             (gen_random_uuid(), 'mail.verification', '{\"case\":\"delivered\"}',
+              now() - interval '40 days', now() - interval '40 days', 1, NULL),
+             (gen_random_uuid(), 'mail.verification', '{\"case\":\"exhausted\"}',
+              now() - interval '40 days', NULL, 5, NULL),
+             (gen_random_uuid(), 'mail.verification', '{\"case\":\"pending\"}',
+              now() - interval '40 days', NULL, 0, NULL),
+             (gen_random_uuid(), 'mail.verification', '{\"case\":\"retrying\"}',
+              now() - interval '40 days', NULL, 2, now() + interval '1 hour'),
+             (gen_random_uuid(), 'mail.verification', '{\"case\":\"recently_delivered\"}',
+              now() - interval '40 days', now(), 1, NULL),
+             (gen_random_uuid(), 'mail.verification', '{\"case\":\"expired_code\",\"expires_at\":0}',
+              now() - interval '40 days', NULL, 0, NULL),
+             (gen_random_uuid(), 'mail.verification', '{\"case\":\"malformed_expiry\",\"expires_at\":\"invalid\"}',
+              now() - interval '40 days', NULL, 0, NULL);
+         INSERT INTO tenant.webhooks (id, url, secret_enc)
+         VALUES ('00000000-0000-0000-0000-000000000001', 'https://example.com/hook', ''::bytea);
+         INSERT INTO tenant.webhook_deliveries
+             (id, webhook_id, event, success, attempts, idempotency_key, created_at,
+              dead_lettered_at, replayed_at)
+         VALUES
+             (gen_random_uuid(), '00000000-0000-0000-0000-000000000001', 'test', true,
+              1, 'delivered', now() - interval '40 days', NULL, NULL),
+             (gen_random_uuid(), '00000000-0000-0000-0000-000000000001', 'test', false,
+              3, 'old_dead_letter', now() - interval '40 days', now() - interval '40 days', NULL),
+             (gen_random_uuid(), '00000000-0000-0000-0000-000000000001', 'test', false,
+              3, 'recent_replay', now() - interval '40 days', now() - interval '40 days', now()),
+             (gen_random_uuid(), '00000000-0000-0000-0000-000000000001', 'test', false,
+              3, 'recent_dead_letter', now() - interval '40 days', now(), NULL);
+         INSERT INTO tenant.import_jobs (id, idempotency_key, digest, report, created_at)
+         VALUES (gen_random_uuid(), 'old-import', repeat('a', 64), '{}', now() - interval '400 days');",
+    )
+    .execute(&pool)
+    .await
+    .expect("seed retention cases");
+
+    let removed = state.store.prune_tenant_state(&tenant, 30, 5).await.expect("prune");
+    assert_eq!(removed, 9);
+    let codes: Vec<(String,)> = sqlx::query_as(
+        "SELECT identifier FROM tenant.verification_codes ORDER BY identifier",
+    )
+    .fetch_all(&pool)
+    .await
+    .expect("codes");
+    assert_eq!(codes, vec![("grace".to_owned(),), ("live".to_owned(),)]);
+    let mail: Vec<(String,)> = sqlx::query_as(
+        "SELECT payload->>'case' FROM tenant.outbox ORDER BY payload->>'case'",
+    )
+    .fetch_all(&pool)
+    .await
+    .expect("mail");
+    assert_eq!(mail, vec![
+        ("malformed_expiry".to_owned(),),
+        ("pending".to_owned(),),
+        ("recently_delivered".to_owned(),),
+        ("retrying".to_owned(),),
+    ]);
+    let deliveries: Vec<(String,)> = sqlx::query_as(
+        "SELECT idempotency_key FROM tenant.webhook_deliveries ORDER BY idempotency_key",
+    )
+    .fetch_all(&pool)
+    .await
+    .expect("deliveries");
+    assert_eq!(deliveries, vec![
+        ("recent_dead_letter".to_owned(),), ("recent_replay".to_owned(),),
+    ]);
+    assert!(state.store.import_job_by_key(&tenant, "old-import").await.expect("import").is_some());
+    assert_eq!(state.store.prune_tenant_state(&tenant, 30, 5).await.expect("repeat"), 0);
+}
+
+/// A janitor skips row locks and can be run by two server instances without exceeding its batch.
+#[tokio::test]
+async fn retention_is_bounded_and_skips_locked_rows_across_instances() {
+    let Some((state, tenant, _, _, _)) = setup_db_env("retainbatch").await else {
+        return;
+    };
+    let pool = state.store.tenant_pool(&tenant.db_name).await.expect("pool");
+    sqlx::query(
+        "INSERT INTO tenant.verification_codes
+             (id, purpose, identifier, code_hash, expires_at)
+         SELECT gen_random_uuid(), 'sign_in', i::text, 'hash', now() - interval '2 hours'
+         FROM generate_series(1, 1005) AS i",
+    )
+    .execute(&pool)
+    .await
+    .expect("seed backlog");
+    let mut locked = pool.begin().await.expect("locking transaction");
+    sqlx::query("SELECT id FROM tenant.verification_codes WHERE identifier = '1' FOR UPDATE")
+        .fetch_one(&mut *locked)
+        .await
+        .expect("lock one code");
+    let removed = state.store.prune_tenant_state(&tenant, 30, 5).await.expect("first batch");
+    assert_eq!(removed, monaca_store::RETENTION_BATCH);
+    let (first, second) = tokio::join!(
+        state.store.prune_tenant_state(&tenant, 30, 5),
+        state.store.prune_tenant_state(&tenant, 30, 5),
+    );
+    assert_eq!(first.expect("first instance") + second.expect("second instance"), 4);
+    locked.rollback().await.expect("unlock");
+    assert_eq!(state.store.prune_tenant_state(&tenant, 30, 5).await.expect("last batch"), 1);
+}

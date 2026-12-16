@@ -592,6 +592,11 @@ const TENANT: &[(i64, &str, &str)] = &[
         "restrict org roles to org-scoped tenant writes",
         include_str!("../migrations/tenant_100.sql"),
     ),
+    (
+        101,
+        "bounded retention for expired tenant state",
+        include_str!("../migrations/tenant_101.sql"),
+    ),
 ];
 
 /// The org template (§5.7). Applied to a fresh `org_<oshort>` schema and replayed on every
@@ -870,11 +875,11 @@ mod tests {
     }
 
     #[test]
-    fn tenant_migrations_are_sequential_through_100() {
+    fn tenant_migrations_are_sequential_through_101() {
         for (idx, (version, _, _)) in TENANT.iter().enumerate() {
             assert_eq!(*version, (idx + 1) as i64);
         }
-        assert_eq!(TENANT.last().map(|t| t.0), Some(100));
+        assert_eq!(TENANT.last().map(|t| t.0), Some(101));
         assert!(TENANT[90].2.contains("password_history"));
         assert!(TENANT[90].2.contains("password_must_change"));
         assert!(TENANT[91].2.contains("client_access_rules"));
@@ -884,6 +889,7 @@ mod tests {
         assert!(TENANT[94].2.contains("mcp_oauth_states"));
         assert!(TENANT[98].2.contains("'sms'"));
         assert!(TENANT[99].2.contains("publish_org_revocation"));
+        assert!(TENANT[100].2.contains("webhook_deliveries_retention_idx"));
         // R4-04: acceptance of encrypted assertions is a per-connector column that defaults to off.
         assert!(TENANT[87].2.contains("accept_encrypted_assertions"));
         // P0: the SSO round-trip must have a verifier to send and a nonce to compare.

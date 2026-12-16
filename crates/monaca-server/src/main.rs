@@ -61,6 +61,7 @@ mod phone;
 mod protocol;
 mod rate_limit;
 mod resources;
+mod retention;
 mod revocations;
 mod rewrap;
 mod routes;
@@ -169,6 +170,7 @@ async fn serve(args: cli::ServeArgs) -> anyhow::Result<()> {
         .await
         .map_err(|err| anyhow::anyhow!("custom-domain routing cache: {err}"))?;
     domains::spawn_background(Arc::clone(&state));
+    retention::spawn(Arc::clone(&state));
     let app = routes::router(Arc::clone(&state));
 
     let listener = tokio::net::TcpListener::bind(addr)

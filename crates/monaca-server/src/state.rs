@@ -405,13 +405,7 @@ impl AppState {
         };
         match self
             .ip_limit
-            .hit(
-                &self.store,
-                ip,
-                endpoint,
-                limit,
-                self.now(),
-            )
+            .hit(&self.store, ip, endpoint, limit, self.now())
             .await
         {
             Ok(Some(retry_after)) => {
