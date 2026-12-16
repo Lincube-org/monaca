@@ -148,11 +148,7 @@ impl ChainVerifier {
     /// A full-chain walk starts at genesis and uses [`Self::new`]. A suffix walk must supply the
     /// predecessor's stored digest, otherwise the first row in the suffix would be compared to
     /// genesis even though it belongs after an earlier event.
-    pub const fn with_previous(
-        head: ChainHead,
-        from: i64,
-        previous: Option<[u8; 32]>,
-    ) -> Self {
+    pub const fn with_previous(head: ChainHead, from: i64, previous: Option<[u8; 32]>) -> Self {
         Self {
             head,
             from,

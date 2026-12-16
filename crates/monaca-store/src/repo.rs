@@ -10066,10 +10066,7 @@ impl Store {
         .await?;
         row.map(|(hash,)| {
             hash.try_into().map_err(|bytes: Vec<u8>| {
-                StoreError::Database(format!(
-                    "audit predecessor hash is {} bytes",
-                    bytes.len()
-                ))
+                StoreError::Database(format!("audit predecessor hash is {} bytes", bytes.len()))
             })
         })
         .transpose()
