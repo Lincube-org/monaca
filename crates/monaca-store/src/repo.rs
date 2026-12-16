@@ -1539,8 +1539,8 @@ async fn usage_snapshot(conn: &mut PgConnection) -> Result<UsageSummaryRow, Stor
 
 /// Serialize changes that can reduce the active tenant administrator count.
 ///
-    /// PostgreSQL advisory locks are scoped to one database, which matches the tenant pool's unit of
-    /// isolation. The shared key serializes account suspension and deletion decisions.
+/// PostgreSQL advisory locks are scoped to one database, which matches the tenant pool's unit of
+/// isolation. The shared key serializes account suspension and deletion decisions.
 async fn lock_tenant_admin_changes(conn: &mut PgConnection) -> Result<(), StoreError> {
     sqlx::query("SELECT pg_advisory_xact_lock(1400132181, 84262)")
         .execute(&mut *conn)
@@ -5319,9 +5319,9 @@ impl Store {
              WHERE account_id = $1 AND kind = 'totp'
              RETURNING id",
         )
-            .bind(account_id.uuid())
-            .fetch_optional(&mut *tx)
-            .await?;
+        .bind(account_id.uuid())
+        .fetch_optional(&mut *tx)
+        .await?;
 
         sqlx::query(
             "INSERT INTO tenant.credentials (id, account_id, kind, secret_enc, last_totp_step)

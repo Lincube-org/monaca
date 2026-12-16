@@ -978,9 +978,7 @@ mod tests {
         let err = config
             .validate()
             .expect_err("production must keep the IP gate enabled");
-        assert!(err
-            .to_string()
-            .contains("MONACA_IP_RATE_LIMIT_PER_MINUTE"));
+        assert!(err.to_string().contains("MONACA_IP_RATE_LIMIT_PER_MINUTE"));
     }
 
     #[test]

@@ -3413,10 +3413,7 @@ pub async fn mfa_enroll_verify(
         .consume_totp_step(&tenant, account_id, step, state.now())
         .await?;
     if !consumed {
-        state
-            .store
-            .delete_totp_secret(&tenant, account_id)
-            .await?;
+        state.store.delete_totp_secret(&tenant, account_id).await?;
         return Err(ApiError::internal("could not record the TOTP enrollment"));
     }
     state.drop_totp_enrollment(&tenant, account_id.uuid()).await;

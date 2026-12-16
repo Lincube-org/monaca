@@ -625,26 +625,34 @@ async fn totp_time_step_is_consumed_once_atomically() {
         .await
         .expect("store TOTP credential");
 
-    assert!(state
-        .store
-        .consume_totp_step(&tenant, admin.account_id(), 123, state.now())
-        .await
-        .expect("consume first TOTP step"));
-    assert!(!state
-        .store
-        .consume_totp_step(&tenant, admin.account_id(), 123, state.now())
-        .await
-        .expect("reject replayed TOTP step"));
-    assert!(!state
-        .store
-        .consume_totp_step(&tenant, admin.account_id(), 122, state.now())
-        .await
-        .expect("reject older TOTP step"));
-    assert!(state
-        .store
-        .consume_totp_step(&tenant, admin.account_id(), 124, state.now())
-        .await
-        .expect("accept next TOTP step"));
+    assert!(
+        state
+            .store
+            .consume_totp_step(&tenant, admin.account_id(), 123, state.now())
+            .await
+            .expect("consume first TOTP step")
+    );
+    assert!(
+        !state
+            .store
+            .consume_totp_step(&tenant, admin.account_id(), 123, state.now())
+            .await
+            .expect("reject replayed TOTP step")
+    );
+    assert!(
+        !state
+            .store
+            .consume_totp_step(&tenant, admin.account_id(), 122, state.now())
+            .await
+            .expect("reject older TOTP step")
+    );
+    assert!(
+        state
+            .store
+            .consume_totp_step(&tenant, admin.account_id(), 124, state.now())
+            .await
+            .expect("accept next TOTP step")
+    );
 }
 
 #[tokio::test]

@@ -71,9 +71,8 @@ pub fn matching_step(secret: &[u8], code: &str, at: OffsetDateTime) -> Option<i6
         let candidate_step = step + delta;
         let candidate = truncated_code(secret, candidate_step);
         if bool::from(candidate.as_bytes().ct_eq(code.as_bytes())) {
-            matched_step = Some(matched_step.map_or(candidate_step, |previous| {
-                previous.max(candidate_step)
-            }));
+            matched_step =
+                Some(matched_step.map_or(candidate_step, |previous| previous.max(candidate_step)));
         }
     }
     matched_step
@@ -146,8 +145,14 @@ mod tests {
         let current = code_at(&secret, moment);
 
         assert_eq!(matching_step(&secret, &current, moment), Some(3));
-        assert_eq!(matching_step(&secret, &current, at(4 * PERIOD_SECS)), Some(3));
-        assert_eq!(matching_step(&secret, &current, at(2 * PERIOD_SECS)), Some(3));
+        assert_eq!(
+            matching_step(&secret, &current, at(4 * PERIOD_SECS)),
+            Some(3)
+        );
+        assert_eq!(
+            matching_step(&secret, &current, at(2 * PERIOD_SECS)),
+            Some(3)
+        );
         assert_eq!(matching_step(&secret, "not-a-code", moment), None);
     }
 
