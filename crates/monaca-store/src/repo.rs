@@ -212,7 +212,7 @@ pub struct RevocationRow {
 pub enum CibaPoll {
     /// No such id, or a different client tried to redeem it.
     NotFound,
-    /// The human has not decided yet.
+    /// The request is still pending.
     Pending,
     /// Polling faster than the advertised interval.
     SlowDown,
@@ -7071,6 +7071,35 @@ impl Store {
         .await?)
     }
 
+    /// Create a pending CIBA decoy for an unmatched login hint.
+    ///
+    /// The row is deliberately separate from `ciba_requests`: it follows the poll timing and expiry
+    /// behavior but can never appear in an account's approval list or mint a token.
+    pub async fn create_ciba_decoy_request(
+        &self,
+        tenant: &TenantRow,
+        auth_req_id_hash: &str,
+        client_id: Uuid,
+        interval_secs: i32,
+        expires_at: OffsetDateTime,
+    ) -> Result<Uuid, StoreError> {
+        let pool = self.tenant_pool(&tenant.db_name).await?;
+        let id = Uuid::now_v7();
+        sqlx::query(
+            "INSERT INTO tenant.ciba_decoy_requests
+               (id, auth_req_id_hash, client_id, interval_secs, expires_at)
+             VALUES ($1,$2,$3,$4,$5)",
+        )
+        .bind(id)
+        .bind(auth_req_id_hash)
+        .bind(client_id)
+        .bind(interval_secs)
+        .bind(expires_at)
+        .execute(&pool)
+        .await?;
+        Ok(id)
+    }
+
     /// What is waiting for this account's decision, newest first.
     ///
     /// Only `pending` rows: an approval the account already acted on is not a decision it can make
@@ -7155,8 +7184,42 @@ impl Store {
         .fetch_optional(&mut *tx)
         .await?;
         let Some(row) = row else {
-            tx.rollback().await?;
-            return Ok(CibaPoll::NotFound);
+            let decoy: Option<(Uuid, Uuid, i32, Option<OffsetDateTime>, OffsetDateTime)> =
+                sqlx::query_as(
+                    "SELECT id, client_id, interval_secs, last_polled_at, expires_at
+                     FROM tenant.ciba_decoy_requests WHERE auth_req_id_hash = $1 FOR UPDATE",
+                )
+                .bind(auth_req_id_hash)
+                .fetch_optional(&mut *tx)
+                .await?;
+            let Some((id, decoy_client_id, interval_secs, last_polled_at, expires_at)) = decoy
+            else {
+                tx.rollback().await?;
+                return Ok(CibaPoll::NotFound);
+            };
+            if decoy_client_id != client_id {
+                tx.rollback().await?;
+                return Ok(CibaPoll::NotFound);
+            }
+            if expires_at <= now {
+                tx.rollback().await?;
+                return Ok(CibaPoll::Expired);
+            }
+            if last_polled_at
+                .is_some_and(|last| last + Duration::seconds(interval_secs as i64) > now)
+            {
+                tx.rollback().await?;
+                return Ok(CibaPoll::SlowDown);
+            }
+            sqlx::query(
+                "UPDATE tenant.ciba_decoy_requests SET last_polled_at = $2 WHERE id = $1",
+            )
+            .bind(id)
+            .bind(now)
+            .execute(&mut *tx)
+            .await?;
+            tx.commit().await?;
+            return Ok(CibaPoll::Pending);
         };
         if row.client_id != client_id {
             tx.rollback().await?;

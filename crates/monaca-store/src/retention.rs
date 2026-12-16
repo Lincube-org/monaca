@@ -23,6 +23,7 @@ const EXPIRING_TABLES: &[&str] = &[
     "saml_logout_requests",
     "device_authorizations",
     "ciba_requests",
+    "ciba_decoy_requests",
     "mcp_oauth_states",
     "revoked_access_tokens",
     "revocation_log",

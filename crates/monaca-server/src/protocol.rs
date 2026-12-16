@@ -6351,7 +6351,9 @@ async fn ciba_grant(
         .await?
     {
         monaca_store::CibaPoll::Approved(row) => row,
-        monaca_store::CibaPoll::Pending => return Err(ciba_poll_error("pending")),
+        monaca_store::CibaPoll::Pending => {
+            return Err(ciba_poll_error("pending"));
+        }
         monaca_store::CibaPoll::SlowDown => return Err(ciba_poll_error("slow_down")),
         monaca_store::CibaPoll::Denied => return Err(ciba_poll_error("denied")),
         monaca_store::CibaPoll::Expired => return Err(ciba_poll_error("expired")),

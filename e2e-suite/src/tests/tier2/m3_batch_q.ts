@@ -1528,7 +1528,7 @@ export const tests: TestCase[] = [
   },
   {
     id: "T2-F24-06",
-    name: "F24 Unknown login_hint rejected at bc-authorize",
+    name: "F24 Unknown login_hint receives a pending decoy and expires normally",
     featureId: "F24",
     reqId: "R6-02",
     milestone: "M3",
@@ -1547,10 +1547,27 @@ export const tests: TestCase[] = [
             login_hint: `nobody-${crypto.randomUUID()}@e2e.invalid`,
             scope: "openid tools:read",
             binding_message: "Unknown user",
+            requested_expiry: "3",
           },
           { useJar: false, headers: { authorization: basic } },
         );
-        assertRejectedStatus(ctx, bcRes, [400, 404], "unknown login_hint on bc-authorize");
+        ctx.assert.equal(bcRes.status, 200, `unknown hint should get a decoy response: ${bcRes.text}`);
+        const authReqId = String(asRecord(bcRes.json).auth_req_id ?? "");
+        ctx.assert.ok(authReqId.length > 0, "expected decoy auth_req_id");
+
+        const pending = await ctx.http.postForm(
+          `/t/${ctx.tenant}/oauth2/token`,
+          { grant_type: "urn:openid:params:grant-type:ciba", auth_req_id: authReqId },
+          { useJar: false, headers: { authorization: basic } },
+        );
+        ctx.assert.tokenError(pending, 400, "authorization_pending");
+        await new Promise((resolve) => setTimeout(resolve, 3_100));
+        const expired = await ctx.http.postForm(
+          `/t/${ctx.tenant}/oauth2/token`,
+          { grant_type: "urn:openid:params:grant-type:ciba", auth_req_id: authReqId },
+          { useJar: false, headers: { authorization: basic } },
+        );
+        ctx.assert.tokenError(expired, 400, "expired_token");
       } finally {
         await deleteTempClient(ctx, adminToken, client);
       }

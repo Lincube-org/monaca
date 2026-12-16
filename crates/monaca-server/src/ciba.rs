@@ -8,18 +8,19 @@
 //!
 //! Three properties carry the security, and each is enforced rather than described:
 //!
-//! 1. **The request is bound to one account at creation.** `ciba_requests.account_id` comes from
-//!    `login_hint`; the approval handler matches the signed-in account against it. Without that
-//!    binding, whoever learns an `auth_req_id` could approve, and "human in the loop" would mean
-//!    "any human who saw the string".
+//! 1. **A real request is bound to one account at creation.** `ciba_requests.account_id` comes from
+//!    `login_hint`; the approval handler matches the signed-in account against it. Unknown hints
+//!    receive separate decoy requests with no account. Without the real-request binding, whoever
+//!    learns an `auth_req_id` could approve, and "human in the loop" would mean "any human who saw
+//!    the string".
 //! 2. **One approval mints one token.** The row moves `approved -> consumed` inside the polling
 //!    transaction, so a replayed `auth_req_id` finds `consumed`, not `approved`.
 //! 3. **Polling costs something.** A `pending` request that is polled faster than the advertised
 //!    interval answers `slow_down`, so an agent cannot turn the endpoint into a busy-loop.
 //!
 //! What this module deliberately does *not* do is decide the request was approved on the agent's
-//! word. `bc-authorize` only ever creates a `pending` row; the status changes solely through
-//! [`decide`], which requires a session cookie.
+//! word. `bc-authorize` only ever creates a pending request; a real request's status changes solely
+//! through [`decide`], which requires a session cookie.
 
 use std::sync::Arc;
 
@@ -139,6 +140,11 @@ pub async fn backchannel_authorize(
             "this client is not registered for the CIBA grant",
         ));
     }
+    // `bc-authorize` is a token grant surface. Apply the tenant and client token buckets as well
+    // as the per-IP gate so an authenticated integration cannot grow unlimited decoy requests.
+    state
+        .enforce_rate_limit(&tenant, "token", Some(client.client_id.as_str()))
+        .await?;
 
     // The hint names the human. Without it the request has no named approver, which is the one thing
     // that keeps the approval meaningful, so it is required rather than defaulted to "anyone".
@@ -236,21 +242,39 @@ pub async fn backchannel_authorize(
     }
 
     let now = state.now();
-    let row = state
-        .store
-        .create_ciba_request(
-            &tenant,
-            Uuid::now_v7(),
-            &hash_secret(&auth_req_id),
-            client.id,
-            account.id,
-            &requested,
-            &binding_message,
-            &authorization_details,
-            CIBA_POLL_INTERVAL_SECS,
-            now + Duration::seconds(ttl),
-        )
-        .await?;
+    let hint_matched = account.is_some();
+    let request_id = match account.as_ref() {
+        Some(account) => {
+            state
+                .store
+                .create_ciba_request(
+                    &tenant,
+                    Uuid::now_v7(),
+                    &hash_secret(&auth_req_id),
+                    client.id,
+                    account.id,
+                    &requested,
+                    &binding_message,
+                    &authorization_details,
+                    CIBA_POLL_INTERVAL_SECS,
+                    now + Duration::seconds(ttl),
+                )
+                .await?
+                .id
+        }
+        None => {
+            state
+                .store
+                .create_ciba_decoy_request(
+                    &tenant,
+                    &hash_secret(&auth_req_id),
+                    client.id,
+                    CIBA_POLL_INTERVAL_SECS,
+                    now + Duration::seconds(ttl),
+                )
+                .await?
+        }
+    };
 
     let event = AuditEvent {
         id: EventId::new(),
@@ -261,18 +285,30 @@ pub async fn backchannel_authorize(
             id: client.client_id.clone(),
         }],
         subject: AuditSubject {
-            subject_type: AuditActorType::Account,
-            id: Some(AccountId::from_uuid(account.id).to_typed_string()),
+            subject_type: if hint_matched {
+                AuditActorType::Account
+            } else {
+                AuditActorType::Tenant
+            },
+            id: Some(
+                account
+                    .as_ref()
+                    .map(|row| AccountId::from_uuid(row.id).to_typed_string())
+                    .unwrap_or_else(|| tenant.tenant_id().to_typed_string()),
+            ),
         },
-        decision: AuditDecision::Allow,
+        decision: if hint_matched {
+            AuditDecision::Allow
+        } else {
+            AuditDecision::Info
+        },
         grant_id: None,
         jti: None,
         payload: json!({
-            // The id, not the secret: the hash is the only thing that could leak here, and it is
-            // useless without the plaintext the agent holds.
-            "request_id": row.id.to_string(),
+            "request_id": request_id.to_string(),
             "scope": requested,
             "binding_message": binding_message,
+            "hint_matched": hint_matched,
         }),
     };
     if let Err(err) = state.audit_tenant(&tenant, &event).await {
@@ -289,33 +325,27 @@ pub async fn backchannel_authorize(
 
 /// Turn a `login_hint` into the account row that must approve.
 ///
-/// Accepted: an email address, or a typed `acc_…` id. An unknown hint is a plain `404` — the endpoint
-/// does not say whether an address exists in this tenant, because that would turn `bc-authorize` into
-/// an account enumerator, and the caller is an authenticated client that can already ask the
-/// management API.
+/// Accepted: an email address, or a typed `acc_…` id. Unknown and malformed hints become a
+/// not-found result for the caller, which the CIBA endpoint replaces with an indistinguishable
+/// pending decoy.
 async fn resolve_hint(
     state: &Arc<AppState>,
     tenant: &monaca_store::TenantRow,
     hint: &str,
-) -> Result<monaca_store::AccountRow, ApiError> {
+) -> Result<Option<monaca_store::AccountRow>, ApiError> {
     if hint.starts_with("acc_") {
-        let id = AccountId::parse(hint).map_err(|_| {
-            ApiError::problem(kinds::INVALID_REQUEST, "login_hint is not an account id")
-        })?;
-        return state
-            .store
-            .account_by_id(tenant, id)
-            .await?
-            .ok_or_else(|| ApiError::problem(kinds::INVALID_REQUEST, "unknown login_hint"));
+        let Ok(id) = AccountId::parse(hint) else {
+            return Ok(None);
+        };
+        return state.store.account_by_id(tenant, id).await.map_err(Into::into);
     }
     // `account_by_email` returns the row plus the password hash; only the row is needed here, and
     // the hash must not travel further than this line.
-    state
+    Ok(state
         .store
         .account_by_email(tenant, hint)
         .await?
-        .map(|(account, _hash)| account)
-        .ok_or_else(|| ApiError::problem(kinds::INVALID_REQUEST, "unknown login_hint"))
+        .map(|(account, _hash)| account))
 }
 
 /// One pending approval, as the account centre lists it.
