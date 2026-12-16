@@ -502,6 +502,31 @@ pub async fn update_client(
         None => None,
     };
 
+    // Validate and normalize the credential-bearing client fields before opening the storage
+    // transaction. They must be passed to `update_client` in this same transaction, otherwise a
+    // PATCH that only changes `jwks` or `backchannel_logout_uri` would silently report success
+    // while dropping the requested change.
+    if let Some(raw) = body.backchannel_logout_uri.as_deref() {
+        let normalized = normalise_backchannel_uri(raw)?;
+        if state.config.production
+            && normalized
+                .as_deref()
+                .is_some_and(|url| !crate::outbound::is_https(url))
+        {
+            return Err(ApiError::problem(
+                kinds::INVALID_REQUEST,
+                "backchannel_logout_uri must use https in production",
+            ));
+        }
+        backchannel_update = Some(normalized);
+    }
+
+    // R1-07: a registered key set is what makes `private_key_jwt` — and a signed request object
+    // at the authorize endpoint — possible for this client.
+    if let Some(raw) = body.jwks.as_ref() {
+        jwks_update = Some(normalise_client_jwks(raw)?);
+    }
+
     // The row, its redirect URIs and this event share one transaction; the TLS pin, the
     // back-channel URI and the key set are written around it by their own setters.
     let event = AuditEvent {
@@ -540,30 +565,6 @@ pub async fn update_client(
         return Err(ApiError::not_found("client"));
     }
     state.invalidate_cors_origins(&tenant).await;
-
-    // R1-04: absent leaves the endpoint alone, an empty string removes it. "Absent" and "empty"
-    // must not mean the same thing here, or a PATCH that renames an application would silently
-    // stop its back-channel logout.
-    if let Some(raw) = body.backchannel_logout_uri.as_deref() {
-        let normalized = normalise_backchannel_uri(raw)?;
-        if state.config.production
-            && normalized
-                .as_deref()
-                .is_some_and(|url| !crate::outbound::is_https(url))
-        {
-            return Err(ApiError::problem(
-                kinds::INVALID_REQUEST,
-                "backchannel_logout_uri must use https in production",
-            ));
-        }
-        backchannel_update = Some(normalized);
-    }
-
-    // R1-07: a registered key set is what makes `private_key_jwt` — and a signed request object
-    // at the authorize endpoint — possible for this client.
-    if let Some(raw) = body.jwks.as_ref() {
-        jwks_update = Some(normalise_client_jwks(raw)?);
-    }
     state.audit_after_commit(&tenant, &event).await;
 
     let updated = load_client(&state, &tenant, &client).await?;
