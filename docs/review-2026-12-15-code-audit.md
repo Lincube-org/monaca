@@ -121,7 +121,7 @@
 - **P2-18 每次 `tenant_pool()` 都先做两次控制库查询 + KEK 解封，再查缓存**【已修复于当前主线】— 租户池现在先按 `db_name` 查询本地缓存，只有未命中时才查询集群、解封 app DSN 并建立连接；热租户请求不再占用控制池连接或执行 KEK 操作。
 - **P2-19 `GET /v1/me` 对租户内每个组织开一个事务**【复核】— `repo.rs:5669-5691` `account_orgs`；`delete_account`（`:4580-4632`）、`org_for_account`、`find_own_grant` 同形。
 - **P2-20 无 `X-Monaca-Tenant` 头的 API key 请求扫描所有租户**【已修复并经 CI/E2E 验证】— 单租户部署仍允许省略租户头，多租户部署在任何租户数据库查询前直接要求 `X-Monaca-Tenant`，避免未认证请求触发跨租户扫描；`/v1` 外围同时有认证前 per-IP 限流。
-- **P2-21 其他 N+1 / 无界读取**【抽查，部分已修复于当前主线】— 账号角色、客户端 URI metadata、Agent key 及 SCIM User externalId 改为页面级批量读取，SCIM Users/Groups 通过数据库 `LIMIT/OFFSET` 分页；客户端与 Agent 管理列表现在使用主键 keyset cursor，默认每页 50 条、最多 200 条，关联客户端 URI 与 Agent key 只为当前页批量读取。KEK rewrap 现在按主键 cursor 每批最多 256 行读取和更新；审计列表每次 `count(*)`；账户导出三份内存副本（`account_bulk.rs:936-1027`）；每次外连新建 `reqwest::Client`（`outbound.rs:128-137`）；大小写敏感租户的用户名登录走顺序扫描（`repo.rs:3322-3338`，仅 `lower(value)` 索引）。导入报告的永久无界增长已改为 90 天分批清理。
+- **P2-21 其他 N+1 / 无界读取**【部分已修复于当前主线】— 账号角色、客户端 URI metadata、Agent key 及 SCIM User externalId 改为页面级批量读取，SCIM Users/Groups 通过数据库 `LIMIT/OFFSET` 分页；客户端与 Agent 管理列表使用主键 keyset cursor，默认每页 50 条、最多 200 条，关联客户端 URI 与 Agent key 只为当前页批量读取；KEK rewrap 按主键 cursor 每批最多 256 行读取和更新；CIBA approvals 按当前页批量读取 client rows。仍待处理的是审计列表每次 `count(*)`、账户导出三份内存副本（`account_bulk.rs:936-1027`）、每次外连新建 `reqwest::Client`（`outbound.rs:128-137`）和大小写敏感租户的用户名登录顺序扫描（`repo.rs:3322-3338`，仅 `lower(value)` 索引）。导入报告的永久无界增长已改为 90 天分批清理。
 
 ---
 
@@ -196,4 +196,4 @@ Rust 数据库回归测试覆盖最后管理员停用、删除及两个并发停
 
 当前源码复核确认以下审计项已经由后续主线实现关闭：P2-1 的客户端事务边界、P2-3 的 device/CIBA 发牌权限复核、P2-4 的 refresh 组织成员与 scope 复核、P2-12 的生产 HTTPS 外连、P2-14 的最后管理员保护、P2-15 的限流指标标签、P2-17 的 Syslog TCP 写超时，以及客户端 PATCH 的 JWKS/back-channel logout 持久化。
 
-仍需单独排期的项目包括 P2-21 中全表 rewrap/export 和 N+1，以及 P3 中的运维和前端细节。导入报告保留期限、MCP transport 方法与根路径、密码登录、密码重置和 CIBA hint 枚举、BFF SSE 读取超时、客户端/Agent 列表分页、BFF 生产登录 cookie 和静态响应安全头已在当前主线处理。
+仍需单独排期的项目包括 P2-21 中审计 count/export、账户导出内存副本、外连 client 复用和大小写敏感用户名索引，以及 P3 中的运维和前端细节。导入报告保留期限、MCP transport 方法与根路径、密码登录、密码重置和 CIBA hint 枚举、BFF SSE 读取超时、客户端/Agent 列表分页、CIBA approvals 批量读取、BFF 生产登录 cookie、Node JWKS 轮换刷新、静态响应安全头和 module pool lease 已在当前主线处理。
