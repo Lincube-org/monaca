@@ -357,9 +357,14 @@ async fn rewrap_column(
              ORDER BY {order_key} LIMIT {limit_placeholder}",
             column = column.column,
             table = column.table,
-            order_key = if column.key.is_empty() { "1" } else { column.key },
+            order_key = if column.key.is_empty() {
+                "1"
+            } else {
+                column.key
+            },
         );
-        let mut query = sqlx::query_as::<_, (Option<String>, Option<Vec<u8>>)>(AssertSqlSafe(select));
+        let mut query =
+            sqlx::query_as::<_, (Option<String>, Option<Vec<u8>>)>(AssertSqlSafe(select));
         if has_cursor {
             query = query.bind(cursor.as_deref());
         }
