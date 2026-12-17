@@ -79,6 +79,8 @@ function respond(request: Request, path: string, cacheControl: string): Response
     "content-type": CONTENT_TYPES[extname(path).toLowerCase()] ?? "application/octet-stream",
     "content-length": String(size),
     "cache-control": cacheControl,
+    "x-content-type-options": "nosniff",
+    "referrer-policy": "strict-origin-when-cross-origin",
   };
   return new Response(request.method === "HEAD" ? null : Bun.file(path), { headers });
 }
