@@ -373,15 +373,16 @@ pub async fn list_approvals(
         .store
         .pending_ciba_requests(&tenant, account.id, state.now())
         .await?;
+    let client_ids: Vec<Uuid> = rows.iter().map(|row| row.client_id).collect();
+    let clients = state.store.clients_by_ids(&tenant, &client_ids).await?;
 
     let mut items = Vec::with_capacity(rows.len());
     for row in &rows {
         // The client's display name is what the human recognises ("Monaca Agent"), so the list
         // carries it; the numeric row id stays out of the wire shape.
-        let client = state.store.client_by_id(&tenant, row.client_id).await?;
         items.push(approval_json(
             row,
-            client.as_ref().map(|c| c.client_id.as_str()),
+            clients.get(&row.client_id).map(|client| client.client_id.as_str()),
         ));
     }
     Ok(Json(json!({ "items": items, "next": null })))

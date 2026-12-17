@@ -6559,6 +6559,28 @@ impl Store {
         .await?)
     }
 
+    /// Load the protocol clients for an approval page in one bounded query.
+    pub async fn clients_by_ids(
+        &self,
+        tenant: &TenantRow,
+        ids: &[Uuid],
+    ) -> Result<HashMap<Uuid, ClientRow>, StoreError> {
+        if ids.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let pool = self.tenant_pool(&tenant.db_name).await?;
+        let rows = sqlx::query_as::<_, ClientRow>(
+            "SELECT id, client_id, name, kind, secret_hash, token_auth_method, jwks, custom_css,
+                    tls_client_cert_sha256,
+                    cors_allowed_origins, scopes, grant_types, is_third_party, created_at
+             FROM tenant.clients WHERE id = ANY($1::uuid[])",
+        )
+        .bind(ids)
+        .fetch_all(&pool)
+        .await?;
+        Ok(rows.into_iter().map(|row| (row.id, row)).collect())
+    }
+
     /// The redirect URIs registered for a client row.
     pub async fn client_redirect_uris(
         &self,
