@@ -97,7 +97,7 @@
 
 ### 安全
 - **P2-1 `insert_client_tx` 忽略调用方的 `tx`，自开事务并提交**【复核】— `repo.rs:6483-6553`：`let pool = ...; let mut tx = pool.begin().await?;` 遮蔽了参数 `tx`，`:6549` 自行 `commit`。`insert_client_audited`（`:6559-6598`）的外层事务只承载审计事件。审计写入失败时客户端已提交且无审计记录；每次创建占用两个租户池连接（默认池大小 5）。`docs/security-review-2026-12-08.md` P1-8 把「client create」列为已改为单事务，与代码不符。
-- **P2-2 KEK 轮换后 rewrap 未覆盖的密封列将永久不可读**【复核，已修复于当前主线】— `TENANT_COLUMNS` 已覆盖 tenant DEK 封装的 SAML/checkpoint 私钥、MCP token 与 OAuth state、MCP upstream 凭据、LDAP bind 密码、hook、delivery connector、social/SSO state、password history 与既有密封列。新增清单覆盖测试，要求所有运行时密封列对应 rewrap 条目。
+- **P2-2 KEK 轮换后 rewrap 未覆盖的密封列将永久不可读**【复核，已修复于当前主线】— `TENANT_COLUMNS` 已覆盖 tenant DEK 封装的 SAML/checkpoint 私钥、MCP token 与 OAuth state、MCP upstream 凭据、LDAP bind 密码、hook、delivery connector、social/SSO state 与既有密封列。MFA 恢复码也已加密并加入 rewrap 清单。`password_history.secret_enc` 实际存储 Argon2 PHC 哈希而非密文，已从重封装清单排除。新增清单覆盖测试和 KEK rotation acceptance。
 - **P2-3 Device 与 CIBA 两条发牌路径跳过 `client_allows_account` / `check_scope_grants`**【复核】— 这两个函数只在 `protocol.rs:416,508,1156,1402,3887,3904,5007` 被调用，`device.rs`、`ciba.rs` 没有。被应用允许列表排除或缺少角色范围的用户，批准 device/CIBA 后仍拿到请求的 scope。
 - **P2-4 Refresh 不再复核组织成员资格与角色范围**【抽查】— `protocol.rs:5005-5045` 只重算 allowlist 与 `monaca:admin`。被移出组织或被收回角色的账号可持续轮换带原 `org`/`scope` 的 token 直到 refresh TTL。
 - **P2-5 未认证请求驱动、永不清理的表增长**【复核，已修复于当前主线】— 服务启动后定期清理认证临时状态、SAML/OAuth 重放键、过期吊销记录与两天前的限流计数。每表每次最多 1000 行，逐表事务使用 `SKIP LOCKED` 和 statement/lock timeout。凭证与重放记录在到期后额外保留一小时。完成、耗尽或已过期的 outbox 消息与 webhook 投递记录默认保留 30 天，可通过 `MONACA_DELIVERY_RETENTION_DAYS` 调整；近期投递、重放和新死信会延长保留期。导入报告现在保留 90 天，报告过期后导入器仍通过已存在的账号行保持重放幂等。密码重置现已提取 `ClientIp` 并受 interaction 限流保护。

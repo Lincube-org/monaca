@@ -80,12 +80,6 @@ const TENANT_COLUMNS: &[SealedColumn] = &[
         filter: None,
     },
     SealedColumn {
-        table: "tenant.password_history",
-        key: "id",
-        column: "secret_enc",
-        filter: None,
-    },
-    SealedColumn {
         table: "tenant.webhooks",
         key: "id",
         column: "secret_enc",
@@ -201,7 +195,6 @@ mod tests {
             ("tenant.mcp_oauth_states", "code_verifier_enc"),
             ("tenant.ldap_connectors", "bind_password_sealed"),
             ("tenant.hooks", "secret_enc"),
-            ("tenant.password_history", "secret_enc"),
             ("tenant.delivery_connector", "secret_enc"),
         ] {
             assert!(
