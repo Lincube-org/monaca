@@ -54,6 +54,11 @@ interface OrgEntry {
   readonly expiresAt: number;
 }
 
+interface PoolEntry {
+  readonly pool: SQL;
+  users: number;
+}
+
 const DATABASE_PATTERN = /^mt_[a-z0-9]{4,10}$/;
 const SCHEMA_PATTERN = /^org_[a-z0-9]{4,10}$/;
 const IDENTIFIER_PATTERN = /^[a-z0-9_]+$/;
@@ -97,28 +102,30 @@ export function createModuleDb(options: ModuleDbOptions): ModuleDbHandle {
 
   const tenants = new Map<string, TenantEntry>();
   const orgs = new Map<string, OrgEntry>();
-  const pools = new Map<string, SQL>();
+  const pools = new Map<string, PoolEntry>();
 
-  function tenantPool(dbName: string): SQL {
+  function tenantPool(dbName: string): { pool: SQL; release: () => void } {
     const existing = pools.get(dbName);
     if (existing !== undefined) {
       // Re-insert so the oldest key is the least recently used one.
       pools.delete(dbName);
       pools.set(dbName, existing);
-      return existing;
+      existing.users += 1;
+      return { pool: existing.pool, release: () => { existing.users -= 1; } };
     }
 
     const pool = poolForUrl(options.template.replace("{database}", dbName));
-    pools.set(dbName, pool);
+    const entry: PoolEntry = { pool, users: 1 };
+    pools.set(dbName, entry);
     if (pools.size > options.poolCache) {
-      const oldest = pools.keys().next().value;
+      const oldest = [...pools.entries()].find(([name, candidate]) => name !== dbName && candidate.users === 0);
       if (oldest !== undefined) {
-        const evicted = pools.get(oldest);
-        pools.delete(oldest);
-        if (evicted !== undefined) void evicted.close().catch(() => undefined);
+        const [name, evicted] = oldest;
+        pools.delete(name);
+        void evicted.pool.close().catch(() => undefined);
       }
     }
-    return pool;
+    return { pool, release: () => { entry.users -= 1; } };
   }
 
   async function tenantFor(tenantId: string): Promise<TenantEntry> {
@@ -154,10 +161,16 @@ export function createModuleDb(options: ModuleDbOptions): ModuleDbHandle {
     const cached = orgs.get(key);
     if (cached !== undefined && cached.expiresAt > at) return cached;
 
-    const rows = await tenantPool(tenant.dbName).unsafe<{ schema_name: string; state: string }[]>(
-      "SELECT schema_name, state FROM tenant.organizations WHERE id = $1::uuid",
-      [uuid],
-    );
+    const lease = tenantPool(tenant.dbName);
+    let rows: { schema_name: string; state: string }[];
+    try {
+      rows = await lease.pool.unsafe<{ schema_name: string; state: string }[]>(
+        "SELECT schema_name, state FROM tenant.organizations WHERE id = $1::uuid",
+        [uuid],
+      );
+    } finally {
+      lease.release();
+    }
     const row = rows[0];
     if (row === undefined) {
       throw new ModuleDbError("MODULE_DB_SCOPE_NOT_FOUND", `unknown organization ${orgId}`);
@@ -181,12 +194,14 @@ export function createModuleDb(options: ModuleDbOptions): ModuleDbHandle {
       const tenant = await tenantFor(request.scope.tenantId);
       const schema =
         request.scope.kind === "tenant" ? "tenant" : (await orgFor(tenant, request.scope.orgId)).schema;
-      const pool = tenantPool(tenant.dbName);
-      const table = quoteIdent(request.table);
-      const columns = (request.columns ?? []).map(quoteIdent);
-      const filters = Object.entries(request.filters ?? {});
-      const values = Object.entries(request.values ?? {});
-      return pool.begin(async (tx) => {
+      const lease = tenantPool(tenant.dbName);
+      const pool = lease.pool;
+      try {
+        const table = quoteIdent(request.table);
+        const columns = (request.columns ?? []).map(quoteIdent);
+        const filters = Object.entries(request.filters ?? {});
+        const values = Object.entries(request.values ?? {});
+        return await pool.begin(async (tx) => {
         await tx.unsafe(`SET LOCAL search_path TO ${quoteIdent(schema)}`);
         const params: unknown[] = [];
         const where = filters.length === 0
@@ -213,24 +228,31 @@ export function createModuleDb(options: ModuleDbOptions): ModuleDbHandle {
         }
         const rows = await tx.unsafe<ModuleDbRecord[]>(sql, params);
         return { rows, count: rows.length };
-      });
+        });
+      } finally {
+        lease.release();
+      }
     },
 
     async run<T>(scope: ModuleDbScope, fn: (tx: SQL) => Promise<T>): Promise<T> {
       const tenant = await tenantFor(scope.tenantId);
       const schema =
         scope.kind === "tenant" ? "tenant" : (await orgFor(tenant, scope.orgId)).schema;
-      const pool = tenantPool(tenant.dbName);
-      return pool.begin(async (tx) => {
+      const lease = tenantPool(tenant.dbName);
+      try {
+        return await lease.pool.begin(async (tx) => {
         await tx.unsafe(`SET LOCAL search_path TO ${quoteIdent(schema)}`);
         return fn(tx);
-      });
+        });
+      } finally {
+        lease.release();
+      }
     },
 
     async close(): Promise<void> {
       replayStore.stopSweep();
       await Promise.all(
-        [...pools.values()].map((pool) => pool.close().catch(() => undefined)),
+        [...pools.values()].map((entry) => entry.pool.close().catch(() => undefined)),
       );
       await control.close().catch(() => undefined);
       pools.clear();

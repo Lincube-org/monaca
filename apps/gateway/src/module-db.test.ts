@@ -187,6 +187,28 @@ describe("createModuleDb", () => {
     expect(h.pools.find((pool) => pool.url.endsWith("mt_bbbb2222"))?.closed).toBe(false);
   });
 
+  test("does not close a pool while a transaction is still in flight", async () => {
+    const h = harness({ poolCache: 1 });
+    const db = createModuleDb(h.options);
+    await db.run({ kind: "tenant", tenantId: TENANT_A }, async () => "seed");
+    const first = h.pools.find((pool) => pool.url.endsWith("mt_aaaa1111"));
+    let release!: () => void;
+    const blocked = new Promise<void>((resolve) => { release = resolve; });
+    const originalBegin = first?.begin;
+    if (first === undefined || originalBegin === undefined) throw new Error("first pool missing");
+    first.begin = async (fn) => {
+      await blocked;
+      return originalBegin(fn);
+    };
+
+    const inFlight = db.run({ kind: "tenant", tenantId: TENANT_A }, async () => "first");
+    await Promise.resolve();
+    await db.run({ kind: "tenant", tenantId: TENANT_B }, async () => "second");
+    expect(first.closed).toBe(false);
+    release();
+    await expect(inFlight).resolves.toBe("first");
+  });
+
   test("closes every pool", async () => {
     const h = harness();
     const db = createModuleDb(h.options);

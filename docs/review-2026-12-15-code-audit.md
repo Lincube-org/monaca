@@ -134,7 +134,7 @@
 - **M-3 [P2] RLS INSERT 策略对时钟偏差零容忍**【复核，静态推导】— `control_9.sql`：`expires_at <= now() + interval '30 seconds'`；网关写 `exp = floor(now_gw) + 30`（`module-host.ts` `forward`）。只要数据库时钟落后于网关时钟 δ，就有约 δ（秒）比例的 broker 调用违反策略 → `consume` 抛错 → 503，而审计已记 `tool.invoked`。worker 侧 `payload.exp > now + 30` 在 worker 时钟落后时同理。单机 compose 无偏差，多主机部署 10–100 ms 的 NTP 偏差即 1–10% 失败。修复：策略与校验各留几秒容差。
 - **M-4 [P2] 网关没有请求体大小上限，MCP 守卫把整个 JSON 读进内存**【复核】— `index.ts` `Bun.serve({ fetch, hostname, port })` 未设 `maxRequestBodySize`（Bun 默认 128 MiB），`guard.ts` 第 4 步 `c.req.raw.clone().json()`；Rust 侧 axum 默认 2 MiB。已认证调用者可借此放大内存。修复：加 Hono `bodyLimit`（如 1 MiB）与 `maxRequestBodySize`。
 - **M-5 [P2] 模块数据面 `select` 没有 LIMIT**【复核】— `module-db.ts` `request()`：`SELECT ... FROM t WHERE ... ORDER BY 1`，结果全量进入内存再 JSON 序列化发给 worker。修复：`databasePermissions` 强制有界 `limit`。
-- **M-6 [P3] 池缓存淘汰时关闭正在使用的池**— `module-db.ts` `tenantPool` 淘汰后 `void evicted.close()`，持有该池引用的在途请求会失败（仅在超过 `poolCache` 个租户库时出现）。
+- **M-6 [P3] 池缓存淘汰时关闭正在使用的池**【已修复】— module DB pool 现在记录在途 lease，淘汰只关闭 `users=0` 的池；新增回归测试覆盖事务运行期间跨租户创建池。
 - **M-7 [P3] `migrate` 在生产缺少 `MONACA_GATEWAY_DB_PASSWORD` 时只告警并跳过 `monaca_gateway` 角色**（`bootstrap.rs:241-251`），网关要到启动时 `ready()` 才失败。
 
 ---
