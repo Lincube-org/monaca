@@ -467,6 +467,7 @@ const delivered: { id: string; authorization: string; receivedAt: number }[] = [
 const hookDeliveries: { body: string; signature: string; event: string }[] = [];
 const siteverifyCalls: { secret: string; response: string }[] = [];
 const tokenSecrets: string[] = [];
+let drillCompleted = false;
 
 try {
   provider = Bun.serve({
@@ -895,20 +896,34 @@ try {
     method: "DELETE",
     headers: { authorization: `Bearer ${rotated}` },
   });
+  drillCompleted = true;
+} catch (error) {
+  const detail = error instanceof Error ? error.stack ?? error.message : String(error);
+  check("the KEK rotation drill completed without an exception", false, detail);
 } finally {
-  await stopServer();
-  provider?.stop(true);
+  try {
+    await stopServer();
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    check("the rotation server stopped cleanly", false, detail);
+  }
+  try {
+    provider?.stop(true);
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    check("the rotation provider mock stopped cleanly", false, detail);
+  }
   const report = {
     generated_at: new Date().toISOString(),
     tenant: TENANT,
     old_kek_prefix: currentKek.slice(0, 4),
     new_kek_prefix: nextKek.slice(0, 4),
     checks,
-    passed: checks.every((entry) => entry.passed),
+    passed: drillCompleted && checks.every((entry) => entry.passed),
   };
   const dir = join(ROOT, ".monaca", "reports");
   await mkdir(dir, { recursive: true });
   await writeFile(join(dir, "kek-rotation.json"), `${JSON.stringify(report, null, 2)}\n`);
   process.stdout.write(`\nKEK rotation drill: ${report.passed ? "ok" : "FAILED"} (${checks.length} checks)\n`);
-  process.exit(report.passed ? 0 : 1);
+  process.exitCode = report.passed ? 0 : 1;
 }
