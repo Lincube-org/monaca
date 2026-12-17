@@ -47,6 +47,7 @@ describe("resolveGatewayConfig (contract §2.2)", () => {
       MONACA_GATEWAY_SESSION_KEY: Buffer.alloc(32, 7).toString("base64url"),
     });
     expect(config.sessionCookieName).toBe("__Host-monaca_session");
+    expect(config.loginCookieName).toBe("__Host-monaca_login");
     expect(config.sessionSecureCookie).toBe(true);
   });
 

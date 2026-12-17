@@ -205,7 +205,7 @@ function redirect(location: string, setCookie?: string | readonly string[]): Res
 
 function invalidLogin(config: GatewayConfig): Response {
   const response = problem(400, "MONACA_LOGIN_STATE_INVALID", "Invalid login state", "Start the sign-in again from /bff/login.");
-  response.headers.append("set-cookie", clearSessionCookie("monaca_login", config.sessionSecureCookie));
+  response.headers.append("set-cookie", clearSessionCookie(config.loginCookieName, config.sessionSecureCookie));
   return response;
 }
 
@@ -299,17 +299,17 @@ export function registerBffRoutes(app: Hono, deps: BffDeps): void {
     logger.debug("bff: login redirect", { tenant: config.tenant });
     return redirect(
       `${config.publicBaseUrl}/t/${encodeURIComponent(config.tenant)}/oauth2/authorize?${params}`,
-      serializeSessionCookie({ name: "monaca_login", value: browserCookie, maxAgeSecs: 600, secure: config.sessionSecureCookie }),
+      serializeSessionCookie({ name: config.loginCookieName, value: browserCookie, maxAgeSecs: 600, secure: config.sessionSecureCookie }),
     );
   });
 
   app.get("/bff/callback", async (c) => {
     const url = new URL(c.req.url);
-    const browserCookie = readCookie(c.req.header("cookie"), "monaca_login");
+    const browserCookie = readCookie(c.req.header("cookie"), config.loginCookieName);
     const error = url.searchParams.get("error");
     if (error !== null) {
       logger.warn("bff: authorize failed", { error });
-      return redirect(config.consoleUrl, clearSessionCookie("monaca_login", config.sessionSecureCookie));
+      return redirect(config.consoleUrl, clearSessionCookie(config.loginCookieName, config.sessionSecureCookie));
     }
 
     const code = url.searchParams.get("code");
@@ -326,7 +326,7 @@ export function registerBffRoutes(app: Hono, deps: BffDeps): void {
     if (!exchanged.ok) {
       logger.warn("bff: code exchange rejected", { status: exchanged.status });
       const response = problem(502, "MONACA_TOKEN_EXCHANGE_FAILED", "Token exchange failed", "The server refused the authorization code.");
-      response.headers.append("set-cookie", clearSessionCookie("monaca_login", config.sessionSecureCookie));
+      response.headers.append("set-cookie", clearSessionCookie(config.loginCookieName, config.sessionSecureCookie));
       return response;
     }
 
@@ -334,7 +334,7 @@ export function registerBffRoutes(app: Hono, deps: BffDeps): void {
     if (identity === undefined) {
       logger.warn("bff: token response carried no usable id_token");
       const response = problem(502, "MONACA_TOKEN_EXCHANGE_FAILED", "Token exchange failed", "The server response carried no id_token.");
-      response.headers.append("set-cookie", clearSessionCookie("monaca_login", config.sessionSecureCookie));
+      response.headers.append("set-cookie", clearSessionCookie(config.loginCookieName, config.sessionSecureCookie));
       return response;
     }
 
@@ -358,7 +358,7 @@ export function registerBffRoutes(app: Hono, deps: BffDeps): void {
     logger.info("bff: session created", { account_id: session.accountId, orgs: orgs.map((o) => o.slug) });
     return redirect(config.consoleUrl, [
       serializeSessionCookie({ name: config.sessionCookieName, value: session.id, maxAgeSecs: config.sessionTtlSecs, secure: config.sessionSecureCookie }),
-      clearSessionCookie("monaca_login", config.sessionSecureCookie),
+      clearSessionCookie(config.loginCookieName, config.sessionSecureCookie),
     ]);
   });
 

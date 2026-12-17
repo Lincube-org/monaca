@@ -54,6 +54,7 @@ export interface GatewayConfig {
   /** The console client's registered scope set (§5.7). */
   readonly consoleScopes: string;
   readonly sessionCookieName: string;
+  readonly loginCookieName: string;
   readonly sessionTtlSecs: number;
   readonly sessionSecureCookie: boolean;
   /** Shared control-database connection for production BFF sessions (adapter boundary). */
@@ -109,6 +110,7 @@ export function resolveGatewayConfig(env: EnvLike): GatewayConfig {
   // shape; on plain http://localhost the plain name from the env table is used (§9).
   const sessionCookieName =
     gatewayEnv === "prod" ? "__Host-monaca_session" : raw.getOr("MONACA_SESSION_COOKIE_NAME", "monaca_session");
+  const loginCookieName = gatewayEnv === "prod" ? "__Host-monaca_login" : "monaca_login";
   const gatewayDatabaseUrl = raw.get("MONACA_GATEWAY_DATABASE_URL");
   const gatewaySessionKey = raw.get("MONACA_GATEWAY_SESSION_KEY");
   if (gatewayEnv === "prod") {
@@ -147,6 +149,7 @@ export function resolveGatewayConfig(env: EnvLike): GatewayConfig {
     consoleRedirectUri: raw.getOr("MONACA_CONSOLE_REDIRECT_URI", `${publicBaseUrl}/bff/callback`),
     consoleScopes: CONSOLE_SCOPES,
     sessionCookieName,
+    loginCookieName,
     sessionTtlSecs: raw.int("MONACA_SESSION_TTL_SECS", 28_800),
     sessionSecureCookie: gatewayEnv === "prod",
     gatewayDatabaseUrl,
