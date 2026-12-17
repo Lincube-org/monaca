@@ -43,7 +43,7 @@ fn verify_url(provider: &str) -> Option<&'static str> {
 
 /// Cap Standalone serves its reCAPTCHA-compatible siteverify under the site key path.
 ///
-/// `base` is the instance's public URL (or the dev/CI override); a trailing slash is optional.
+/// `base` is the instance's public URL; a trailing slash is optional.
 fn cap_verify_url(base: &str, site_key: &str) -> String {
     format!("{}/{}/siteverify", base.trim_end_matches('/'), site_key)
 }
@@ -87,10 +87,9 @@ pub async fn enforce(
     })?;
     let secret = String::from_utf8(secret)
         .map_err(|_| ApiError::internal("the stored CAPTCHA secret is not text"))?;
-    // The override exists so the acceptance walk-through can run a local siteverify; it is only
-    // populated in dev/CI and is `None` in production, where the provider's URL always wins.
-    // For Cap it replaces the instance base, so the site key stays in the path exactly as the
-    // real protocol puts it.
+    // The override exists so the acceptance walk-through can run a local siteverify for providers
+    // with a fixed endpoint; it is only populated in dev/CI. Cap already stores its instance base
+    // on the tenant and appends the site key as required by its protocol.
     let (url, is_cap) = if experience.captcha_provider == "cap" {
         let base = experience
             .captcha_cap_base_url
@@ -100,11 +99,6 @@ pub async fn enforce(
             .captcha_site_key
             .as_deref()
             .ok_or_else(|| ApiError::internal("cap is enabled without a site key"))?;
-        let base = state
-            .config
-            .captcha_siteverify_url
-            .as_deref()
-            .unwrap_or(base);
         (cap_verify_url(base, site_key), true)
     } else {
         let provider_url = verify_url(&experience.captcha_provider).ok_or_else(|| {

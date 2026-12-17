@@ -418,9 +418,6 @@ jobs:
       # multi-instance stage can exercise pool size 4 without exhausting the service.
       MONACA_TENANT_POOL_SIZE: "2"
       MONACA_E2E_BASE_URL: http://127.0.0.1:8081
-      # Acceptance step 52 starts a local siteverify mock on this port. The server accepts the
-      # override only in dev/CI; a production process always calls the provider's real endpoint.
-      MONACA_CAPTCHA_SITEVERIFY_URL: http://127.0.0.1:38100/siteverify
       # Acceptance step 59 starts a local GitHub/Google mock on this base. The server accepts the
       # override only in dev/CI; a production process always calls the provider's real endpoints.
       MONACA_SOCIAL_PROVIDER_BASE_URL: http://127.0.0.1:38200
@@ -615,16 +612,27 @@ jobs:
           test ! -d .monaca/backups-all/20000101T000000Z
           echo "backup-all: both databases dumped, an old directory was pruned"
 
-      - name: Allocate the SMS capture port
+      - name: Allocate loopback provider ports
         run: |
           python3 - <<'PY' >> "$GITHUB_ENV"
           import socket
 
-          with socket.socket() as listener:
+          listeners = []
+          ports = []
+          for _ in range(3):
+              listener = socket.socket()
               listener.bind(("127.0.0.1", 0))
-              port = listener.getsockname()[1]
-          print(f"MONACA_SMS_CAPTURE_PORT={port}")
-          print(f"MONACA_SMS_PROVIDER_BASE_URL=http://127.0.0.1:{port}")
+              listeners.append(listener)
+              ports.append(listener.getsockname()[1])
+          for listener in listeners:
+              listener.close()
+
+          sms_port, hcaptcha_port, cap_port = ports
+          print(f"MONACA_SMS_CAPTURE_PORT={sms_port}")
+          print(f"MONACA_SMS_PROVIDER_BASE_URL=http://127.0.0.1:{sms_port}")
+          print(f"MONACA_CAPTCHA_MOCK_PORT={hcaptcha_port}")
+          print(f"MONACA_CAPTCHA_SITEVERIFY_URL=http://127.0.0.1:{hcaptcha_port}/siteverify")
+          print(f"MONACA_CAPTCHA_CAP_MOCK_PORT={cap_port}")
           PY
 
       - name: Stage 0 — start the server and wait for /healthz

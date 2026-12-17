@@ -26,11 +26,9 @@ import { createMonacaClient } from "../../packages/sdk/src/index.ts";
 /**
  * Bind a mock listener, waiting out whatever held the port a moment ago.
  *
- * The mocks use fixed ports (38100–38400) so a person reading a failure can point a browser at
- * them. Steps run one after another, but a listener from the previous step can still be closing,
- * and Bun.serve answers that with EADDRINUSE rather than waiting — which is how three runs failed
- * at unrelated steps with "port in use" and passed when re-run. Retrying is the whole fix; the
- * alternative is a dynamic port nobody can reproduce a failure against.
+ * Some provider mocks use configured ports so a person reading a failure can point a browser at
+ * them. The SMS and CAPTCHA ports are allocated by CI when available, because sequential steps
+ * can leave a listener closing and Bun.serve answers that with EADDRINUSE.
  */
 const liveMocks = new Map<number, ReturnType<typeof Bun.serve>>();
 
@@ -7145,8 +7143,8 @@ async function captchaFlow(base: string, adminToken: string): Promise<StepResult
  *
  * Cap Standalone documents `POST {instance}/{site_key}/siteverify` with a JSON body
  * (`secret`, `response`) and a single-use `{site_key}:{id}:{secret}` token; a rejected token is
- * a 4xx `{"success":false}`. `MONACA_CAPTCHA_SITEVERIFY_URL` replaces the instance base in dev/CI
- * only, so the server still composes the site-key path. The mock below follows that protocol
+ * a 4xx `{"success":false}`. The Cap mock uses its tenant-configured instance base and the server
+ * composes the site-key path. The mock below follows that protocol
  * rather than the form-based shape the earlier providers use, and records each request so the
  * step can prove the path, content type, body and one-time consumption.
  */
@@ -7157,7 +7155,7 @@ async function capCaptchaFlow(base: string, adminToken: string): Promise<StepRes
   const checks: [string, boolean][] = [];
   let detail = "";
 
-  const mockPort = Number(process.env.MONACA_CAPTCHA_MOCK_PORT ?? 38100);
+  const mockPort = Number(process.env.MONACA_CAPTCHA_CAP_MOCK_PORT ?? 38101);
   const email = `cap-captcha-${runId}@demo.localhost`;
   const password = `pw-${runId}-cap-captcha`;
   const siteKey = `cap-site-${runId}`;

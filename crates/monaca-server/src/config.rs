@@ -120,11 +120,11 @@ pub struct Config {
     pub previous_kek_hex: Option<String>,
     /// Whether `MONACA_DEV_KEK` was supplied; `prod` refuses it.
     pub dev_kek_supplied: bool,
-    /// A dev/CI-only siteverify endpoint that replaces the provider's documented URL
-    /// (`MONACA_CAPTCHA_SITEVERIFY_URL`). For `cap` it replaces the instance base, and the
-    /// site-key path is appended exactly as the real protocol expects. The acceptance
-    /// walk-through points this at a local mock so a valid token can be proven without calling a
-    /// real provider. Ignored in production, where the provider URL is always the documented one.
+    /// A dev/CI-only siteverify endpoint that replaces a fixed provider's documented URL
+    /// (`MONACA_CAPTCHA_SITEVERIFY_URL`). Cap uses the tenant's configured instance base because
+    /// its site-key path is part of the tenant endpoint. The acceptance walk-through points this
+    /// at a local mock so a valid token can be proven without calling a real provider. Ignored in
+    /// production, where provider URLs are documented.
     pub captcha_siteverify_url: Option<String>,
     /// A dev/CI-only base that replaces the built-in social provider endpoints
     /// (`MONACA_SOCIAL_PROVIDER_BASE_URL`), so acceptance can run a local mock. Ignored in
