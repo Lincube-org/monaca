@@ -283,19 +283,24 @@ async function opensWith(kekHex: string, sealedHex: string, tenantUuid: string):
 }
 
 async function adminToken(): Promise<string> {
-  const response = await call(`${BASE}/t/${TENANT}/oauth2/token`, {
-    method: "POST",
-    headers: {
-      "content-type": "application/x-www-form-urlencoded",
-      authorization: `Basic ${btoa(`monaca-admin:${adminSecret}`)}`,
-    },
-    body: new URLSearchParams({ grant_type: "client_credentials", scope: "monaca:admin" }).toString(),
-  });
-  const token = (response.body as { access_token?: string })?.access_token;
-  if (response.status !== 200 || token === undefined) {
-    fail(`no management token: ${response.status} ${JSON.stringify(response.body)}`);
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    const response = await call(`${BASE}/t/${TENANT}/oauth2/token`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/x-www-form-urlencoded",
+        authorization: `Basic ${btoa(`monaca-admin:${adminSecret}`)}`,
+      },
+      body: new URLSearchParams({ grant_type: "client_credentials", scope: "monaca:admin" }).toString(),
+    });
+    const token = (response.body as { access_token?: string })?.access_token;
+    if (response.status === 200 && token !== undefined) return token;
+    if (response.status !== 429 || attempt === 3) {
+      fail(`no management token: ${response.status} ${JSON.stringify(response.body)}`);
+    }
+    const retryAfter = Number(response.headers.get("retry-after") ?? "1");
+    await Bun.sleep(Math.min(Math.max(Number.isFinite(retryAfter) ? retryAfter : 1, 1), 60) * 1000);
   }
-  return token;
+  fail("no management token after rate-limit retries");
 }
 
 async function begin(): Promise<{ interaction: string; verifier: string }> {
