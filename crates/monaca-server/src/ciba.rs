@@ -382,7 +382,9 @@ pub async fn list_approvals(
         // carries it; the numeric row id stays out of the wire shape.
         items.push(approval_json(
             row,
-            clients.get(&row.client_id).map(|client| client.client_id.as_str()),
+            clients
+                .get(&row.client_id)
+                .map(|client| client.client_id.as_str()),
         ));
     }
     Ok(Json(json!({ "items": items, "next": null })))
