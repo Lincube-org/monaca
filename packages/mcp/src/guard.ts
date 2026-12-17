@@ -84,6 +84,15 @@ export interface ResourceGuardOptions {
 
 /** `MONACA_VERIFIER_UNAVAILABLE` says nothing about the token; everything else is a rejection. */
 const VERIFIER_UNAVAILABLE_CODE = "MONACA_VERIFIER_UNAVAILABLE";
+const SUPPORTED_METHODS = new Set([
+  "initialize",
+  "notifications/cancelled",
+  "notifications/initialized",
+  "notifications/progress",
+  "ping",
+  "tools/call",
+  "tools/list",
+]);
 
 function errorCode(error: unknown): string | undefined {
   const code = (error as { code?: unknown } | null | undefined)?.code;
@@ -120,6 +129,17 @@ export function findToolCalls(body: unknown): ToolCall[] {
     calls.push({ id: message.id, name: typeof name === "string" ? name : undefined, arguments: params?.arguments });
   }
   return calls;
+}
+
+/** Methods outside the tool-only product surface declared by the module's scope map. */
+export function findUnsupportedMethods(body: unknown): string[] {
+  const messages: unknown[] = Array.isArray(body) ? body : [body];
+  const unsupported: string[] = [];
+  for (const message of messages) {
+    if (!isRecord(message) || typeof message.method !== "string") continue;
+    if (!SUPPORTED_METHODS.has(message.method)) unsupported.push(message.method);
+  }
+  return unsupported;
 }
 
 /**
@@ -248,7 +268,7 @@ export function resourceGuard(options: ResourceGuardOptions): MiddlewareHandler 
 
     type Outcome = "allow" | "unknown_tool" | "insufficient_scope" | "policy_denied";
     const calls = findToolCalls(body);
-    if (options.maxToolCalls !== undefined && calls.length > options.maxToolCalls) {
+    const auditInvalidCalls = async (): Promise<Response | undefined> => {
       for (const call of calls) {
         try {
           await auditSink.record({
@@ -263,6 +283,22 @@ export function resourceGuard(options: ResourceGuardOptions): MiddlewareHandler 
           return auditUnavailable(call.name ?? "", error);
         }
       }
+      return undefined;
+    };
+    if (findUnsupportedMethods(body).length > 0) {
+      const auditFailure = await auditInvalidCalls();
+      if (auditFailure !== undefined) return auditFailure;
+      return problemResponse({
+        code: "MONACA_MCP_METHOD_UNSUPPORTED",
+        status: 400,
+        title: "Unsupported MCP method",
+        detail: "This resource accepts MCP protocol control methods and tools only.",
+        instance: c.req.path,
+      });
+    }
+    if (options.maxToolCalls !== undefined && calls.length > options.maxToolCalls) {
+      const auditFailure = await auditInvalidCalls();
+      if (auditFailure !== undefined) return auditFailure;
       return problemResponse({
         code: "MONACA_MCP_REQUEST_INVALID",
         status: 400,

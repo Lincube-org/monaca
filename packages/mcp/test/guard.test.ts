@@ -177,7 +177,50 @@ describe("resourceGuard: scope enforcement (contract §9)", () => {
     const h = harness();
     const res = await h.app.request(rpc("tools/list"));
     expect(res.status).toBe(200);
+    const initialized = await h.app.request(rpc("notifications/initialized"));
+    expect(initialized.status).toBe(200);
+    const ping = await h.app.request(rpc("ping"));
+    expect(ping.status).toBe(200);
     expect(h.records).toHaveLength(0);
+  });
+
+  test("resource, prompt, completion and server-extension methods are outside the tool surface", async () => {
+    const h = harness();
+    for (const method of [
+      "resources/list",
+      "resources/read",
+      "prompts/list",
+      "prompts/get",
+      "completion/complete",
+      "logging/setLevel",
+      "sampling/createMessage",
+    ]) {
+      const response = await h.app.request(rpc(method));
+      expect(response.status).toBe(400);
+      expect((await response.json() as { monaca_error_code: string }).monaca_error_code)
+        .toBe("MONACA_MCP_METHOD_UNSUPPORTED");
+    }
+    expect(h.handled()).toBe(0);
+    expect(h.records).toHaveLength(0);
+  });
+
+  test("a batch with an unsupported method denies and audits its tool calls", async () => {
+    const h = harness();
+    const response = await h.app.request(
+      new Request("http://test/mcp/demo", {
+        method: "POST",
+        headers: { authorization: "Bearer t", "content-type": "application/json" },
+        body: JSON.stringify([
+          { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "list_notes" } },
+          { jsonrpc: "2.0", id: 2, method: "resources/read", params: { uri: "private://value" } },
+        ]),
+      }),
+    );
+    expect(response.status).toBe(400);
+    expect(h.handled()).toBe(0);
+    expect(h.records).toMatchObject([
+      { action: "tool.denied", tool: "list_notes", reason: "invalid_request" },
+    ]);
   });
 
   test("a GET without a body still requires a token", async () => {
