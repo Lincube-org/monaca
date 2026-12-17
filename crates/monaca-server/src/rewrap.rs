@@ -212,6 +212,8 @@ struct Counts {
     failed: u64,
 }
 
+const REWRAP_BATCH_SIZE: i64 = 256;
+
 impl Counts {
     fn merge(&mut self, other: Counts) {
         self.migrated += other.migrated;
@@ -328,86 +330,106 @@ async fn rewrap_column(
     deks: &[[u8; 32]],
     dry_run: bool,
 ) -> Result<Counts, StoreError> {
-    let filter = column
-        .filter
-        .map(|filter| format!(" WHERE {filter}"))
-        .unwrap_or_default();
-    let select = if column.key.is_empty() {
-        format!(
-            "SELECT NULL::text AS row_key, {column} AS sealed FROM {table}{filter}",
-            column = column.column,
-            table = column.table
-        )
-    } else {
-        format!(
-            "SELECT {key}::text AS row_key, {column} AS sealed FROM {table}{filter}",
-            key = column.key,
-            column = column.column,
-            table = column.table
-        )
-    };
-    let rows: Vec<(Option<String>, Option<Vec<u8>>)> = sqlx::query_as(AssertSqlSafe(select))
-        .fetch_all(pool)
-        .await?;
-
     let mut counts = Counts::default();
-    for (row_key, sealed) in rows {
-        let Some(sealed) = sealed else {
-            continue;
+    let mut cursor: Option<String> = None;
+    loop {
+        let mut predicates = Vec::new();
+        if let Some(filter) = column.filter {
+            predicates.push(filter.to_owned());
+        }
+        let has_cursor = !column.key.is_empty() && cursor.is_some();
+        if has_cursor {
+            predicates.push(format!("{key} > $1::uuid", key = column.key));
+        }
+        let where_clause = if predicates.is_empty() {
+            String::new()
+        } else {
+            format!(" WHERE {}", predicates.join(" AND "))
         };
-        match rewrap(deks, &sealed) {
-            Ok(None) => counts.skipped += 1,
-            Ok(Some(rewrapped)) => {
-                if dry_run {
-                    counts.migrated += 1;
-                    continue;
+        let key_select = if column.key.is_empty() {
+            "NULL::text AS row_key".to_owned()
+        } else {
+            format!("{key}::text AS row_key", key = column.key)
+        };
+        let limit_placeholder = if has_cursor { "$2" } else { "$1" };
+        let select = format!(
+            "SELECT {key_select}, {column} AS sealed FROM {table}{where_clause}
+             ORDER BY {order_key} LIMIT {limit_placeholder}",
+            column = column.column,
+            table = column.table,
+            order_key = if column.key.is_empty() { "1" } else { column.key },
+        );
+        let mut query = sqlx::query_as::<_, (Option<String>, Option<Vec<u8>>)>(AssertSqlSafe(select));
+        if has_cursor {
+            query = query.bind(cursor.as_deref());
+        }
+        let rows = query.bind(REWRAP_BATCH_SIZE).fetch_all(pool).await?;
+        if rows.is_empty() {
+            break;
+        }
+        for (row_key, sealed) in &rows {
+            let Some(sealed) = sealed else {
+                continue;
+            };
+            match rewrap(deks, sealed) {
+                Ok(None) => counts.skipped += 1,
+                Ok(Some(rewrapped)) => {
+                    if dry_run {
+                        counts.migrated += 1;
+                        continue;
+                    }
+                    let affected = if column.key.is_empty() {
+                        let update = format!(
+                            "UPDATE {table} SET {column} = $1 WHERE {column} = $2",
+                            table = column.table,
+                            column = column.column
+                        );
+                        sqlx::query(AssertSqlSafe(update))
+                            .bind(&rewrapped)
+                            .bind(sealed)
+                            .execute(pool)
+                            .await?
+                            .rows_affected()
+                    } else {
+                        let update = format!(
+                            "UPDATE {table} SET {column} = $1
+                             WHERE {key}::text = $2 AND {column} = $3",
+                            table = column.table,
+                            column = column.column,
+                            key = column.key
+                        );
+                        sqlx::query(AssertSqlSafe(update))
+                            .bind(&rewrapped)
+                            .bind(row_key.as_deref().unwrap_or_default())
+                            .bind(sealed)
+                            .execute(pool)
+                            .await?
+                            .rows_affected()
+                    };
+                    if affected == 1 {
+                        counts.migrated += 1;
+                    } else {
+                        counts.skipped += 1;
+                    }
                 }
-                let rows = if column.key.is_empty() {
-                    let update = format!(
-                        "UPDATE {table} SET {column} = $1 WHERE {column} = $2",
-                        table = column.table,
-                        column = column.column
-                    );
-                    sqlx::query(AssertSqlSafe(update))
-                        .bind(&rewrapped)
-                        .bind(&sealed)
-                        .execute(pool)
-                        .await?
-                        .rows_affected()
-                } else {
-                    let update = format!(
-                        "UPDATE {table} SET {column} = $1
-                         WHERE {key}::text = $2 AND {column} = $3",
+                Err(err) => {
+                    tracing::error!(
                         table = column.table,
                         column = column.column,
-                        key = column.key
+                        row = row_key.as_deref().unwrap_or("(singleton)"),
+                        %err,
+                        "sealed value opens with no configured key"
                     );
-                    sqlx::query(AssertSqlSafe(update))
-                        .bind(&rewrapped)
-                        .bind(row_key.as_deref().unwrap_or_default())
-                        .bind(&sealed)
-                        .execute(pool)
-                        .await?
-                        .rows_affected()
-                };
-                if rows == 1 {
-                    counts.migrated += 1;
-                } else {
-                    // A concurrent writer replaced the value between the read and the update; it
-                    // wrote under the current key, so there is nothing left to migrate here.
-                    counts.skipped += 1;
+                    counts.failed += 1;
                 }
             }
-            Err(err) => {
-                tracing::error!(
-                    table = column.table,
-                    column = column.column,
-                    row = row_key.as_deref().unwrap_or("(singleton)"),
-                    %err,
-                    "sealed value opens with no configured key"
-                );
-                counts.failed += 1;
-            }
+        }
+        if column.key.is_empty() || rows.len() < REWRAP_BATCH_SIZE as usize {
+            break;
+        }
+        cursor = rows.last().and_then(|(row_key, _)| row_key.clone());
+        if cursor.is_none() {
+            break;
         }
     }
     Ok(counts)
@@ -425,51 +447,73 @@ async fn rewrap_clusters(
     let deks = [*current, previous];
     let mut counts = Counts::default();
     for (table, column) in CLUSTER_COLUMNS {
-        let select = format!("SELECT id::text AS row_key, {column} AS sealed FROM {table}");
-        let rows: Result<Vec<(String, Vec<u8>)>, StoreError> =
-            sqlx::query_as(AssertSqlSafe(select))
-                .fetch_all(control)
-                .await
-                .map_err(StoreError::from);
-        let rows = match rows {
-            Ok(rows) => rows,
-            Err(err) => {
-                tracing::error!(table, column, %err, "could not read control-plane DSNs");
-                counts.failed += 1;
-                continue;
+        let mut cursor: Option<String> = None;
+        loop {
+            let (where_clause, limit_placeholder) = match cursor.as_deref() {
+                Some(_) => (" WHERE id > $1::uuid", "$2"),
+                None => ("", "$1"),
+            };
+            let select = format!(
+                "SELECT id::text AS row_key, {column} AS sealed FROM {table}{where_clause}
+                 ORDER BY id LIMIT {limit_placeholder}",
+                table = table,
+                column = column,
+                where_clause = where_clause,
+                limit_placeholder = limit_placeholder,
+            );
+            let mut query = sqlx::query_as::<_, (String, Vec<u8>)>(AssertSqlSafe(select));
+            if cursor.is_some() {
+                query = query.bind(cursor.as_deref());
             }
-        };
-        for (row_key, sealed) in rows {
-            match rewrap(&deks, &sealed) {
-                Ok(None) => counts.skipped += 1,
-                Ok(Some(rewrapped)) => {
-                    if dry_run {
-                        counts.migrated += 1;
-                        continue;
-                    }
-                    let update = format!(
-                        "UPDATE {table} SET {column} = $1 WHERE id::text = $2 AND {column} = $3"
-                    );
-                    match sqlx::query(AssertSqlSafe(update))
-                        .bind(&rewrapped)
-                        .bind(&row_key)
-                        .bind(&sealed)
-                        .execute(control)
-                        .await
-                    {
-                        Ok(result) if result.rows_affected() == 1 => counts.migrated += 1,
-                        Ok(_) => counts.skipped += 1,
-                        Err(err) => {
-                            tracing::error!(table, column, row = %row_key, %err, "could not update a cluster row");
-                            counts.failed += 1;
+            let rows = match query.bind(REWRAP_BATCH_SIZE).fetch_all(control).await {
+                Ok(rows) => rows,
+                Err(err) => {
+                    tracing::error!(table, column, %err, "could not read control-plane DSNs");
+                    counts.failed += 1;
+                    break;
+                }
+            };
+            if rows.is_empty() {
+                break;
+            }
+            for (row_key, sealed) in &rows {
+                match rewrap(&deks, sealed) {
+                    Ok(None) => counts.skipped += 1,
+                    Ok(Some(rewrapped)) => {
+                        if dry_run {
+                            counts.migrated += 1;
+                            continue;
+                        }
+                        let update = format!(
+                            "UPDATE {table} SET {column} = $1 WHERE id::text = $2 AND {column} = $3",
+                            table = table,
+                            column = column,
+                        );
+                        match sqlx::query(AssertSqlSafe(update))
+                            .bind(&rewrapped)
+                            .bind(row_key)
+                            .bind(sealed)
+                            .execute(control)
+                            .await
+                        {
+                            Ok(result) if result.rows_affected() == 1 => counts.migrated += 1,
+                            Ok(_) => counts.skipped += 1,
+                            Err(err) => {
+                                tracing::error!(table, column, row = %row_key, %err, "could not update a cluster row");
+                                counts.failed += 1;
+                            }
                         }
                     }
-                }
-                Err(err) => {
-                    tracing::error!(table, column, row = %row_key, %err, "cluster DSN opens with no configured key");
-                    counts.failed += 1;
+                    Err(err) => {
+                        tracing::error!(table, column, row = %row_key, %err, "cluster DSN opens with no configured key");
+                        counts.failed += 1;
+                    }
                 }
             }
+            if rows.len() < REWRAP_BATCH_SIZE as usize {
+                break;
+            }
+            cursor = rows.last().map(|(row_key, _)| row_key.clone());
         }
     }
     counts
