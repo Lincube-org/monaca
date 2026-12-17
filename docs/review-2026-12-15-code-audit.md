@@ -173,7 +173,7 @@ Token/Authorize、Management、Federation、SCIM/Accounts、Store core、Store p
 - **P2-29 短信端点：按攻击者给的手机号建计数行且每次都入队一条计费短信**【抽查，已修复于当前主线】— 号码冷却之外，短信发送通过原子租户级日预算和 per-IP 层共同限制。
 - **P2-30 自定义域名的 `pending`/`revoked` 记录永不过期，且阻塞其他租户**【抽查，已修复于当前主线】— pending 认领 7 天、revoked 记录 30 天后可原子替换，后台清理过期记录。
 - **P2-31 一次 DNS 解析错误会让全部自定义域名降级 24 小时**【抽查，已修复于当前主线】— 临时解析错误不改变状态，连续 3 次权威 DNS 不匹配才降级 serving binding。
-- **P2-2 补充**：KEK 轮换漏列的后果还包括 `fail_open` hook 在密钥打不开时被无密钥调用（`hooks.rs:180-182` 对 `open_tenant_id(...).ok()` 后继续），属静默降级。`scripts/verify-kek-rotation.ts` 只覆盖最初的 7 列，CI 不会发现。
+- **P2-2 补充**：KEK 轮换漏列的后果还包括 `fail_open` hook 在密钥打不开时被无密钥调用（`hooks.rs:180-182` 对 `open_tenant_id(...).ok()` 后继续），属静默降级。`scripts/verify-kek-rotation.ts` 覆盖签名密钥、TOTP、恢复码、邮件/社交连接器、webhook、CAPTCHA 和社交状态等代表列，但仍不是对每个密封列的运行时轮换演练；`password_history.secret_enc` 保存的是 Argon2 PHC 哈希，不属于密封列。
 
 ### P3（第二批）
 - 登录账号枚举【密码登录、重置验证码耗尽、CIBA hint 路径已修复】— 未知、停用、无密码和锁定账号现在都执行一次 Argon2 工作并统一回答 `401 MONACA_INVALID_CREDENTIALS`；密码重置在校验代码和猜测次数之后才查账号，耗尽路径统一回答 `401 MONACA_INVALID_VERIFICATION_CODE`；CIBA 未知 hint 使用不可审批的 decoy，初始响应、pending poll 和 expiry 与真实请求一致。
