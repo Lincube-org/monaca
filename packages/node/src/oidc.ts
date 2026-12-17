@@ -219,7 +219,18 @@ export class OidcProvider {
    * algorithm keyed with the public key would be accepted — the classic JWS confusion attack.
    */
   async verifyIdToken(idToken: string, expectedNonce: string): Promise<IdTokenClaims> {
-    const payload = await this.#verify(idToken, await this.#resolveKeys());
+    let payload: IdTokenClaims;
+    try {
+      payload = await this.#verify(idToken, await this.#resolveKeys());
+    } catch (error) {
+      // A new kid is the one failure that proves the cached key set is stale. Refresh once so a
+      // provider rotation takes effect immediately. Bad signatures with a known kid never trigger
+      // a fetch, which avoids turning forged tokens into an unbounded JWKS request oracle.
+      if (!isUnknownKid(error)) throw error;
+      const resolver = createLocalJWKSet(await this.#fetchJwks());
+      this.#keySet = { resolver, fetchedAt: this.config.now() };
+      payload = await this.#verify(idToken, resolver);
+    }
     assertNonce(payload, expectedNonce);
     return payload;
   }
@@ -287,6 +298,17 @@ export class OidcProvider {
     }
     return response.json();
   }
+}
+
+function isUnknownKid(error: unknown): boolean {
+  if (!(error instanceof MonacaAuthError)) return false;
+  let cause: unknown = error;
+  while (cause instanceof Error) {
+    const code = (cause as Error & { code?: unknown }).code;
+    if (code === "ERR_JWKS_NO_MATCHING_KEY") return true;
+    cause = cause.cause;
+  }
+  return false;
 }
 
 function assertNonce(payload: IdTokenClaims, expected: string): void {

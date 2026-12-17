@@ -182,7 +182,7 @@ Token/Authorize、Management、Federation、SCIM/Accounts、Store core、Store p
 - 【已修复】`verify_jws` 要求 JWS header 的 `typ` 与调用方预期完全相同；WebAuthn 注册和断言都要求 UP 标志；Argon2 环境参数设置了 memory、iteration、parallelism 下限。WebAuthn 注册断言不检查 UP 标志与无 Argon2 下限这两项旧结论已过期。
 - 仍需处理的低优先级项包括密码与客户端密钥验证共享最多 4 个 Argon2 并发许可但等待队列没有上限（`password.rs:102-133`），以及 Cedar 策略集每次判定解析两遍（`cedar.rs:48-53`）。恢复码新发放现在由 tenant DEK 加密并纳入 KEK rewrap；旧的无盐 SHA-256 行仍能使用，直到用户重新生成恢复码。
 - 生产配置仍有运维约束：`MONACA_INTERNAL_CLIENT_CERT_SHA256` 为空时会关闭证书钉扎，部署应按 R11-05 配置 sidecar 指纹；`MONACA_KEK=1111…11` 与 `MONACA_IP_RATE_LIMIT_PER_MINUTE=0` 已在当前主线拒绝，`0.0.0.0/0` 的可信代理也已拒绝。
-- `custom_host_gate` 实际在 CORS 层之内（`routes.rs:221-247`），与注释相反；指标以原始路径段作 `tenant` 标签（`metrics.rs:509-516`）；网关代理删除 `Host`，使自定义域名在「网关作边缘」的拓扑下不可达（`proxy.ts:17-29`）。BFF 临时登录 cookie 已在生产使用 `__Host-monaca_login`，与 session cookie 一样要求 Secure/Path=/；静态文件现在返回 `X-Content-Type-Options: nosniff` 和严格 Referrer-Policy。
+- `custom_host_gate` 实际在 CORS 层之内（`routes.rs:221-247`），与注释相反；指标以原始路径段作 `tenant` 标签（`metrics.rs:509-516`）；网关代理删除 `Host`，使自定义域名在「网关作边缘」的拓扑下不可达（`proxy.ts:17-29`）。BFF 临时登录 cookie 已在生产使用 `__Host-monaca_login`，与 session cookie 一样要求 Secure/Path=/；静态文件现在返回 `X-Content-Type-Options: nosniff` 和严格 Referrer-Policy；Node OIDC adapter 在 `ERR_JWKS_NO_MATCHING_KEY` 时会立即刷新 JWKS 并重试一次。
 
 ## 主线修复状态更新（2026-12-16）
 
@@ -196,4 +196,4 @@ Rust 数据库回归测试覆盖最后管理员停用、删除及两个并发停
 
 当前源码复核确认以下审计项已经由后续主线实现关闭：P2-1 的客户端事务边界、P2-3 的 device/CIBA 发牌权限复核、P2-4 的 refresh 组织成员与 scope 复核、P2-12 的生产 HTTPS 外连、P2-14 的最后管理员保护、P2-15 的限流指标标签、P2-17 的 Syslog TCP 写超时，以及客户端 PATCH 的 JWKS/back-channel logout 持久化。
 
-仍需单独排期的项目包括 P2-11 非工具 MCP transport surface、P2-21 中全表 rewrap/export 和 N+1，以及 P3 中的运维和前端细节。导入报告保留期限、MCP transport 根路径、密码登录、密码重置和 CIBA hint 枚举、BFF SSE 读取超时及客户端/Agent 列表分页已在当前主线处理。
+仍需单独排期的项目包括 P2-21 中全表 rewrap/export 和 N+1，以及 P3 中的运维和前端细节。导入报告保留期限、MCP transport 方法与根路径、密码登录、密码重置和 CIBA hint 枚举、BFF SSE 读取超时、客户端/Agent 列表分页、BFF 生产登录 cookie 和静态响应安全头已在当前主线处理。

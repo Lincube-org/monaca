@@ -108,6 +108,18 @@ class FakeIdp {
     });
   }
 
+  async rotateForTest(): Promise<() => void> {
+    const previousKey = this.privateKey;
+    const previousJwk = this.jwk;
+    const { privateKey, publicKey } = await generateKeyPair("ES256", { extractable: true });
+    this.privateKey = privateKey;
+    this.jwk = { ...(await exportJWK(publicKey)), kid: "k2", alg: "ES256", use: "sig" };
+    return () => {
+      this.privateKey = previousKey;
+      this.jwk = previousJwk;
+    };
+  }
+
   private async issueToken(form: Record<string, string>): Promise<Response> {
     if (form.grant_type === "refresh_token") {
       if (this.refreshBehaviour === "400") {
@@ -171,7 +183,7 @@ class FakeIdp {
       tid: "ten_01h455vb4pex5vsknk084sn02q",
       org: "org_01h455vb4pex5vsknk084sn02q",
     })
-      .setProtectedHeader({ alg: "ES256", kid: "k1" })
+      .setProtectedHeader({ alg: "ES256", kid: String(this.jwk.kid) })
       .setIssuer(this.mintOverrides.issuer ?? this.issuer)
       .setAudience(this.mintOverrides.audience ?? CLIENT_ID)
       .setSubject("acc_01h455vb4pex5vsknk084sn02q")
@@ -912,6 +924,25 @@ describe("discovery", () => {
       sessionSecret: SESSION_SECRET,
     });
     expect(await new OidcProvider(config, { discovery: false }).discovery()).toEqual({});
+  });
+
+  test("refreshes JWKS immediately when an id token names a rotated kid", async () => {
+    const config = resolveConfig({
+      baseUrl: idp.baseUrl,
+      tenant: TENANT,
+      clientId: CLIENT_ID,
+      redirectUri: REDIRECT_URI,
+      sessionSecret: SESSION_SECRET,
+    });
+    const provider = new OidcProvider(config);
+    await provider.verifyIdToken(await idp.mint("nonce-before"), "nonce-before");
+    const restore = await idp.rotateForTest();
+    try {
+      const claims = await provider.verifyIdToken(await idp.mint("nonce-after"), "nonce-after");
+      expect(claims.nonce).toBe("nonce-after");
+    } finally {
+      restore();
+    }
   });
 });
 
