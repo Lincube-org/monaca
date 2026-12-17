@@ -796,7 +796,7 @@ try {
     {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ identifier: email, password }),
+      body: JSON.stringify({ identifier: email, password, captcha_token: captchaToken }),
     },
   );
   const recoveryVerify = await call(
